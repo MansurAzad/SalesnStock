@@ -1,0 +1,17 @@
+{
+  "Rules": [
+    {
+      "ID": "salesnstock-encrypted-backup-retention",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": "salesnstock/"
+      },
+      "Expiration": {
+        "Days": 90
+      },
+      "NoncurrentVersionExpiration": {
+        "NoncurrentDays": 30
+      }
+    }
+  ]
+}

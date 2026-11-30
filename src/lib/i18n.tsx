@@ -68,6 +68,23 @@ const dict: Record<string, string> = {
     "মালিকানা অজানা এই অফলাইন এন্ট্রি স্থায়ীভাবে মুছে ফেলবেন? এটি আর ফেরত আনা যাবে না।",
   "Without internet, POS sales, kisti collections and expenses are saved here and sent automatically when the connection returns.":
     "ইন্টারনেট না থাকলে POS বিক্রি, কিস্তি আদায় ও খরচ এখানে সংরক্ষিত হয় এবং সংযোগ ফিরলে স্বয়ংক্রিয়ভাবে সিঙ্ক হয়।",
+  "Encrypted recovery for this device": "এই ডিভাইসের এনক্রিপ্টেড পুনরুদ্ধার",
+  "Scheduled server backups cannot see a device while it is offline. Export your own unsynced operations to an encrypted file and keep it in a separate secure location.":
+    "ডিভাইস অফলাইনে থাকলে নির্ধারিত সার্ভার ব্যাকআপ তার কাজগুলো দেখতে পারে না। নিজের সিঙ্ক না হওয়া কাজ এনক্রিপ্টেড ফাইলে এক্সপোর্ট করে আলাদা নিরাপদ স্থানে রাখুন।",
+  "Backup passphrase (at least 12 characters)": "ব্যাকআপ পাসফ্রেজ (কমপক্ষে ১২ অক্ষর)",
+  "Confirm export passphrase": "এক্সপোর্ট পাসফ্রেজ নিশ্চিত করুন",
+  "Encrypt and export my offline entries": "আমার অফলাইন এন্ট্রি এনক্রিপ্ট করে এক্সপোর্ট করুন",
+  "entries owned by this account": "টি এন্ট্রি এই অ্যাকাউন্টের",
+  "Encrypted offline backup file": "এনক্রিপ্টেড অফলাইন ব্যাকআপ ফাইল",
+  "Decrypt and restore to this device": "ডিক্রিপ্ট করে এই ডিভাইসে পুনরুদ্ধার করুন",
+  "Import merges by operation ID and never replaces an existing local entry. The passphrase and project account must match the export.":
+    "ইমপোর্ট অপারেশন আইডি অনুযায়ী মেশাবে; বিদ্যমান লোকাল এন্ট্রি প্রতিস্থাপন করবে না। পাসফ্রেজ ও প্রজেক্ট অ্যাকাউন্ট এক্সপোর্টের সঙ্গে মিলতে হবে।",
+  "Use a passphrase with at least 12 characters.": "কমপক্ষে ১২ অক্ষরের পাসফ্রেজ ব্যবহার করুন।",
+  "The passphrases do not match.": "পাসফ্রেজ দুটি মেলেনি।",
+  "There are no operations owned by your account to export.":
+    "আপনার অ্যাকাউন্টের এক্সপোর্ট করার মতো কোনো এন্ট্রি নেই।",
+  "Encrypted offline backup downloaded.": "এনক্রিপ্টেড অফলাইন ব্যাকআপ ডাউনলোড হয়েছে।",
+  "offline operations restored to this device.": "টি অফলাইন এন্ট্রি এই ডিভাইসে পুনরুদ্ধার হয়েছে।",
   "If the same phone was sold elsewhere first, the later sale is rejected and listed below for a manager.":
     "একই ফোন অন্য শাখায় আগে বিক্রি হলে পরের বিক্রিটি বাতিল হয়ে নিচে ম্যানেজারের পর্যালোচনার জন্য দেখানো হবে।",
   "Recent sales": "সাম্প্রতিক বিক্রয়",

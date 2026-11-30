@@ -1,0 +1,123 @@
+name: Weekly staging restore drill
+
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: salesnstock-backup-restore-drill
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    if: vars.RESTORE_DRILL_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      BACKUP_AWS_REGION: ${{ vars.BACKUP_AWS_REGION }}
+      BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+      BACKUP_KMS_KEY_ARN: ${{ vars.BACKUP_KMS_KEY_ARN }}
+      BACKUP_AGE_IDENTITY: ${{ secrets.BACKUP_AGE_IDENTITY }}
+      BACKUP_ALERT_WEBHOOK_URL: ${{ secrets.BACKUP_ALERT_WEBHOOK_URL }}
+      PRODUCTION_PROJECT_REF: ${{ vars.PRODUCTION_PROJECT_REF }}
+      STAGING_PROJECT_REF: ${{ vars.STAGING_PROJECT_REF }}
+      PRODUCTION_DB_URL: ${{ secrets.BACKUP_DB_URL }}
+      STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+      STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+      STAGING_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SERVICE_ROLE_KEY }}
+      DB_URL: ${{ secrets.STAGING_DB_URL }}
+    steps:
+      - name: Check out source and restore validation
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Install restore tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes age postgresql-client jq
+      - name: Refuse production restore targets
+        run: node scripts/assert-staging-target.mjs
+      - name: Assume the read-only backup role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.RESTORE_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.BACKUP_AWS_REGION }}
+      - name: Prepare temporary restore directory
+        run: echo "BACKUP_EXTRACT_DIR=$RUNNER_TEMP/salesnstock-restore" >> "$GITHUB_ENV"
+      - name: Download and verify the newest backup
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$(aws s3api list-objects-v2 --bucket "$BACKUP_S3_BUCKET" \
+            --prefix salesnstock/ --output json \
+            | jq -r '[.Contents[]? | select(.Key | endswith(".tar.gz.age"))] | sort_by(.LastModified) | last | .Key // empty')"
+          if [ -z "$key" ]; then
+            echo "No encrypted SalesnStock backup found." >&2
+            exit 1
+          fi
+          mkdir -p "$BACKUP_EXTRACT_DIR"
+          encrypted="$RUNNER_TEMP/latest-backup.tar.gz.age"
+          archive="$RUNNER_TEMP/latest-backup.tar.gz"
+          aws s3 cp "s3://$BACKUP_S3_BUCKET/$key" "$encrypted" --only-show-errors
+          aws s3 cp "s3://$BACKUP_S3_BUCKET/$key.sha256" "$RUNNER_TEMP/latest-backup.sha256" --only-show-errors
+          expected="$(cat "$RUNNER_TEMP/latest-backup.sha256")"
+          actual="$(sha256sum "$encrypted" | awk '{print $1}')"
+          test "$expected" = "$actual"
+          identity="$RUNNER_TEMP/age-identity.txt"
+          printf '%s\n' "$BACKUP_AGE_IDENTITY" > "$identity"
+          chmod 600 "$identity"
+          age --decrypt --identity "$identity" --output "$archive" "$encrypted"
+          tar -xzf "$archive" -C "$BACKUP_EXTRACT_DIR"
+          rm -f "$identity" "$encrypted" "$archive" "$RUNNER_TEMP/latest-backup.sha256"
+      - name: Verify backup belongs to production
+        run: node scripts/verify-backup-manifest.mjs
+      - name: Clear staging Auth users and restore encrypted account records
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$STAGING_DB_URL" --set ON_ERROR_STOP=1 \
+            --command 'TRUNCATE TABLE auth.users CASCADE'
+          pg_restore --data-only --no-owner --no-acl --disable-triggers \
+            --exit-on-error --single-transaction --dbname="$STAGING_DB_URL" \
+            "$BACKUP_EXTRACT_DIR/database/auth-users.dump"
+      - name: Restore public database snapshot
+        run: |
+          pg_restore --clean --if-exists --no-owner --exit-on-error \
+            --single-transaction --dbname="$STAGING_DB_URL" \
+            "$BACKUP_EXTRACT_DIR/database/public.dump"
+      - name: Restore Supabase Storage objects to staging
+        run: node scripts/restore-storage-backup.mjs
+      - name: Check restored schema and permissions
+        run: bun run db:check
+      - name: Run rolled-back database smoke suite
+        run: bun run db:smoke
+      - name: Alert on restore drill failure
+        if: failure() && env.BACKUP_ALERT_WEBHOOK_URL != ''
+        continue-on-error: true
+        shell: bash
+        run: |
+          payload="$(jq -n --arg text "SalesnStock staging restore drill failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{text: $text}')"
+          curl --silent --show-error --fail --max-time 10 \
+            -H 'Content-Type: application/json' \
+            --data "$payload" "$BACKUP_ALERT_WEBHOOK_URL"
+      - name: Remove restored data from the runner
+        if: always()
+        run: |
+          rm -rf "$BACKUP_EXTRACT_DIR" \
+            "$RUNNER_TEMP/age-identity.txt" \
+            "$RUNNER_TEMP/latest-backup.tar.gz" \
+            "$RUNNER_TEMP/latest-backup.tar.gz.age" \
+            "$RUNNER_TEMP/latest-backup.sha256"

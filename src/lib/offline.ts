@@ -152,6 +152,35 @@ export async function dismiss(ref: string) {
   await save();
 }
 
+export async function getOwnedOutboxOperations(userId: string) {
+  if (!userId) throw new Error("Sign in before exporting offline operations.");
+  await load();
+  return ops.filter((operation) => operation.user_id === userId);
+}
+
+export async function restoreOwnedOutboxOperations(userId: string, imported: OutboxOp[]) {
+  if (!userId) throw new Error("Sign in before restoring offline operations.");
+  await load();
+  if (imported.some((operation) => operation.user_id !== userId)) {
+    throw new Error("Offline backup contains operations for another account.");
+  }
+
+  const existing = new Map(ops.map((operation) => [operation.client_ref, operation]));
+  const additions: OutboxOp[] = [];
+  for (const operation of imported) {
+    const current = existing.get(operation.client_ref);
+    if (current && JSON.stringify(current) !== JSON.stringify(operation)) {
+      throw new Error("Offline backup conflicts with an existing operation reference.");
+    }
+    if (!current) additions.push(operation);
+  }
+  if (additions.length > 0) {
+    ops = [...ops, ...additions];
+    await save();
+  }
+  return additions.length;
+}
+
 export async function claimOutboxOperation(ref: string, userId: string) {
   if (!userId) throw new Error("Sign in before claiming an offline operation.");
   await load();

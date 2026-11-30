@@ -139,31 +139,83 @@ scheduler configure করুন। Customer profile থেকে authorized sta
 collection follow-up, contact channel, outcome ও note-ও নথিভুক্ত করতে পারেন;
 এসব record শাখাভিত্তিক permission-এ সীমিত এবং audit log-এ লেখা হয়।
 
-## অ্যাপ ডেটা ব্যাকআপের সীমা
+## Scheduled off-site backup and recovery
 
-Settings-এর JSON backup-এ public application data, user profiles ও roles থাকে;
-Supabase Auth account/password credentials বা Supabase project configuration
-থাকে না। Restore করার আগে লক্ষ্য project-এ backup-এ উল্লেখিত Auth user ID-গুলো
-থাকতে হবে। এটি সম্পূর্ণ Supabase project backup-এর বিকল্প নয়; project-level
-disaster recovery-এর জন্য Supabase-এর নিজস্ব backup/restore ব্যবস্থাও প্রস্তুত
-রাখুন এবং নিয়মিত restore drill চালান।
+Settings-এর JSON backup এখনো **শুধু application data snapshot**: এটি admin-initiated,
+এবং Supabase Auth, Storage files, project settings বা device-local IndexedDB queue
+ব্যাকআপ করে না। Automated disaster-recovery workflow আলাদা।
 
-### Restore drill checklist
+`.github/workflows/scheduled-backup.yml` প্রতিদিন 03:00 UTC-তে (বাংলাদেশ সময় সকাল
+৯টা) public database schema/data, Auth `users` ও `identities`, Auth user metadata,
+Storage bucket settings ও প্রতিটি Storage object, এবং migration/configuration
+recovery context সংগ্রহ করে। Archive প্রথমে `age` দিয়ে client-side encrypt হয়,
+তারপর private AWS S3 bucket-এ KMS encryption-সহ পাঠানো হয়। Workflow bucket-এর
+public-access block, versioning, KMS encryption এবং ৯০ দিনের lifecycle retention
+সক্রিয় আছে কি না যাচাই করে। GitHub Actions run failure দেখায়; ঐচ্ছিক
+`BACKUP_ALERT_WEBHOOK_URL` অতিরিক্ত alert পাঠায়। `backup/s3-lifecycle.json`-এ
+retention policy আছে।
+Storage backup-এ বর্তমান object bytes, bucket policy settings, owner IDs ও object
+metadata থাকে; Storage-এর পুরোনো archived versions/delete markers আলাদা করে
+সংরক্ষিত হয় না।
 
-- প্রতিটি শোরুম ডিভাইস অনলাইনে এনে Sync পেজে pending অপারেশন সিঙ্ক করুন এবং
-  conflict-গুলো যাচাই করে সমাধান করুন। ডিভাইসের IndexedDB-তে থাকা unsynced
-  offline অপারেশন server-side JSON backup-এ থাকে না।
-- JSON backup আলাদা, access-controlled storage-এ রাখুন। Supabase Auth,
-  database schema/configuration এবং Storage-এর জন্য Supabase project-level
-  backup-ও আলাদাভাবে প্রস্তুত রাখুন।
-- disposable staging project-এ বর্তমান migrations প্রয়োগ করুন এবং backup-এ
-  থাকা user ID-গুলোর matching Auth accounts provision করুন। তারপর Settings থেকে
-  JSON restore করুন। Restore target-এর application tables প্রতিস্থাপন করে;
-  তাই drill কখনও production project-এ চালাবেন না।
-- restore-এর পর table row counts, user/role ও branch links, stock quantities,
-  sales/transactions, finance ledger এবং audit history যাচাই করুন; staging-এ
-  login ও গুরুত্বপূর্ণ workflows পরীক্ষা করুন। নতুন sale ও purchase তৈরি করে
-  invoice/document sequence এবং inventory movement sequence আগের মানের চেয়ে
-  এগোয় কি না যাচাই করুন। JSON restore drill এবং
-  `npm run db:smoke` আলাদা পরীক্ষা—smoke test শুধু database functions/RLS
-  যাচাই করে, application backup restore করে না।
+`.github/workflows/backup-restore-drill.yml` প্রতি রবিবার 04:00 UTC-তে সর্বশেষ
+archive আলাদা staging Supabase project-এ restore করে, Storage files ফেরত দেয়,
+`db:check` এবং rollback-only `db:smoke` চালায়। Manual `workflow_dispatch`-ও
+আছে। এটি staging-এর Auth users truncate, public schema replace এবং Storage
+buckets/objects clear করে—সুতরাং staging project-টি শুধু restore drill-এর জন্য
+আলাদা রাখুন। Workflow-এর project-ref guard production target প্রত্যাখ্যান করে।
+
+প্রথমবার চালুর আগে GitHub repository variables সেট করুন:
+
+- `BACKUP_ENABLED=true`, `RESTORE_DRILL_ENABLED=true` (সব credentials যাচাই
+  এবং প্রথম manual run সফল হওয়ার পর)
+- `PRODUCTION_PROJECT_REF`, `STAGING_PROJECT_REF`, `STAGING_SUPABASE_URL`
+- `BACKUP_AWS_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_KMS_KEY_ARN`
+
+GitHub Actions secrets সেট করুন:
+
+- `BACKUP_DB_URL`, `BACKUP_SERVICE_ROLE_KEY`
+- `BACKUP_AWS_ROLE_ARN`, `RESTORE_AWS_ROLE_ARN` — GitHub OIDC trust-সহ আলাদা
+  least-privilege AWS roles; long-lived AWS access key ব্যবহার করবেন না
+- `BACKUP_AGE_RECIPIENT`, `BACKUP_AGE_IDENTITY` — `age-keygen` দিয়ে key বানিয়ে
+  private identity repository-এর বাইরে password manager-এও সংরক্ষণ করুন
+- `STAGING_DB_URL`, `STAGING_SERVICE_ROLE_KEY`
+- ঐচ্ছিক `BACKUP_ALERT_WEBHOOK_URL`
+
+Backup role শুধু নিজের prefix-এ object লিখবে; restore role শুধু object পড়বে।
+AWS bucket Supabase project/account থেকে আলাদা account-এ রাখুন, public access
+সম্পূর্ণ বন্ধ করুন, versioning ও default SSE-KMS চালু করুন, এবং
+`backup/s3-lifecycle.json` policy-টি একবার
+`aws s3api put-bucket-lifecycle-configuration --bucket <bucket> --lifecycle-configuration file://backup/s3-lifecycle.json`
+দিয়ে প্রয়োগ করুন। Workflow configuration ভুল থাকলে backup upload-এর আগেই
+ব্যর্থ হবে। `BACKUP_ENABLED` ও `RESTORE_DRILL_ENABLED` চালু না করা পর্যন্ত
+scheduled job skip হবে; প্রথমে দুই workflow-ই manual dispatch করে যাচাই করুন।
+Writer role-এ ওই bucket-এর read/delete permission দেবেন না; multipart upload-এর
+জন্য প্রয়োজনীয় `PutObject`, `AbortMultipartUpload` ও bucket security/lifecycle
+read checks দিন। Restore role-এ শুধু prefix-scoped `ListBucket`/`GetObject` এবং
+KMS decrypt permission দিন। `age-keygen -o salesnstock-backup.agekey` দিয়ে
+private key তৈরি করুন; `age-keygen -y salesnstock-backup.agekey`-এর output হবে
+`BACKUP_AGE_RECIPIENT`।
+
+Archive-এ app migrations, `supabase/config.toml`, `vercel.json`, `.env.example`,
+README ও source commit সংরক্ষিত হয়; কিন্তু Supabase Dashboard-এর Auth provider,
+SMTP/redirect settings, Vercel-এর secret values, billing/network controls বা
+অন্যান্য vendor-managed project settings export করা যায় না। এগুলোর live values
+আলাদা secret manager-এ রাখুন এবং disaster recovery-তে পুনরায় configure করুন।
+Auth sessions/refresh tokens-ও backup হয় না; restore-পরবর্তী login পুনরায় করতে
+হবে। Auth password hashes encrypted database artifact-এ থাকে—decryption key-কে
+database/backup storage থেকে আলাদা করে সীমিত access-এ রাখুন।
+
+### Device-local offline queue
+
+একটি ডিভাইস সম্পূর্ণ offline থাকা অবস্থায় কোনো server-side schedule তার
+IndexedDB-তে থাকা pending operation পেতে পারে না। প্রতিটি signed-in user-এর
+নিজস্ব queue Sync পেজ থেকে ১২+ অক্ষরের passphrase দিয়ে AES-GCM encrypted file
+হিসেবে export/import করা যায়; export-এ অন্য user বা ownerless entry অন্তর্ভুক্ত
+হয় না, এবং import একই project/account-এ operation ID ধরে merge করে। Passphrase
+হারালে ফাইল উদ্ধার করা যাবে না। Export করা ফাইলটি ডিভাইসের বাইরে, আলাদা নিরাপদ
+storage-এ রাখুন; সুযোগ পেলেই device online করে Sync করুন এবং conflict review করুন।
+
+JSON backup, scheduled archive এবং restore drill—তিনটি আলাদা স্তর। Backup সফল
+হওয়া restore যাচাইয়ের বিকল্প নয়; GitHub Actions-এ উভয় schedule সক্রিয় এবং
+সর্বশেষ restore drill সফল কি না নিয়মিত দেখুন।

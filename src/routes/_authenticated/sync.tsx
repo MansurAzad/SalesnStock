@@ -2,11 +2,14 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Download, Upload } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 import { PageHeader } from "@/components/BranchPicker";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -22,7 +25,10 @@ import {
   useOnline,
   useOutbox,
   deviceName,
+  getOwnedOutboxOperations,
+  restoreOwnedOutboxOperations,
 } from "@/lib/offline";
+import { decryptOfflineOperations, encryptOfflineOperations } from "@/lib/offline-backup";
 import { useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { fetchAllPages } from "@/lib/paginated-query";
@@ -47,6 +53,11 @@ function SyncPage() {
   const box = useOutbox(me?.id);
   // deviceName() writes to localStorage — resolve it once, not on every render.
   const [device] = useState(deviceName);
+  const [backupPassphrase, setBackupPassphrase] = useState("");
+  const [backupPassphraseConfirm, setBackupPassphraseConfirm] = useState("");
+  const [offlineBackupFile, setOfflineBackupFile] = useState<File | null>(null);
+  const [offlineBackupBusy, setOfflineBackupBusy] = useState(false);
+  const ownedEntries = box.ops.filter((operation) => operation.user_id === me?.id).length;
   const { data: conflicts = [], error } = useQuery({
     queryKey: ["offline-conflicts"],
     queryFn: async () => {
@@ -104,6 +115,71 @@ function SyncPage() {
       return;
     }
     qc.invalidateQueries({ queryKey: ["offline-conflicts"] });
+  }
+
+  async function exportOfflineQueue() {
+    if (!me?.id) return;
+    if (backupPassphrase.length < 12) {
+      toast.error(t("Use a passphrase with at least 12 characters."));
+      return;
+    }
+    if (backupPassphrase !== backupPassphraseConfirm) {
+      toast.error(t("The passphrases do not match."));
+      return;
+    }
+    setOfflineBackupBusy(true);
+    try {
+      const operations = await getOwnedOutboxOperations(me.id);
+      if (operations.length === 0) {
+        toast.info(t("There are no operations owned by your account to export."));
+        return;
+      }
+      const encrypted = await encryptOfflineOperations(
+        operations,
+        SUPABASE_PROJECT_ID,
+        me.id,
+        backupPassphrase,
+      );
+      const url = URL.createObjectURL(
+        new Blob([encrypted], { type: "application/json;charset=utf-8" }),
+      );
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `salesnstock-offline-queue-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      toast.success(t("Encrypted offline backup downloaded."));
+      setBackupPassphrase("");
+      setBackupPassphraseConfirm("");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setOfflineBackupBusy(false);
+    }
+  }
+
+  async function restoreOfflineQueue() {
+    if (!me?.id || !offlineBackupFile) return;
+    setOfflineBackupBusy(true);
+    try {
+      const operations = await decryptOfflineOperations(
+        await offlineBackupFile.text(),
+        SUPABASE_PROJECT_ID,
+        me.id,
+        backupPassphrase,
+      );
+      const added = await restoreOwnedOutboxOperations(me.id, operations);
+      toast.success(`${added} ${t("offline operations restored to this device.")}`);
+      setBackupPassphrase("");
+      setBackupPassphraseConfirm("");
+      setOfflineBackupFile(null);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setOfflineBackupBusy(false);
+    }
   }
 
   return (
@@ -204,6 +280,76 @@ function SyncPage() {
             )}
           </TableBody>
         </Table>
+      </Card>
+      <Card className="mb-8 space-y-4 p-5">
+        <div>
+          <h2 className="font-semibold">{t("Encrypted recovery for this device")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t(
+              "Scheduled server backups cannot see a device while it is offline. Export your own unsynced operations to an encrypted file and keep it in a separate secure location.",
+            )}
+          </p>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="space-y-2">
+            <label htmlFor="offline-backup-passphrase" className="text-sm font-medium">
+              {t("Backup passphrase (at least 12 characters)")}
+            </label>
+            <Input
+              id="offline-backup-passphrase"
+              type="password"
+              autoComplete="new-password"
+              value={backupPassphrase}
+              onChange={(event) => setBackupPassphrase(event.target.value)}
+            />
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="offline-backup-confirm" className="text-sm font-medium">
+              {t("Confirm export passphrase")}
+            </label>
+            <Input
+              id="offline-backup-confirm"
+              type="password"
+              autoComplete="new-password"
+              value={backupPassphraseConfirm}
+              onChange={(event) => setBackupPassphraseConfirm(event.target.value)}
+            />
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => void exportOfflineQueue()}
+            disabled={offlineBackupBusy || ownedEntries === 0 || !me?.id}
+          >
+            <Download className="mr-2 h-4 w-4" />
+            {t("Encrypt and export my offline entries")}
+          </Button>
+          <span className="self-center text-xs text-muted-foreground">
+            {ownedEntries} {t("entries owned by this account")}
+          </span>
+        </div>
+        <div className="grid gap-3 border-t pt-4 sm:grid-cols-[1fr_auto]">
+          <Input
+            key={offlineBackupFile?.name ?? "no-offline-backup"}
+            type="file"
+            accept=".json,application/json"
+            aria-label={t("Encrypted offline backup file")}
+            onChange={(event) => setOfflineBackupFile(event.target.files?.[0] ?? null)}
+          />
+          <Button
+            onClick={() => void restoreOfflineQueue()}
+            disabled={offlineBackupBusy || !offlineBackupFile || !me?.id}
+          >
+            <Upload className="mr-2 h-4 w-4" />
+            {t("Decrypt and restore to this device")}
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {t(
+            "Import merges by operation ID and never replaces an existing local entry. The passphrase and project account must match the export.",
+          )}
+        </p>
       </Card>
       <h2 className="mb-2 font-semibold">Rejected on sync (all devices)</h2>
       {error && (

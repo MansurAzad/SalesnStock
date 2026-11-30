@@ -1,0 +1,100 @@
+name: Encrypted off-site backup
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: salesnstock-offsite-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: vars.BACKUP_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      BACKUP_AWS_REGION: ${{ vars.BACKUP_AWS_REGION }}
+      BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+      BACKUP_KMS_KEY_ARN: ${{ vars.BACKUP_KMS_KEY_ARN }}
+      BACKUP_PROJECT_REF: ${{ vars.PRODUCTION_PROJECT_REF }}
+      DB_URL: ${{ secrets.BACKUP_DB_URL }}
+      SUPABASE_URL: https://${{ vars.PRODUCTION_PROJECT_REF }}.supabase.co
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BACKUP_SERVICE_ROLE_KEY }}
+      BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+      BACKUP_ALERT_WEBHOOK_URL: ${{ secrets.BACKUP_ALERT_WEBHOOK_URL }}
+    steps:
+      - name: Check out source and restore context
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Install backup tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes age postgresql-client jq
+      - name: Assume the backup writer role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.BACKUP_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.BACKUP_AWS_REGION }}
+      - name: Verify bucket security and retention
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws s3api get-public-access-block --bucket "$BACKUP_S3_BUCKET" \
+            | jq -e '.PublicAccessBlockConfiguration | .BlockPublicAcls and .IgnorePublicAcls and .BlockPublicPolicy and .RestrictPublicBuckets' >/dev/null
+          aws s3api get-bucket-versioning --bucket "$BACKUP_S3_BUCKET" \
+            | jq -e '.Status == "Enabled"' >/dev/null
+          aws s3api get-bucket-encryption --bucket "$BACKUP_S3_BUCKET" \
+            | jq -e --arg key "$BACKUP_KMS_KEY_ARN" '.ServerSideEncryptionConfiguration.Rules | any(.ApplyServerSideEncryptionByDefault.SSEAlgorithm == "aws:kms" and .ApplyServerSideEncryptionByDefault.KMSMasterKeyID == $key)' >/dev/null
+          aws s3api get-bucket-lifecycle-configuration --bucket "$BACKUP_S3_BUCKET" \
+            | jq -e 'any(.Rules[]; .ID == "salesnstock-encrypted-backup-retention" and .Status == "Enabled" and .Expiration.Days == 90)' >/dev/null
+      - name: Prepare temporary backup directory
+        run: echo "BACKUP_OUTPUT_DIR=$RUNNER_TEMP/salesnstock-backup" >> "$GITHUB_ENV"
+      - name: Create database, Auth, Storage, and recovery-context snapshot
+        run: node scripts/create-offsite-backup.mjs
+      - name: Encrypt and upload the backup
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/salesnstock-backup.tar.gz"
+          encrypted="$archive.age"
+          tar -czf "$archive" -C "$BACKUP_OUTPUT_DIR" .
+          age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$encrypted" "$archive"
+          checksum="$(sha256sum "$encrypted" | awk '{print $1}')"
+          key="salesnstock/$(date -u +%Y/%m/%d)/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar.gz.age"
+          printf '%s\n' "$checksum" > "$RUNNER_TEMP/backup.sha256"
+          aws s3 cp "$encrypted" "s3://$BACKUP_S3_BUCKET/$key" \
+            --sse aws:kms --sse-kms-key-id "$BACKUP_KMS_KEY_ARN" --only-show-errors
+          aws s3 cp "$RUNNER_TEMP/backup.sha256" "s3://$BACKUP_S3_BUCKET/$key.sha256" \
+            --sse aws:kms --sse-kms-key-id "$BACKUP_KMS_KEY_ARN" --only-show-errors
+          echo "Uploaded encrypted backup to s3://$BACKUP_S3_BUCKET/$key"
+      - name: Alert on backup failure
+        if: failure() && env.BACKUP_ALERT_WEBHOOK_URL != ''
+        continue-on-error: true
+        shell: bash
+        run: |
+          payload="$(jq -n --arg text "SalesnStock off-site backup failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{text: $text}')"
+          curl --silent --show-error --fail --max-time 10 \
+            -H 'Content-Type: application/json' \
+            --data "$payload" "$BACKUP_ALERT_WEBHOOK_URL"
+      - name: Remove plaintext backup material from the runner
+        if: always()
+        run: |
+          rm -rf "$BACKUP_OUTPUT_DIR" \
+            "$RUNNER_TEMP/salesnstock-backup.tar.gz" \
+            "$RUNNER_TEMP/salesnstock-backup.tar.gz.age" \
+            "$RUNNER_TEMP/backup.sha256"
