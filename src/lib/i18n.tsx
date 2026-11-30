@@ -50,7 +50,8 @@ const dict: Record<string, string> = {
     "ব্যাকআপের ওপর নির্ভর করার আগে প্রতিটি শোরুম ডিভাইস সিঙ্ক করুন এবং সব কনফ্লিক্ট সমাধান করুন। ডিভাইসে থাকা সিঙ্ক না হওয়া অফলাইন কাজ ব্যাকআপে অন্তর্ভুক্ত নয়। রিস্টোর পরীক্ষা শুধু স্টেজিংয়ে করুন, প্রোডাকশনে নয়।",
   "Return the entire invoice": "সম্পূর্ণ ইনভয়েস ফেরত দিন",
   "all items": "সব পণ্য",
-  "Stock goes back and a refund is recorded. Reason:": "স্টক ফেরত যাবে এবং রিফান্ড নথিভুক্ত হবে। কারণ:",
+  "Stock goes back and a refund is recorded. Reason:":
+    "স্টক ফেরত যাবে এবং রিফান্ড নথিভুক্ত হবে। কারণ:",
   "Return all": "সব ফেরত",
   "Entries without a recorded owner are held for review and will not sync automatically.":
     "মালিকানা রেকর্ড নেই এমন এন্ট্রি পর্যালোচনার জন্য রাখা হবে; স্বয়ংক্রিয়ভাবে সিঙ্ক হবে না।",
