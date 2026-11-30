@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ScanButton } from "@/components/BarcodeScanner";
-import { productLabel, taka, useBranches, useMe, useProducts } from "@/lib/erp";
+import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
 import { isValidImei } from "@/lib/imei";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { Card } from "@/components/ui/card";
@@ -82,6 +82,7 @@ function useSuppliers() {
 function Receive({ branch }: { branch: string }) {
   const qc = useQueryClient();
   const { data: me } = useMe();
+  const { data: settings } = useSettings();
   const { data: suppliers = [] } = useSuppliers();
   const { data: products = [] } = useProducts();
   const [supplier, setSupplier] = useState("");
@@ -93,11 +94,17 @@ function Receive({ branch }: { branch: string }) {
   const [method, setMethod] = useState("cash");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const canOperateBranch =
+    !!me &&
+    me.branch_id === branch &&
+    me.roles.some((role) => ["branch_manager", "sales", "accountant"].includes(role));
   const canReceive =
     !!me &&
     !!branch &&
     branch !== "all" &&
-    (me.canWriteHq || (me.branch_id === branch && me.roles.includes("branch_manager")));
+    (me.canWriteHq ||
+      (me.branch_id === branch && me.roles.includes("branch_manager")) ||
+      (!!settings?.allow_staff_purchasing && canOperateBranch));
   // Each line: IMEI[,IMEI2][,cost] — lets staff paste from Excel/CSV
   const lines = imeis
     .split(/\n/)
@@ -309,6 +316,7 @@ function Receive({ branch }: { branch: string }) {
 function History({ branch }: { branch: string }) {
   const qc = useQueryClient();
   const { data: me } = useMe();
+  const { data: settings } = useSettings();
   const { data: branches = [] } = useBranches();
   const [open, setOpen] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -330,7 +338,11 @@ function History({ branch }: { branch: string }) {
   });
   const canActOn = (p: { branch_id: string }) =>
     !!me &&
-    (me.canWriteHq || (me.branch_id === p.branch_id && me.roles.includes("branch_manager")));
+    (me.canWriteHq ||
+      (me.branch_id === p.branch_id && me.roles.includes("branch_manager")) ||
+      (!!settings?.allow_staff_purchasing &&
+        me.branch_id === p.branch_id &&
+        me.roles.some((role) => ["branch_manager", "sales", "accountant"].includes(role))));
   const due = (p: { total: number; returned: number; paid: number }) =>
     Number(p.total) - Number(p.returned) - Number(p.paid);
   const totalDue = data.reduce((s, p) => s + due(p), 0);

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
-import { productLabel, taka, useBranches, useMe, useProducts } from "@/lib/erp";
+import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -57,6 +57,7 @@ const statusVariant: Record<string, string> = {
 function Inventory() {
   const { t } = useT();
   const { data: me } = useMe();
+  const { data: settings } = useSettings();
   const qc = useQueryClient();
   const [branch, setBranch] = useState("");
   const [status, setStatus] = useState("in_stock");
@@ -247,14 +248,25 @@ function Inventory() {
           </Card>
         </TabsContent>
         <TabsContent value="products">
-          <ProductsTab canEdit={!!me?.canWriteHq} />
+          <ProductsTab
+            canAdd={
+              !!me &&
+              (me.canWriteHq ||
+                (!!settings?.allow_staff_product_creation &&
+                  !!me.branch_id &&
+                  me.roles.some((role) =>
+                    ["branch_manager", "sales", "accountant"].includes(role),
+                  )))
+            }
+            canManage={!!me?.canWriteHq}
+          />
         </TabsContent>
       </Tabs>
     </div>
   );
 }
 
-function ProductsTab({ canEdit }: { canEdit: boolean }) {
+function ProductsTab({ canAdd, canManage }: { canAdd: boolean; canManage: boolean }) {
   const { data: products = [] } = useProducts();
   const qc = useQueryClient();
   const [f, setF] = useState({
@@ -383,7 +395,7 @@ function ProductsTab({ canEdit }: { canEdit: boolean }) {
   }
   return (
     <div className="space-y-3">
-      {canEdit && (
+      {canAdd && (
         <Card className="flex flex-wrap items-end gap-2 p-4">
           {(
             ["brand", "model", "variant", "purchase_price", "sale_price", "min_stock"] as const
@@ -435,7 +447,7 @@ function ProductsTab({ canEdit }: { canEdit: boolean }) {
               <TableHead className="text-right">Cost</TableHead>
               <TableHead className="text-right">MRP</TableHead>
               <TableHead className="text-right">Reorder at</TableHead>
-              {canEdit && <TableHead />}
+              {canManage && <TableHead />}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -449,7 +461,7 @@ function ProductsTab({ canEdit }: { canEdit: boolean }) {
                 <TableCell className="text-right tabular">{taka(p.purchase_price)}</TableCell>
                 <TableCell className="text-right tabular">{taka(p.sale_price)}</TableCell>
                 <TableCell className="text-right tabular">{p.min_stock || "—"}</TableCell>
-                {canEdit && (
+                {canManage && (
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">
                       <Button

@@ -12,6 +12,7 @@ import { HqOnly } from "@/components/HqOnly";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import {
@@ -66,6 +67,8 @@ function SettingsPage() {
   const qc = useQueryClient();
   const [f, setF] = useState<Record<string, string>>({});
   const [loaded, setLoaded] = useState(false);
+  const [allowStaffProductCreation, setAllowStaffProductCreation] = useState(false);
+  const [allowStaffPurchasing, setAllowStaffPurchasing] = useState(false);
   useEffect(() => {
     // The form is filled once. A later refetch (another admin saved, the tab
     // regained focus) must not throw away what this admin has typed.
@@ -73,6 +76,8 @@ function SettingsPage() {
       setF(
         Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v == null ? "" : String(v)])),
       );
+      setAllowStaffProductCreation(data.allow_staff_product_creation);
+      setAllowStaffPurchasing(data.allow_staff_purchasing);
       setLoaded(true);
     }
   }, [data, loaded]);
@@ -100,6 +105,23 @@ function SettingsPage() {
       return;
     }
     toast.success("Saved");
+    qc.invalidateQueries({ queryKey: ["settings"] });
+  }
+
+  async function saveStaffAccess() {
+    const { error } = await supabase
+      .from("app_settings")
+      .update({
+        allow_staff_product_creation: allowStaffProductCreation,
+        allow_staff_purchasing: allowStaffPurchasing,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", 1);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Staff access settings saved");
     qc.invalidateQueries({ queryKey: ["settings"] });
   }
 
@@ -290,6 +312,50 @@ function SettingsPage() {
 
         {canEdit && (
           <>
+            <Card className="space-y-5 p-6">
+              <div>
+                <h2 className="font-semibold">Staff product & purchase access</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  These switches allow assigned branch staff (Branch Manager, Sales/Cashier and
+                  Accountant) to use the selected workflows. Product records are shared across
+                  branches. Changes are enforced by database permissions as well as the interface.
+                </p>
+              </div>
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="allow-staff-products">Allow staff to add products</Label>
+                    <p className="text-sm text-muted-foreground">
+                      Staff may add a new product from Inventory → Products. They cannot edit or
+                      delete existing products.
+                    </p>
+                  </div>
+                  <Switch
+                    id="allow-staff-products"
+                    checked={allowStaffProductCreation}
+                    onCheckedChange={setAllowStaffProductCreation}
+                    aria-label="Allow staff to add products"
+                  />
+                </div>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="allow-staff-purchasing">Allow staff to create purchases</Label>
+                    <p className="text-sm text-muted-foreground">
+                      Assigned branch staff may receive stock, record supplier payments and return
+                      eligible items to the supplier for their own branch.
+                    </p>
+                  </div>
+                  <Switch
+                    id="allow-staff-purchasing"
+                    checked={allowStaffPurchasing}
+                    onCheckedChange={setAllowStaffPurchasing}
+                    aria-label="Allow staff to create purchases"
+                  />
+                </div>
+              </div>
+              <Button onClick={() => void saveStaffAccess()}>Save staff access</Button>
+            </Card>
+
             <Card className="space-y-5 p-6">
               <div className="flex items-start gap-3">
                 <DatabaseBackup className="mt-0.5 h-5 w-5 text-primary" />

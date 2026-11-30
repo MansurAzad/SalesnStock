@@ -225,6 +225,13 @@
       "when": 1794528000000,
       "tag": "0031_admin_backup_restore_reset",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1794614400000,
+      "tag": "0032_staff_product_purchase_controls",
+      "breakpoints": true
     }
   ]
 }

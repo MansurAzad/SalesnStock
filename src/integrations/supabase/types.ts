@@ -41,6 +41,8 @@ export type Database = {
       app_settings: {
         Row: {
           address: string | null;
+          allow_staff_product_creation: boolean;
+          allow_staff_purchasing: boolean;
           company_name: string;
           default_print_lang: string;
           id: number;
@@ -52,6 +54,8 @@ export type Database = {
         };
         Insert: {
           address?: string | null;
+          allow_staff_product_creation?: boolean;
+          allow_staff_purchasing?: boolean;
           company_name?: string;
           default_print_lang?: string;
           id?: number;
@@ -63,6 +67,8 @@ export type Database = {
         };
         Update: {
           address?: string | null;
+          allow_staff_product_creation?: boolean;
+          allow_staff_purchasing?: boolean;
           company_name?: string;
           default_print_lang?: string;
           id?: number;
@@ -1380,6 +1386,14 @@ export type Database = {
       create_admin_backup: {
         Args: { _label?: string };
         Returns: string;
+      };
+      can_staff_create_product: {
+        Args: { _uid: string };
+        Returns: boolean;
+      };
+      can_staff_purchase: {
+        Args: { _branch: string; _uid: string };
+        Returns: boolean;
       };
       restore_admin_backup: {
         Args: { _backup_id: string; _confirmation: string };
