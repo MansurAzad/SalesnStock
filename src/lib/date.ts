@@ -29,3 +29,15 @@ export const localDayEndIso = (day: string) => {
   const { y, mo, d } = parts(day);
   return new Date(y, mo, d, 23, 59, 59, 999).toISOString();
 };
+
+/** Dhaka calendar-day start as an ISO instant, independent of device timezone. */
+export const dhakaDayStartIso = (day: string) => {
+  const { y, mo, d } = parts(day);
+  return new Date(Date.UTC(y, mo, d) - 6 * 60 * 60 * 1000).toISOString();
+};
+
+/** Dhaka calendar-day end as an ISO instant, independent of device timezone. */
+export const dhakaDayEndIso = (day: string) => {
+  const { y, mo, d } = parts(day);
+  return new Date(Date.UTC(y, mo, d + 1) - 6 * 60 * 60 * 1000 - 1).toISOString();
+};

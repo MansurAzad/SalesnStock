@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -21,8 +21,17 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { downloadCsv } from "@/lib/csv";
-import { localDayEndIso, localDayStartIso, localToday } from "@/lib/date";
+import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
 import { PAYMENT_METHODS, methodLabel } from "@/lib/payment-methods";
+import { filterLedgerRows, summarizeLedger, summarizeLedgerCategories } from "@/lib/accounting";
+import { safeUrl } from "@/lib/url";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 export const Route = createFileRoute("/_authenticated/accounts")({
   head: () => ({ meta: [{ title: "Accounts — Dealer ERP" }] }),
@@ -32,9 +41,241 @@ export const Route = createFileRoute("/_authenticated/accounts")({
 const METHODS = PAYMENT_METHODS;
 
 const firstOfMonth = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+  return `${dhakaDate().slice(0, 7)}-01`;
 };
+
+type TransactionRow = {
+  id: string;
+  branch_id: string;
+  kind: string;
+  category: string;
+  amount: number;
+  note: string | null;
+  ref_id: string | null;
+  method: string | null;
+  created_by: string | null;
+  created_at: string;
+};
+
+type TransactionSource = {
+  title: string;
+  fields: [string, string][];
+  saleId?: string;
+  purchaseId?: string;
+  receiptUrl?: string | null;
+};
+
+const sourceValue = (value: string | number | null | undefined) =>
+  value === null || value === undefined || value === "" ? "—" : String(value);
+
+async function loadTransactionSource(tx: TransactionRow): Promise<TransactionSource | null> {
+  const id = tx.ref_id;
+  if (!id) return null;
+
+  if (tx.category === "Reversal") {
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
+    const linkedSource = data.ref_id ? await loadTransactionSource(data) : null;
+    return {
+      title: "Original transaction",
+      ...(linkedSource?.saleId ? { saleId: linkedSource.saleId } : {}),
+      ...(linkedSource?.purchaseId ? { purchaseId: linkedSource.purchaseId } : {}),
+      ...(linkedSource?.receiptUrl ? { receiptUrl: linkedSource.receiptUrl } : {}),
+      fields: [
+        ["Transaction ID", data.id],
+        ["Category", data.category],
+        ["Type", data.kind],
+        ["Amount", taka(data.amount)],
+        ["Method", methodLabel(data.method ?? "cash")],
+        ["Date", new Date(data.created_at).toLocaleString()],
+        ["Note", sourceValue(data.note)],
+        ["Source reference", sourceValue(data.ref_id)],
+      ],
+    };
+  }
+
+  if (["Sales", "Sale", "Down payment", "Sale refund"].includes(tx.category)) {
+    const { data, error } = await supabase
+      .from("sales")
+      .select("id,invoice_no,created_at,total,paid,status,sale_type,customers(name,phone)")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw error;
+    return data
+      ? {
+          title: "Sale",
+          saleId: data.id,
+          fields: [
+            ["Invoice", sourceValue(data.invoice_no)],
+            ["Date", new Date(data.created_at).toLocaleString()],
+            ["Customer", sourceValue(data.customers?.name)],
+            ["Phone", sourceValue(data.customers?.phone)],
+            ["Sale type", data.sale_type],
+            ["Total", taka(data.total)],
+            ["Paid", taka(data.paid)],
+            ["Status", data.status],
+          ],
+        }
+      : null;
+  }
+
+  if (tx.category === "finance_settlement") {
+    const { data, error } = await supabase
+      .from("finance_cases")
+      .select("id,customer_name,customer_phone,payer_name,ref_no,amount,status,settled_at,sale_id")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw error;
+    return data
+      ? {
+          title: "Finance settlement",
+          ...(data.sale_id ? { saleId: data.sale_id } : {}),
+          fields: [
+            ["Case ID", data.id],
+            ["Customer", data.customer_name],
+            ["Phone", sourceValue(data.customer_phone)],
+            ["Payment sender", sourceValue(data.payer_name)],
+            ["Reference", sourceValue(data.ref_no)],
+            ["Receivable", taka(data.amount)],
+            ["Status", data.status],
+            ["Settled at", data.settled_at ? new Date(data.settled_at).toLocaleString() : "—"],
+          ],
+        }
+      : null;
+  }
+
+  if (["Purchase payment", "Supplier refund"].includes(tx.category)) {
+    const { data, error } = await supabase
+      .from("purchases")
+      .select("id,supplier_invoice,total,paid,returned,created_at,suppliers(name)")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw error;
+    return data
+      ? {
+          title: "Purchase",
+          purchaseId: data.id,
+          fields: [
+            ["Supplier", sourceValue(data.suppliers?.name)],
+            ["Supplier invoice", sourceValue(data.supplier_invoice)],
+            ["Date", new Date(data.created_at).toLocaleString()],
+            ["Total", taka(data.total)],
+            ["Paid", taka(data.paid)],
+            ["Returned", taka(data.returned)],
+            [
+              "Due",
+              taka(Math.max(0, Number(data.total) - Number(data.returned) - Number(data.paid))),
+            ],
+          ],
+        }
+      : null;
+  }
+
+  if (tx.category === "Installment") {
+    const { data, error } = await supabase
+      .from("installment_plans")
+      .select(
+        "id,months,status,financed_amount,down_payment,monthly_amount,sale_id,sales(invoice_no),customers(name,phone)",
+      )
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw error;
+    const sequence = Number(/Installment #(\d+)/i.exec(tx.note ?? "")?.[1]);
+    let installment: {
+      seq: number;
+      due_date: string;
+      amount: number;
+      paid_amount: number;
+      paid_at: string | null;
+    } | null = null;
+    if (Number.isInteger(sequence) && sequence > 0) {
+      const { data: row, error: installmentError } = await supabase
+        .from("installments")
+        .select("seq,due_date,amount,paid_amount,paid_at")
+        .eq("plan_id", id)
+        .eq("seq", sequence)
+        .maybeSingle();
+      if (installmentError) throw installmentError;
+      installment = row;
+    }
+    const installmentFields: [string, string][] = installment
+      ? [
+          ["Installment no.", String(installment.seq)],
+          ["Due date", installment.due_date],
+          ["Installment amount", taka(installment.amount)],
+          ["Paid amount", taka(installment.paid_amount)],
+          ["Paid at", installment.paid_at ? new Date(installment.paid_at).toLocaleString() : "—"],
+        ]
+      : [];
+    return data
+      ? {
+          title: "Installment plan",
+          saleId: data.sale_id,
+          fields: [
+            ["Invoice", sourceValue(data.sales?.invoice_no)],
+            ["Customer", sourceValue(data.customers?.name)],
+            ["Phone", sourceValue(data.customers?.phone)],
+            ["Financed amount", taka(data.financed_amount)],
+            ["Down payment", taka(data.down_payment)],
+            ["Monthly amount", taka(data.monthly_amount)],
+            ["Months", String(data.months)],
+            ["Status", data.status],
+            ...installmentFields,
+          ],
+        }
+      : null;
+  }
+
+  if (["Finance partner receipt", "Finance partner payment"].includes(tx.category)) {
+    const { data, error } = await supabase
+      .from("finance_partners")
+      .select("id,name,contact")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw error;
+    return data
+      ? {
+          title: "Finance partner",
+          fields: [
+            ["Partner", data.name],
+            ["Contact", sourceValue(data.contact)],
+            ["Partner ID", data.id],
+          ],
+        }
+      : null;
+  }
+
+  const { data, error } = await supabase
+    .from("expenses")
+    .select(
+      "id,voucher_no,expense_date,category,amount,status,bill_no,note,method,attachment_url,approved_at",
+    )
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw error;
+  return data
+    ? {
+        title: "Expense",
+        receiptUrl: data.attachment_url,
+        fields: [
+          ["Voucher", sourceValue(data.voucher_no)],
+          ["Date", data.expense_date],
+          ["Category", data.category],
+          ["Amount", taka(data.amount)],
+          ["Method", methodLabel(data.method)],
+          ["Bill / token", sourceValue(data.bill_no)],
+          ["Status", data.status],
+          ["Approved at", data.approved_at ? new Date(data.approved_at).toLocaleString() : "—"],
+          ["Note", sourceValue(data.note)],
+        ],
+      }
+    : null;
+}
 
 function Accounts() {
   const { t } = useT();
@@ -42,8 +283,12 @@ function Accounts() {
   const qc = useQueryClient();
   const [branch, setBranch] = useState("");
   const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState("all");
+  const [methodFilter, setMethodFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [selectedTransaction, setSelectedTransaction] = useState<TransactionRow | null>(null);
   const [from, setFrom] = useState(firstOfMonth);
-  const [to, setTo] = useState(localToday);
+  const [to, setTo] = useState(dhakaDate);
   const [f, setF] = useState({
     category: "Other income",
     amount: "",
@@ -81,32 +326,24 @@ function Accounts() {
   );
 
   // The ledger the user is actually looking at: branch + period + search.
-  const shown = data.filter((x) => {
+  const dateAndSearchRows = data.filter((x) => {
     const at = new Date(x.created_at);
-    if (from && at < new Date(localDayStartIso(from))) return false;
-    if (to && at > new Date(localDayEndIso(to))) return false;
+    if (from && at < new Date(dhakaDayStartIso(from))) return false;
+    if (to && at > new Date(dhakaDayEndIso(to))) return false;
     if (
       search &&
-      !`${x.category} ${x.note ?? ""} ${bname(x.branch_id)} ${x.method ?? ""}`
+      !`${x.category} ${x.note ?? ""} ${bname(x.branch_id)} ${x.method ?? ""} ${x.id} ${x.ref_id ?? ""}`
         .toLowerCase()
         .includes(search.toLowerCase())
     )
       return false;
     return true;
   });
-
-  const income = shown.filter((x) => x.kind === "income").reduce((a, x) => a + Number(x.amount), 0);
-  const expense = shown
-    .filter((x) => x.kind === "expense")
-    .reduce((a, x) => a + Number(x.amount), 0);
-  const byMethod = METHODS.map((m) => {
-    const rows = shown.filter((x) => (x.method ?? "cash") === m);
-    const plus = rows.filter((x) => x.kind === "income").reduce((a, x) => a + Number(x.amount), 0);
-    const minus = rows
-      .filter((x) => x.kind === "expense")
-      .reduce((a, x) => a + Number(x.amount), 0);
-    return { method: m, in: plus, out: minus, net: plus - minus };
-  });
+  const categoryRows = summarizeLedgerCategories(dateAndSearchRows);
+  const shown = filterLedgerRows(dateAndSearchRows, kindFilter, methodFilter).filter(
+    (row) => categoryFilter === "all" || row.category === categoryFilter,
+  );
+  const { income, expense, netMovement, byMethod } = summarizeLedger(dateAndSearchRows);
 
   async function add() {
     if (branch === "all" || !branch) {
@@ -154,6 +391,10 @@ function Accounts() {
   }
 
   function exportCsv() {
+    if (from && to && from > to) {
+      toast.error(t("The From date cannot be after the To date."));
+      return;
+    }
     downloadCsv(
       shown.map((x) => ({
         Date: new Date(x.created_at).toLocaleString(),
@@ -169,6 +410,9 @@ function Accounts() {
   }
 
   const filtered = !!(from || to || search);
+  const hasDrilldownFilter =
+    kindFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all";
+  const periodError = !!(from && to && from > to);
 
   return (
     <div>
@@ -212,26 +456,88 @@ function Accounts() {
             All time
           </Button>
         )}
-        <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={exportCsv}
+          disabled={!shown.length || periodError}
+        >
           Export CSV
         </Button>
       </div>
-      {branch && branch !== "all" && <DailyCash branch={branch} canWrite={canDailyCash} />}
+      {periodError && (
+        <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          {t("The From date cannot be after the To date.")}
+        </p>
+      )}
+      {branch && branch !== "all" && (
+        <DailyCash
+          branch={branch}
+          canWrite={canDailyCash}
+          onShowTransactions={(day) => {
+            setFrom(day);
+            setTo(day);
+            setSearch("");
+            setKindFilter("all");
+            setMethodFilter("all");
+            setCategoryFilter("all");
+            document.getElementById("account-transactions")?.scrollIntoView({ behavior: "smooth" });
+          }}
+        />
+      )}
       <div className="mb-4 grid gap-4 sm:grid-cols-3">
         <Card className="p-5">
           <div className="text-xs uppercase text-muted-foreground">{t("Income")}</div>
           <div className="mt-1 font-display text-2xl text-success tabular">{taka(income)}</div>
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto p-0"
+            onClick={() => {
+              setKindFilter(kindFilter === "income" ? "all" : "income");
+              setMethodFilter("all");
+              setCategoryFilter("all");
+            }}
+          >
+            {t("View income entries")}
+          </Button>
         </Card>
         <Card className="p-5">
           <div className="text-xs uppercase text-muted-foreground">{t("Expense")}</div>
           <div className="mt-1 font-display text-2xl text-destructive tabular">{taka(expense)}</div>
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto p-0"
+            onClick={() => {
+              setKindFilter(kindFilter === "expense" ? "all" : "expense");
+              setMethodFilter("all");
+              setCategoryFilter("all");
+            }}
+          >
+            {t("View expense entries")}
+          </Button>
         </Card>
         <Card className="border-accent bg-accent/15 p-5">
-          <div className="text-xs uppercase text-muted-foreground">{t("Cash balance")}</div>
-          <div className="mt-1 font-display text-2xl tabular">{taka(income - expense)}</div>
+          <div className="text-xs uppercase text-muted-foreground">
+            {t("Net movement (all methods)")}
+          </div>
+          <div className="mt-1 font-display text-2xl tabular">{taka(netMovement)}</div>
           {filtered && (
-            <div className="mt-1 text-xs text-muted-foreground">for the selected period</div>
+            <div className="mt-1 text-xs text-muted-foreground">{t("for the selected period")}</div>
           )}
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto p-0"
+            onClick={() => {
+              setKindFilter("all");
+              setMethodFilter("all");
+              setCategoryFilter("all");
+            }}
+          >
+            {t("View all entries")}
+          </Button>
         </Card>
       </div>
       {byMethod.some((m) => m.in || m.out) && (
@@ -239,16 +545,64 @@ function Accounts() {
           {byMethod
             .filter((m) => m.in || m.out)
             .map((m) => (
-              <Card key={m.method} className="p-4">
-                <div className="text-xs uppercase text-muted-foreground">
-                  {methodLabel(m.method)}
-                </div>
-                <div className="mt-1 font-display text-xl tabular">{taka(m.net)}</div>
-                <div className="mt-1 text-xs text-muted-foreground tabular">
-                  +{taka(m.in)} / −{taka(m.out)}
-                </div>
-              </Card>
+              <button
+                type="button"
+                key={m.method}
+                className="text-left"
+                aria-pressed={methodFilter === m.method}
+                onClick={() => {
+                  setMethodFilter(methodFilter === m.method ? "all" : m.method);
+                  setKindFilter("all");
+                  setCategoryFilter("all");
+                }}
+              >
+                <Card
+                  className={`h-full p-4 ${methodFilter === m.method ? "border-primary ring-1 ring-primary" : ""}`}
+                >
+                  <div className="text-xs uppercase text-muted-foreground">
+                    {methodLabel(m.method)}
+                  </div>
+                  <div className="mt-1 font-display text-xl tabular">{taka(m.net)}</div>
+                  <div className="mt-1 text-xs text-muted-foreground tabular">
+                    +{taka(m.in)} / −{taka(m.out)}
+                  </div>
+                </Card>
+              </button>
             ))}
+        </div>
+      )}
+      {categoryRows.length > 0 && (
+        <div className="mb-4">
+          <div className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
+            {t("Drill down by category")}
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {categoryRows.map((row) => (
+              <button
+                type="button"
+                key={row.category}
+                className="text-left"
+                aria-pressed={categoryFilter === row.category}
+                onClick={() => {
+                  setCategoryFilter(categoryFilter === row.category ? "all" : row.category);
+                  setKindFilter("all");
+                  setMethodFilter("all");
+                }}
+              >
+                <Card
+                  className={`h-full p-3 ${categoryFilter === row.category ? "border-primary ring-1 ring-primary" : ""}`}
+                >
+                  <div className="truncate text-sm font-medium" title={row.category}>
+                    {row.category}
+                  </div>
+                  <div className="mt-1 text-xs text-muted-foreground tabular">
+                    +{taka(row.in)} / −{taka(row.out)}
+                  </div>
+                  <div className="mt-1 text-sm font-semibold tabular">{taka(row.net)}</div>
+                </Card>
+              </button>
+            ))}
+          </div>
         </div>
       )}
       {canAddIncome && (
@@ -320,12 +674,32 @@ function Accounts() {
         value={search}
         onChange={(e) => setSearch(e.target.value)}
       />
+      {hasDrilldownFilter && (
+        <div className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+          {t("Showing filtered entries")}
+          {kindFilter !== "all" && <span className="capitalize">· {kindFilter}</span>}
+          {methodFilter !== "all" && <span>· {methodLabel(methodFilter)}</span>}
+          {categoryFilter !== "all" && <span>· {categoryFilter}</span>}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setKindFilter("all");
+              setMethodFilter("all");
+              setCategoryFilter("all");
+            }}
+          >
+            {t("Clear filters")}
+          </Button>
+        </div>
+      )}
       {error && (
         <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
           Could not load the ledger: {error.message}
         </p>
       )}
       <Card>
+        <div id="account-transactions" />
         <Table>
           <TableHeader>
             <TableRow>
@@ -335,7 +709,7 @@ function Accounts() {
               <TableHead>{t("Note")}</TableHead>
               <TableHead>Method</TableHead>
               <TableHead className="text-right">{t("Amount")}</TableHead>
-              <TableHead />
+              <TableHead>{t("Details")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -351,29 +725,159 @@ function Accounts() {
                 >
                   {x.kind === "income" ? "+" : "−"} {taka(x.amount)}
                 </TableCell>
-                <TableCell className="text-right">
-                  {canReverse(x) &&
-                    x.ref_id === null &&
-                    x.kind === "income" &&
-                    !reversedIds.has(x.id) &&
-                    x.category !== "Reversal" && (
-                      <Button size="sm" variant="outline" onClick={() => reverse(x.id)}>
-                        Reverse
-                      </Button>
-                    )}
+                <TableCell>
+                  <div className="flex justify-end gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => setSelectedTransaction(x)}>
+                      {t("Details")}
+                    </Button>
+                    {canReverse(x) &&
+                      x.ref_id === null &&
+                      x.kind === "income" &&
+                      !reversedIds.has(x.id) &&
+                      x.category !== "Reversal" && (
+                        <Button size="sm" variant="outline" onClick={() => reverse(x.id)}>
+                          Reverse
+                        </Button>
+                      )}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}
             {shown.length === 0 && (
               <TableRow>
                 <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
-                  {data.length ? "No entries match this period or search." : "No transactions yet."}
+                  {data.length
+                    ? t("No entries match the selected filters.")
+                    : t("No transactions yet.")}
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
       </Card>
+      {selectedTransaction && (
+        <TransactionDetailsDialog
+          transaction={selectedTransaction}
+          branchName={bname(selectedTransaction.branch_id)}
+          onClose={() => setSelectedTransaction(null)}
+        />
+      )}
     </div>
+  );
+}
+
+function TransactionDetailsDialog({
+  transaction,
+  branchName,
+  onClose,
+}: {
+  transaction: TransactionRow;
+  branchName: string;
+  onClose: () => void;
+}) {
+  const { t } = useT();
+  const {
+    data: source,
+    error,
+    isFetching,
+  } = useQuery({
+    queryKey: ["transaction-source", transaction.id],
+    enabled: !!transaction.ref_id,
+    queryFn: () => loadTransactionSource(transaction),
+  });
+  const fields: [string, string][] = [
+    [t("Transaction ID"), transaction.id],
+    [t("Branch"), branchName],
+    [t("Date"), new Date(transaction.created_at).toLocaleString()],
+    [t("Type"), transaction.kind],
+    [t("Category"), transaction.category],
+    [t("Amount"), taka(transaction.amount)],
+    [t("Method"), methodLabel(transaction.method ?? "cash")],
+    [t("Note"), sourceValue(transaction.note)],
+    [t("Source reference"), sourceValue(transaction.ref_id)],
+  ];
+  if (transaction.created_by) {
+    fields.push([t("Recorded by user ID"), transaction.created_by]);
+  }
+  const receiptUrl = source?.receiptUrl ? safeUrl(source.receiptUrl) : null;
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("Transaction details")}</DialogTitle>
+          <DialogDescription>
+            {t("Trace this ledger entry to its source record.")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+          {fields.map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <div className="text-xs text-muted-foreground">{label}</div>
+              <div className="break-all text-sm">{value}</div>
+            </div>
+          ))}
+        </div>
+        {!transaction.ref_id && (
+          <p className="text-sm text-muted-foreground">
+            {t("No source record is linked to this transaction.")}
+          </p>
+        )}
+        {transaction.ref_id && (
+          <div className="border-t pt-4">
+            <h3 className="mb-2 font-semibold">{t("Linked source")}</h3>
+            {isFetching && <p className="text-sm text-muted-foreground">{t("Loading source…")}</p>}
+            {error && (
+              <p className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+                {t("Could not load the linked source")}: {error.message}
+              </p>
+            )}
+            {!isFetching && !error && !source && (
+              <p className="text-sm text-muted-foreground">
+                {t("No linked source record is available for this entry.")}
+              </p>
+            )}
+            {source && (
+              <>
+                <h4 className="mb-2 text-sm font-medium">{t(source.title)}</h4>
+                <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+                  {source.fields.map(([label, value]) => (
+                    <div key={label} className="min-w-0">
+                      <div className="text-xs text-muted-foreground">{t(label)}</div>
+                      <div className="break-all text-sm">{value}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {source.saleId && (
+                    <Button size="sm" asChild>
+                      <Link to="/receipt/$saleId" params={{ saleId: source.saleId }}>
+                        {t("Open invoice")}
+                      </Link>
+                    </Button>
+                  )}
+                  {source.purchaseId && (
+                    <Button size="sm" variant="outline" asChild>
+                      <Link
+                        to="/purchase-print/$purchaseId"
+                        params={{ purchaseId: source.purchaseId }}
+                      >
+                        {t("Open purchase")}
+                      </Link>
+                    </Button>
+                  )}
+                  {receiptUrl && (
+                    <Button size="sm" variant="outline" asChild>
+                      <a href={receiptUrl} target="_blank" rel="noreferrer noopener">
+                        {t("Open receipt")}
+                      </a>
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

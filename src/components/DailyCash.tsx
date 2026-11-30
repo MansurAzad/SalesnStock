@@ -20,7 +20,15 @@ import { dhakaDate } from "@/lib/date";
  * calendar day, and hands back the closing figure, so what the screen shows is
  * what the database proved.
  */
-export function DailyCash({ branch, canWrite }: { branch: string; canWrite: boolean }) {
+export function DailyCash({
+  branch,
+  canWrite,
+  onShowTransactions,
+}: {
+  branch: string;
+  canWrite: boolean;
+  onShowTransactions?: (day: string) => void;
+}) {
   const { t } = useT();
   const qc = useQueryClient();
   // The day boundary the ledger buckets by is the Dhaka calendar day, so the
@@ -89,6 +97,7 @@ export function DailyCash({ branch, canWrite }: { branch: string; canWrite: bool
     }
     toast.success("Day book saved");
     setNote("");
+    setSeeded("");
     qc.invalidateQueries({ queryKey: ["daily-cash"] });
     qc.invalidateQueries({ queryKey: ["transactions"] });
   }
@@ -146,6 +155,11 @@ export function DailyCash({ branch, canWrite }: { branch: string; canWrite: bool
             onChange={(e) => setDay(e.target.value)}
           />
         </div>
+        {onShowTransactions && (
+          <Button variant="outline" size="sm" onClick={() => onShowTransactions(day)}>
+            {t("View day's entries")}
+          </Button>
+        )}
         {day !== dhakaDate() && (
           <Button variant="ghost" size="sm" onClick={() => setDay(dhakaDate())}>
             Today
