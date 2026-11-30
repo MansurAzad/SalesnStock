@@ -886,6 +886,7 @@ export type Database = {
       products: {
         Row: {
           brand: string;
+          branch_id: string | null;
           created_at: string;
           id: string;
           kind: string;
@@ -897,6 +898,7 @@ export type Database = {
         };
         Insert: {
           brand: string;
+          branch_id?: string | null;
           created_at?: string;
           id?: string;
           kind?: string;
@@ -908,6 +910,7 @@ export type Database = {
         };
         Update: {
           brand?: string;
+          branch_id?: string | null;
           created_at?: string;
           id?: string;
           kind?: string;
@@ -917,7 +920,15 @@ export type Database = {
           sale_price?: number;
           variant?: string | null;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "products_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       profiles: {
         Row: {
@@ -1388,7 +1399,11 @@ export type Database = {
         Returns: string;
       };
       can_staff_create_product: {
-        Args: { _uid: string };
+        Args: { _branch: string; _uid: string };
+        Returns: boolean;
+      };
+      can_access_product: {
+        Args: { _product: string; _uid: string };
         Returns: boolean;
       };
       can_staff_purchase: {

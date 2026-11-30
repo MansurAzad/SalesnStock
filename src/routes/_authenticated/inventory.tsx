@@ -249,6 +249,8 @@ function Inventory() {
         </TabsContent>
         <TabsContent value="products">
           <ProductsTab
+            branchId={branch}
+            branches={branches}
             canAdd={
               !!me &&
               (me.canWriteHq ||
@@ -266,9 +268,21 @@ function Inventory() {
   );
 }
 
-function ProductsTab({ canAdd, canManage }: { canAdd: boolean; canManage: boolean }) {
+function ProductsTab({
+  branchId,
+  branches,
+  canAdd,
+  canManage,
+}: {
+  branchId: string;
+  branches: { id: string; name: string }[];
+  canAdd: boolean;
+  canManage: boolean;
+}) {
+  const { t } = useT();
   const { data: products = [] } = useProducts();
   const qc = useQueryClient();
+  const canCreateForBranch = !!branchId && branchId !== "all";
   const [f, setF] = useState({
     brand: "",
     model: "",
@@ -289,6 +303,10 @@ function ProductsTab({ canAdd, canManage }: { canAdd: boolean; canManage: boolea
     min_stock: string;
   } | null>(null);
   async function add() {
+    if (!canCreateForBranch) {
+      toast.error(t("Choose a branch before adding a product"));
+      return;
+    }
     const brand = f.brand.trim();
     const model = f.model.trim();
     if (!brand || !model) {
@@ -307,6 +325,7 @@ function ProductsTab({ canAdd, canManage }: { canAdd: boolean; canManage: boolea
     }
     const { error } = await supabase.from("products").insert({
       ...f,
+      branch_id: branchId,
       brand,
       model,
       variant: f.variant.trim() || null,
@@ -397,6 +416,11 @@ function ProductsTab({ canAdd, canManage }: { canAdd: boolean; canManage: boolea
     <div className="space-y-3">
       {canAdd && (
         <Card className="flex flex-wrap items-end gap-2 p-4">
+          {!canCreateForBranch && (
+            <p className="w-full text-sm text-muted-foreground">
+              {t("Choose a branch above to add a product for that branch.")}
+            </p>
+          )}
           {(
             ["brand", "model", "variant", "purchase_price", "sale_price", "min_stock"] as const
           ).map((k) => (
@@ -427,6 +451,7 @@ function ProductsTab({ canAdd, canManage }: { canAdd: boolean; canManage: boolea
             disabled={
               !f.brand.trim() ||
               !f.model.trim() ||
+              !canCreateForBranch ||
               !Number.isFinite(Number(f.purchase_price)) ||
               !Number.isFinite(Number(f.sale_price)) ||
               Number(f.purchase_price) < 0 ||
@@ -444,6 +469,7 @@ function ProductsTab({ canAdd, canManage }: { canAdd: boolean; canManage: boolea
               <TableHead>Brand</TableHead>
               <TableHead>Model</TableHead>
               <TableHead>Type</TableHead>
+              {canManage && <TableHead>Branch</TableHead>}
               <TableHead className="text-right">Cost</TableHead>
               <TableHead className="text-right">MRP</TableHead>
               <TableHead className="text-right">Reorder at</TableHead>
@@ -458,6 +484,12 @@ function ProductsTab({ canAdd, canManage }: { canAdd: boolean; canManage: boolea
                   {p.model} {p.variant}
                 </TableCell>
                 <TableCell className="capitalize">{p.kind}</TableCell>
+                {canManage && (
+                  <TableCell>
+                    {branches.find((branch) => branch.id === p.branch_id)?.name ??
+                      (p.branch_id ? "Unknown branch" : "Unassigned")}
+                  </TableCell>
+                )}
                 <TableCell className="text-right tabular">{taka(p.purchase_price)}</TableCell>
                 <TableCell className="text-right tabular">{taka(p.sale_price)}</TableCell>
                 <TableCell className="text-right tabular">{p.min_stock || "—"}</TableCell>

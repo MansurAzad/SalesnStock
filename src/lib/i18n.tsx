@@ -66,6 +66,17 @@ const dict: Record<string, string> = {
   Products: "পণ্য তালিকা",
   Reports: "রিপোর্ট",
   "AI insights": "এআই বিশ্লেষণ",
+  "These switches allow assigned branch staff (Branch Manager, Sales/Cashier and Accountant) to use the selected workflows. Branch products stay private to that branch; admins can see all branches.":
+    "এই সুইচগুলো নির্ধারিত শাখার কর্মীদের (শাখা ব্যবস্থাপক, বিক্রয়/ক্যাশিয়ার ও হিসাবরক্ষক) নির্বাচিত কাজগুলো করার অনুমতি দেয়। শাখার পণ্য সেই শাখাতেই সীমাবদ্ধ থাকবে; এডমিন সব শাখা দেখতে পারবেন।",
+  "Changes are enforced by database permissions as well as the interface.":
+    "অনুমতিগুলো ইন্টারফেস ও ডেটাবেস—দুই স্তরেই কার্যকর করা হয়।",
+  "Staff may add a new product from Inventory → Products. They cannot edit or delete existing products.":
+    "কর্মীরা স্টক → পণ্য তালিকা থেকে নতুন পণ্য যোগ করতে পারবেন। তবে বিদ্যমান পণ্য সম্পাদনা বা মুছতে পারবেন না।",
+  "Assigned branch staff may receive stock, record supplier payments and return eligible items to the supplier for their own branch.":
+    "নির্ধারিত শাখার কর্মীরা নিজেদের শাখার জন্য স্টক গ্রহণ, সরবরাহকারীকে পরিশোধ এবং যোগ্য পণ্য ফেরত দিতে পারবেন।",
+  "Choose a branch before adding a product": "পণ্য যোগ করার আগে একটি শাখা নির্বাচন করুন",
+  "Choose a branch above to add a product for that branch.":
+    "নির্দিষ্ট শাখার জন্য পণ্য যোগ করতে উপরে সেই শাখা নির্বাচন করুন।",
   "Audit log": "অডিট লগ",
   Finance: "ফাইন্যান্স পার্টনার",
   Employees: "কর্মচারী ও হাজিরা",

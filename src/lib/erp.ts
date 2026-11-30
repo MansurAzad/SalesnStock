@@ -5,8 +5,14 @@ import { fetchAllPages } from "@/lib/paginated-query";
 export const taka = (n: number | string | null | undefined) =>
   "৳" + Number(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 
-export const HQ_ROLES = ["super_admin", "dealer_admin", "accountant", "auditor"];
 export const HQ_WRITE = ["super_admin", "dealer_admin"];
+
+export function isHqUser(roles: string[], branchId: string | null) {
+  return (
+    roles.some((role) => HQ_WRITE.includes(role)) ||
+    (!branchId && roles.some((role) => ["accountant", "auditor"].includes(role)))
+  );
+}
 
 export type Me = {
   id: string;
@@ -36,7 +42,7 @@ export function useMe() {
         full_name: p?.full_name ?? null,
         branch_id: p?.branch_id ?? null,
         roles,
-        isHq: roles.some((x) => HQ_ROLES.includes(x)),
+        isHq: isHqUser(roles, p?.branch_id ?? null),
         canWriteHq: roles.some((x) => HQ_WRITE.includes(x)),
       };
     },

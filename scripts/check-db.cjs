@@ -45,6 +45,7 @@ const EXPECTED_COLUMNS = [
   ["finance_cases", "payer_name"],
   ["sales", "down_payment_discount"],
   ["products", "min_stock"],
+  ["products", "branch_id"],
   ["customers", "notes"],
   ["app_settings", "default_print_lang"],
   ["app_settings", "allow_staff_product_creation"],
@@ -132,6 +133,8 @@ const EXPECTED_FUNCTIONS = [
   "restore_admin_backup",
   "reset_admin_data",
   "can_staff_create_product",
+  "can_access_product",
+  "ensure_branch_product",
   "can_staff_purchase",
   "create_sale",
   "create_partner_financed_sale",
@@ -271,6 +274,68 @@ const EXPECTED_FUNCTIONS = [
   );
   if (lostGuards.length) bad++;
 
+  const [lowStock] = await sql`
+    select pg_get_functiondef(p.oid) as body from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = 'low_stock_products' and p.pronargs = 1`;
+  const lowStockBody = lowStock?.body ?? "";
+  const lowStockBranchGuards = [
+    "p.branch_id = b",
+    "i.product_id = p.id AND i.branch_id = b",
+  ].filter((needle) => !lowStockBody.includes(needle));
+  console.log(
+    `low-stock branch guards: ${
+      lowStockBranchGuards.length ? "MISSING " + lowStockBranchGuards.join(" | ") : "2/2 in place"
+    }`,
+  );
+  if (lowStockBranchGuards.length) bad++;
+
+  const [purchase] = await sql`
+    select pg_get_functiondef(p.oid) as body from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = 'create_purchase' and p.pronargs = 7`;
+  const purchaseBody = purchase?.body ?? "";
+  const purchaseBranchGuards = [
+    "p.branch_id = _branch",
+    "i.branch_id = _branch",
+    "Product is not available for this branch",
+  ].filter((needle) => !purchaseBody.includes(needle));
+  console.log(
+    `purchase product branch guards: ${
+      purchaseBranchGuards.length ? "MISSING " + purchaseBranchGuards.join(" | ") : "3/3 in place"
+    }`,
+  );
+  if (purchaseBranchGuards.length) bad++;
+
+  const [receiveTransfer] = await sql`
+    select pg_get_functiondef(p.oid) as body from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = 'receive_transfer' and p.pronargs = 1`;
+  const receiveBody = receiveTransfer?.body ?? "";
+  const missingTransferGuards = [
+    "public.can_operate_branch(auth.uid(), t.to_branch_id)",
+    "public.ensure_branch_product(stock.product_id, t.to_branch_id)",
+    "SET status = 'in_stock', branch_id = t.to_branch_id, product_id = branch_product",
+  ].filter((needle) => !receiveBody.includes(needle));
+  console.log(
+    `transfer product branch guards: ${
+      missingTransferGuards.length ? "MISSING " + missingTransferGuards.join(" | ") : "3/3 in place"
+    }`,
+  );
+  if (missingTransferGuards.length) bad++;
+
+  const purchaseProductIsolation = [
+    "public.ensure_branch_product((e->>'product_id')::uuid, _branch)",
+  ].filter((needle) => !purchaseBody.includes(needle));
+  console.log(
+    `purchase product branch isolation: ${
+      purchaseProductIsolation.length
+        ? "MISSING " + purchaseProductIsolation.join(" | ")
+        : "in place"
+    }`,
+  );
+  if (purchaseProductIsolation.length) bad++;
+
   const noRls = await sql`
     select c.relname from pg_class c
     join pg_namespace n on n.oid=c.relnamespace
@@ -314,9 +379,31 @@ const EXPECTED_FUNCTIONS = [
         continue;
       }
       const hq = "can_write_hqauth.uid";
-      const read = table === "inventory_items" ? "can_access_branchauth.uid,branch_id" : "true";
+      const read =
+        table === "inventory_items"
+          ? "can_access_branchauth.uid,branch_id"
+          : table === "branches"
+            ? "can_access_branchauth.uid,id"
+            : table === "products"
+              ? "can_access_productauth.uid,id"
+              : "true";
       const using = cmd === "INSERT" ? "" : cmd === "SELECT" ? read : hq;
-      const check = cmd === "INSERT" || cmd === "UPDATE" ? hq : "";
+      const check =
+        table === "products" && cmd === "INSERT"
+          ? ""
+          : cmd === "INSERT" || cmd === "UPDATE"
+            ? hq
+            : "";
+      if (table === "products" && cmd === "INSERT") {
+        const insertCheck = normalized(p.with_check);
+        if (
+          !insertCheck.includes("can_write_hqauth.uid") ||
+          !insertCheck.includes("can_staff_create_productauth.uid,branch_id")
+        ) {
+          policyIssues.push(`${table}: INSERT must restrict staff products to their branch`);
+        }
+        continue;
+      }
       if (
         normalized(p.qual) !== using ||
         normalized(p.with_check) !== check ||

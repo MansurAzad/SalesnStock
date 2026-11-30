@@ -316,9 +316,10 @@ function SettingsPage() {
               <div>
                 <h2 className="font-semibold">Staff product & purchase access</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  These switches allow assigned branch staff (Branch Manager, Sales/Cashier and
-                  Accountant) to use the selected workflows. Product records are shared across
-                  branches. Changes are enforced by database permissions as well as the interface.
+                  {t(
+                    "These switches allow assigned branch staff (Branch Manager, Sales/Cashier and Accountant) to use the selected workflows. Branch products stay private to that branch; admins can see all branches.",
+                  )}{" "}
+                  {t("Changes are enforced by database permissions as well as the interface.")}
                 </p>
               </div>
               <div className="space-y-4">
@@ -326,8 +327,9 @@ function SettingsPage() {
                   <div className="space-y-1">
                     <Label htmlFor="allow-staff-products">Allow staff to add products</Label>
                     <p className="text-sm text-muted-foreground">
-                      Staff may add a new product from Inventory → Products. They cannot edit or
-                      delete existing products.
+                      {t(
+                        "Staff may add a new product from Inventory → Products. They cannot edit or delete existing products.",
+                      )}
                     </p>
                   </div>
                   <Switch
@@ -341,8 +343,9 @@ function SettingsPage() {
                   <div className="space-y-1">
                     <Label htmlFor="allow-staff-purchasing">Allow staff to create purchases</Label>
                     <p className="text-sm text-muted-foreground">
-                      Assigned branch staff may receive stock, record supplier payments and return
-                      eligible items to the supplier for their own branch.
+                      {t(
+                        "Assigned branch staff may receive stock, record supplier payments and return eligible items to the supplier for their own branch.",
+                      )}
                     </p>
                   </div>
                   <Switch

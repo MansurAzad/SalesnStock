@@ -232,6 +232,13 @@
       "when": 1794614400000,
       "tag": "0032_staff_product_purchase_controls",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795996800000,
+      "tag": "0033_branch_scoped_data_visibility",
+      "breakpoints": true
     }
   ]
 }
