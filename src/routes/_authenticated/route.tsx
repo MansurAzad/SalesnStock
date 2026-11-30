@@ -10,7 +10,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { del as idbDel } from "idb-keyval";
 import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
-import { canAccessMenu, menuKeyForPath, useMe, roleLabel, useSettings } from "@/lib/erp";
+import {
+  canAccessMenu,
+  menuKeyForPath,
+  navPathForLocation,
+  useMe,
+  roleLabel,
+  useSettings,
+} from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import {
   LayoutDashboard,
@@ -83,6 +90,7 @@ function Layout() {
   const { t, lang, setLang } = useT();
   const { data: settings } = useSettings();
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const activePath = navPathForLocation(path);
   const qc = useQueryClient();
   const navigate = useNavigate();
 
@@ -164,7 +172,7 @@ function Layout() {
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
           {visibleNav.map((n) => {
-            const active = path.startsWith(n.to);
+            const active = activePath.startsWith(n.to);
             return (
               <Link
                 key={n.to}
@@ -261,7 +269,7 @@ function Layout() {
       </main>
       <nav className="print:hidden fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t bg-card pb-[env(safe-area-inset-bottom)] md:hidden">
         {bottom.map((n) => {
-          const active = path.startsWith(n.to);
+          const active = activePath.startsWith(n.to);
           return (
             <Link
               key={n.to}

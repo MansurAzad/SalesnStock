@@ -117,6 +117,15 @@ export function menuKeyForPath(path: string): MenuKey | null {
   return null;
 }
 
+export function navPathForLocation(path: string) {
+  const detailMenus: [string, string][] = [
+    ["/receipt/", "/sales"],
+    ["/purchase-print/", "/purchases"],
+    ["/kisti-receipt/", "/installments"],
+  ];
+  return detailMenus.find(([prefix]) => path.startsWith(prefix))?.[1] ?? path;
+}
+
 export function isHqUser(roles: string[], branchId: string | null) {
   return (
     roles.some((role) => HQ_WRITE.includes(role)) ||

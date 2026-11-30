@@ -1,6 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
@@ -19,7 +19,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
-import { useMe } from "@/lib/erp";
+import { canAccessMenu, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { nextServiceStatuses } from "@/lib/service-workflow";
@@ -52,17 +52,22 @@ const CLAIM_LABELS: Record<string, string> = {
 
 export const Route = createFileRoute("/_authenticated/service")({
   head: () => ({ meta: [{ title: "IMEI service history — Dealer ERP" }] }),
+  validateSearch: (search: Record<string, unknown>) => ({
+    imei: typeof search["imei"] === "string" ? search["imei"] : undefined,
+  }),
   component: ServiceHistory,
 });
 
 function ServiceHistory() {
+  const { imei: searchImei } = Route.useSearch();
   const { t } = useT();
   const { data: me } = useMe();
   const queryClient = useQueryClient();
   const [branchId, setBranchId] = useState("");
-  const [imei, setImei] = useState("");
+  const [imei, setImei] = useState(searchImei ?? "");
   const [lookup, setLookup] = useState<WarrantyLookup | null>(null);
   const [searching, setSearching] = useState(false);
+  const autoSearchRef = useRef<string | null>(null);
   const [caseType, setCaseType] = useState("repair");
   const [issue, setIssue] = useState("");
   const [contactName, setContactName] = useState("");
@@ -86,42 +91,55 @@ function ServiceHistory() {
         me.roles.some((role) => ["branch_manager", "sales", "accountant"].includes(role))));
   const branchFilter = branchId && branchId !== "all" ? branchId : null;
 
-  async function searchDevice(value = imei) {
-    const query = value.trim();
-    if (!query) {
-      toast.error(t("Enter an IMEI to search"));
-      return;
-    }
-    setSearching(true);
-    setLookup(null);
-    setSelectedCaseId("");
-    try {
-      const { data, error } = await supabase.rpc("lookup_device_warranty", {
-        _imei: query,
-        _branch: branchFilter,
-      });
-      if (error) {
-        toast.error(error.message);
+  const searchDevice = useCallback(
+    async (value = imei) => {
+      const query = value.trim();
+      if (!query) {
+        toast.error(t("Enter an IMEI to search"));
         return;
       }
-      const device = data?.[0];
-      if (!device) {
-        toast.error(t("No accessible sold device was found for this IMEI"));
-        return;
+      setSearching(true);
+      setLookup(null);
+      setSelectedCaseId("");
+      try {
+        const { data, error } = await supabase.rpc("lookup_device_warranty", {
+          _imei: query,
+          _branch: branchFilter,
+        });
+        if (error) {
+          toast.error(error.message);
+          return;
+        }
+        const device = data?.[0];
+        if (!device) {
+          toast.error(t("No accessible sold device was found for this IMEI"));
+          return;
+        }
+        setImei(query);
+        setLookup(device);
+        setContactName(device.customer_name ?? "");
+        setContactPhone(device.customer_phone ?? "");
+        setCaseType("repair");
+        setIssue("");
+        setExpectedReturnDate("");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : String(error));
+      } finally {
+        setSearching(false);
       }
-      setImei(query);
-      setLookup(device);
-      setContactName(device.customer_name ?? "");
-      setContactPhone(device.customer_phone ?? "");
-      setCaseType("repair");
-      setIssue("");
-      setExpectedReturnDate("");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSearching(false);
-    }
-  }
+    },
+    [branchFilter, imei, t],
+  );
+
+  useEffect(() => {
+    const query = searchImei?.trim();
+    if (!query || !branchId) return;
+    const key = JSON.stringify([query, branchFilter]);
+    if (autoSearchRef.current === key) return;
+    autoSearchRef.current = key;
+    setImei(query);
+    void searchDevice(query);
+  }, [branchFilter, branchId, searchDevice, searchImei]);
 
   const {
     data: cases = [],
@@ -345,9 +363,38 @@ function ServiceHistory() {
               </Badge>
             </div>
             <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-              <Info label={t("Invoice")} value={lookup.invoice_no} />
+              {me && canAccessMenu("sales", me) ? (
+                <div className="min-w-0">
+                  <div className="text-xs text-muted-foreground">{t("Invoice")}</div>
+                  <Link
+                    to="/receipt/$saleId"
+                    params={{ saleId: lookup.sale_id }}
+                    className="break-words font-medium text-primary hover:underline"
+                  >
+                    {lookup.invoice_no}
+                  </Link>
+                </div>
+              ) : (
+                <Info label={t("Invoice")} value={lookup.invoice_no} />
+              )}
               <Info label={t("Sale date")} value={lookup.sale_date} />
-              <Info label={t("Customer")} value={lookup.customer_name ?? "—"} />
+              {lookup.customer_id &&
+              lookup.customer_name &&
+              me &&
+              canAccessMenu("customers", me) ? (
+                <div className="min-w-0">
+                  <div className="text-xs text-muted-foreground">{t("Customer")}</div>
+                  <Link
+                    to="/customers/$customerId"
+                    params={{ customerId: lookup.customer_id }}
+                    className="break-words font-medium text-primary hover:underline"
+                  >
+                    {lookup.customer_name}
+                  </Link>
+                </div>
+              ) : (
+                <Info label={t("Customer")} value={lookup.customer_name ?? "—"} />
+              )}
               <Info label={t("Phone")} value={lookup.customer_phone ?? "—"} />
               <Info label={t("Warranty starts")} value={lookup.warranty_start ?? "—"} />
               <Info label={t("Warranty ends")} value={lookup.warranty_end ?? "—"} />

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
@@ -39,8 +39,27 @@ import { parseWarrantyMonths } from "@/lib/service-workflow";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchAllPages } from "@/lib/paginated-query";
 
+const INVENTORY_STATUS_FILTERS = [
+  "any",
+  "in_stock",
+  "in_transit",
+  "sold",
+  "returned",
+  "damaged",
+] as const;
+type InventoryStatusFilter = (typeof INVENTORY_STATUS_FILTERS)[number];
+
+function isInventoryStatusFilter(value: unknown): value is InventoryStatusFilter {
+  return typeof value === "string" && INVENTORY_STATUS_FILTERS.some((status) => status === value);
+}
+
 export const Route = createFileRoute("/_authenticated/inventory")({
   head: () => ({ meta: [{ title: "Inventory — Dealer ERP" }] }),
+  validateSearch: (search: Record<string, unknown>) => ({
+    q: typeof search["q"] === "string" ? search["q"] : undefined,
+    branch: typeof search["branch"] === "string" ? search["branch"] : undefined,
+    status: isInventoryStatusFilter(search["status"]) ? search["status"] : undefined,
+  }),
   component: Inventory,
 });
 
@@ -53,14 +72,20 @@ const statusVariant: Record<string, string> = {
 };
 
 function Inventory() {
+  const search = Route.useSearch();
   const { t } = useT();
   const { data: me } = useMe();
   const { data: settings } = useSettings();
   const qc = useQueryClient();
-  const [branch, setBranch] = useState("");
-  const [status, setStatus] = useState("in_stock");
-  const [q, setQ] = useState("");
+  const [branch, setBranch] = useState(search.branch ?? "");
+  const [status, setStatus] = useState<InventoryStatusFilter>(search.status ?? "in_stock");
+  const [q, setQ] = useState(search.q ?? "");
   const { data: branches = [] } = useBranches();
+  useEffect(() => {
+    setBranch(search.branch ?? "");
+    setStatus(search.status ?? "in_stock");
+    setQ(search.q ?? "");
+  }, [search.branch, search.q, search.status]);
   const { data: items = [] } = useQuery({
     queryKey: ["inventory", branch, status],
     enabled: !!branch,
@@ -151,12 +176,17 @@ function Inventory() {
                 setStatus("any");
               }}
             />
-            <Select value={status} onValueChange={setStatus}>
+            <Select
+              value={status}
+              onValueChange={(value) => {
+                if (isInventoryStatusFilter(value)) setStatus(value);
+              }}
+            >
               <SelectTrigger className="w-40 bg-card">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {["any", "in_stock", "in_transit", "sold", "returned", "damaged"].map((s) => (
+                {INVENTORY_STATUS_FILTERS.map((s) => (
                   <SelectItem key={s} value={s}>
                     {s.replace("_", " ")}
                   </SelectItem>
@@ -183,7 +213,19 @@ function Inventory() {
               <TableBody>
                 {filtered.map((i) => (
                   <TableRow key={i.id}>
-                    <TableCell className="font-mono text-xs">{i.imei}</TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {i.status === "sold" ? (
+                        <Link
+                          to="/service"
+                          search={{ imei: i.imei }}
+                          className="text-primary hover:underline"
+                        >
+                          {i.imei}
+                        </Link>
+                      ) : (
+                        i.imei
+                      )}
+                    </TableCell>
                     <TableCell>{productLabel(i.products)}</TableCell>
                     <TableCell>{bname(i.branch_id)}</TableCell>
                     <TableCell>

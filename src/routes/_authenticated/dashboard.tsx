@@ -345,8 +345,18 @@ function Dashboard() {
                 {data.lowStock.map((p) => (
                   <TableRow key={p.product_id}>
                     <TableCell className="font-medium">
-                      {p.brand} {p.model}
-                      {p.variant ? " " + p.variant : ""}
+                      <Link
+                        to="/inventory"
+                        search={{
+                          q: `${p.brand} ${p.model}${p.variant ? ` ${p.variant}` : ""}`,
+                          branch,
+                          status: "any",
+                        }}
+                        className="text-primary hover:underline"
+                      >
+                        {p.brand} {p.model}
+                        {p.variant ? " " + p.variant : ""}
+                      </Link>
                     </TableCell>
                     <TableCell className="text-right tabular">{p.in_stock}</TableCell>
                     <TableCell className="text-right tabular">{p.min_stock}</TableCell>

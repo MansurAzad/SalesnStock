@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canAccessMenu, isHqUser, menuKeyForPath } from "@/lib/erp";
+import { canAccessMenu, isHqUser, menuKeyForPath, navPathForLocation } from "@/lib/erp";
 
 describe("branch-scoped HQ access", () => {
   it("keeps branch-assigned accountants and auditors scoped to their branch", () => {
@@ -32,5 +32,12 @@ describe("branch-scoped HQ access", () => {
     expect(menuKeyForPath("/purchase-print/purchase-1")).toBe("purchases");
     expect(menuKeyForPath("/customers_/customer-1")).toBe("customers");
     expect(menuKeyForPath("/kisti-receipt/installment-1")).toBe("installments");
+  });
+
+  it("keeps the parent navigation item active on printable detail pages", () => {
+    expect(navPathForLocation("/receipt/sale-1")).toBe("/sales");
+    expect(navPathForLocation("/purchase-print/purchase-1")).toBe("/purchases");
+    expect(navPathForLocation("/kisti-receipt/installment-1")).toBe("/installments");
+    expect(navPathForLocation("/service")).toBe("/service");
   });
 });

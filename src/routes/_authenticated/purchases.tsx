@@ -6,7 +6,15 @@ import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { PurchaseOrders } from "@/components/PurchaseOrders";
-import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
+import {
+  canAccessMenu,
+  productLabel,
+  taka,
+  useBranches,
+  useMe,
+  useProducts,
+  useSettings,
+} from "@/lib/erp";
 import { isValidImei } from "@/lib/imei";
 import { useT } from "@/lib/i18n";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
@@ -314,6 +322,7 @@ function Receive({ branch }: { branch: string }) {
 function History({ branch }: { branch: string }) {
   const qc = useQueryClient();
   const { data: me } = useMe();
+  const canViewInventory = !!me && canAccessMenu("inventory", me);
   const { data: settings } = useSettings();
   const { data: branches = [] } = useBranches();
   const [open, setOpen] = useState<string | null>(null);
@@ -478,7 +487,23 @@ function History({ branch }: { branch: string }) {
                 p.purchase_items.map((it) => (
                   <TableRow key={it.id} className="bg-muted/40">
                     <TableCell colSpan={4} className="font-mono text-xs">
-                      {it.inventory_items?.imei} · {productLabel(it.inventory_items?.products)}
+                      {canViewInventory && it.inventory_items?.imei ? (
+                        <Link
+                          to="/inventory"
+                          search={{
+                            q: it.inventory_items.imei,
+                            branch: p.branch_id,
+                            status: "any",
+                          }}
+                          className="text-primary hover:underline"
+                        >
+                          {it.inventory_items.imei} · {productLabel(it.inventory_items?.products)}
+                        </Link>
+                      ) : (
+                        <>
+                          {it.inventory_items?.imei} · {productLabel(it.inventory_items?.products)}
+                        </>
+                      )}
                     </TableCell>
                     <TableCell>{it.returned ? "returned" : it.inventory_items?.status}</TableCell>
                     <TableCell className="text-right">{taka(it.cost)}</TableCell>

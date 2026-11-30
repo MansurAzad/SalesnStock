@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
-import { productLabel, taka, useBranches, useMe } from "@/lib/erp";
+import { canAccessMenu, productLabel, taka, useBranches, useMe } from "@/lib/erp";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useT } from "@/lib/i18n";
@@ -63,6 +63,7 @@ function Sales() {
     },
   });
   const { data: me } = useMe();
+  const canViewService = !!me && canAccessMenu("inventory", me);
   const qc = useQueryClient();
   const canReturn = (s: { branch_id: string }) =>
     !!me &&
@@ -210,6 +211,15 @@ function Sales() {
                       <span className="font-mono text-muted-foreground">
                         {i.inventory_items?.imei}
                       </span>
+                      {canViewService && s.status !== "returned" && i.inventory_items?.imei && (
+                        <Link
+                          to="/service"
+                          search={{ imei: i.inventory_items.imei }}
+                          className="ml-2 text-primary hover:underline"
+                        >
+                          {t("Service history")}
+                        </Link>
+                      )}
                     </div>
                   ))}
                 </TableCell>

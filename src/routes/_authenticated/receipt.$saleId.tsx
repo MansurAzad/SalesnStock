@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Printer } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { productLabel, taka, useBranches, useSettings } from "@/lib/erp";
+import { canAccessMenu, productLabel, taka, useBranches, useMe, useSettings } from "@/lib/erp";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authenticated/receipt/$saleId")({
@@ -75,6 +75,8 @@ function ReceiptPage() {
   const [fmt, setFmt] = useState<Fmt>("invoice");
   const [lang, setLang] = useState<"en" | "bn">("en");
   const { data: s } = useSettings();
+  const { data: me } = useMe();
+  const canViewService = !!me && canAccessMenu("inventory", me);
   useEffect(() => {
     void (async () => {
       const { data: u } = await supabase.auth.getUser();
@@ -101,7 +103,7 @@ function ReceiptPage() {
       const { data: sale, error } = await supabase
         .from("sales")
         .select(
-          "*, customers(name,phone,nid,address), sale_items(id, price, inventory_items(imei, imei2, products(brand,model,variant)))",
+          "*, customers(name,phone,nid,address), sale_items(id, price, inventory_items(imei, imei2, status, products(brand,model,variant)))",
         )
         .eq("id", saleId)
         .maybeSingle();
@@ -227,6 +229,18 @@ function ReceiptPage() {
               <div className="font-mono text-[10px]">
                 IMEI: {i.inventory_items?.imei}
                 {i.inventory_items?.imei2 ? ` / ${i.inventory_items.imei2}` : ""}
+                {canViewService &&
+                  sale.status !== "returned" &&
+                  i.inventory_items?.status === "sold" &&
+                  i.inventory_items.imei && (
+                    <Link
+                      to="/service"
+                      search={{ imei: i.inventory_items.imei }}
+                      className="ml-2 text-primary hover:underline print:hidden"
+                    >
+                      {T("Service history")}
+                    </Link>
+                  )}
               </div>
             </td>
             <td className="text-right tabular">{taka(i.price)}</td>

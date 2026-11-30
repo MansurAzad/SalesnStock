@@ -442,7 +442,7 @@ function CustomerDetail() {
             {!sales.length && (
               <TableRow>
                 <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
-                  No purchases yet.
+                  No sales yet.
                 </TableCell>
               </TableRow>
             )}
