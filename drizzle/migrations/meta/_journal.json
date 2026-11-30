@@ -267,6 +267,20 @@
       "when": 1796035000000,
       "tag": "0037_purchase_order_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796035200000,
+      "tag": "0038_due_reminders_and_followups",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796035300000,
+      "tag": "0039_fix_due_reminder_claim",
+      "breakpoints": true
     }
   ]
 }

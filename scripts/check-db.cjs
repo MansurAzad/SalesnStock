@@ -16,6 +16,11 @@ const EXPECTED_TABLES = [
   "customers",
   "daily_cash_records",
   "device_warranties",
+  "due_follow_ups",
+  "due_reminder_attempts",
+  "due_reminder_consent_events",
+  "due_reminder_preferences",
+  "due_reminders",
   "employee_payroll",
   "employees",
   "expenses",
@@ -77,6 +82,13 @@ const EXPECTED_COLUMNS = [
   ["purchase_order_receipts", "variance_reason"],
   ["purchase_order_receipt_items", "quoted_cost"],
   ["purchase_order_receipt_items", "received_cost"],
+  ["due_reminder_preferences", "preferred_channel"],
+  ["due_reminder_preferences", "sms_consent"],
+  ["due_reminder_consent_events", "consent_source"],
+  ["due_reminders", "event_type"],
+  ["due_reminders", "attempt_count"],
+  ["due_reminder_attempts", "error_code"],
+  ["due_follow_ups", "outcome"],
 ];
 
 // The ledger, the vouchers and the offline replay all hang off triggers; a
@@ -135,6 +147,12 @@ const VALIDATED_CHECKS = [
   ["sales", "chk_sales_amounts"],
   ["installment_plans", "chk_installment_plans"],
   ["installments", "chk_installments"],
+  ["due_reminder_preferences", "due_reminder_preferences_preferred_channel_check"],
+  ["due_reminder_consent_events", "due_reminder_consent_events_channel_check"],
+  ["due_reminders", "due_reminders_status_check"],
+  ["due_reminders", "due_reminders_event_type_check"],
+  ["due_reminder_attempts", "due_reminder_attempts_status_check"],
+  ["due_follow_ups", "due_follow_ups_outcome_check"],
   ["employees", "chk_employees_salary"],
 ];
 
@@ -148,7 +166,12 @@ const INTERNAL_FUNCTIONS = [
   "replace_purchase_order_items",
   "ensure_branch_product",
   "create_admin_backup_with_service",
+  "create_admin_backup_with_due_reminders",
   "restore_admin_payload_with_purchase_orders",
+  "restore_admin_payload_with_due_reminders",
+  "enqueue_due_reminders",
+  "claim_due_reminders",
+  "complete_due_reminder",
 ];
 
 const MANAGED_TABLES = [
@@ -231,6 +254,11 @@ const EXPECTED_FUNCTIONS = [
   "lookup_device_warranty",
   "create_service_case",
   "update_service_case",
+  "set_due_reminder_preferences",
+  "record_installment_follow_up",
+  "enqueue_due_reminders",
+  "claim_due_reminders",
+  "complete_due_reminder",
 ];
 
 (async () => {
@@ -245,6 +273,54 @@ const EXPECTED_FUNCTIONS = [
   if (missingTables.length) {
     bad++;
     console.log("  MISSING TABLES: " + missingTables.join(", "));
+  }
+  const reminderTables = [
+    "due_reminder_preferences",
+    "due_reminder_consent_events",
+    "due_reminders",
+    "due_reminder_attempts",
+    "due_follow_ups",
+  ];
+  if (reminderTables.every((table) => have.has(table))) {
+    const reminderGrants = await sql`
+      select table_name,
+             has_table_privilege('authenticated', 'public.' || table_name, 'SELECT') as can_select,
+             has_table_privilege('authenticated', 'public.' || table_name, 'INSERT') as can_insert,
+             has_table_privilege('authenticated', 'public.' || table_name, 'UPDATE') as can_update,
+             has_table_privilege('authenticated', 'public.' || table_name, 'DELETE') as can_delete,
+             has_table_privilege('anon', 'public.' || table_name, 'SELECT') as anon_select
+      from unnest(${reminderTables}::text[]) as reminder_tables(table_name)`;
+    const badReminderGrants = reminderGrants.filter(
+      (grant) =>
+        !grant.can_select ||
+        grant.can_insert ||
+        grant.can_update ||
+        grant.can_delete ||
+        grant.anon_select,
+    );
+    if (reminderGrants.length !== reminderTables.length || badReminderGrants.length) {
+      bad++;
+      console.log("due reminder table grants: unexpected direct access");
+      for (const grant of badReminderGrants) {
+        console.log(`  ${grant.table_name}: ${JSON.stringify(grant)}`);
+      }
+    }
+  }
+  const workerFunctions = ["enqueue_due_reminders", "claim_due_reminders", "complete_due_reminder"];
+  const workerGrants = await sql`
+    select p.proname,
+           has_function_privilege('service_role', p.oid, 'EXECUTE') as worker_exec,
+           has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = any(${workerFunctions}::text[])`;
+  const badWorkerGrants = workerGrants.filter((grant) => !grant.worker_exec || grant.auth_exec);
+  if (workerGrants.length !== workerFunctions.length || badWorkerGrants.length) {
+    bad++;
+    console.log("due reminder worker RPC grants: unexpected access");
+    for (const grant of badWorkerGrants) {
+      console.log(`  ${grant.proname}: ${JSON.stringify(grant)}`);
+    }
   }
 
   const cols = await sql`
@@ -494,6 +570,11 @@ const EXPECTED_FUNCTIONS = [
     ["device_warranties", "read device warranties by branch"],
     ["service_cases", "read service cases by branch"],
     ["service_case_events", "read service events by branch"],
+    ["due_reminder_preferences", "read due reminder preferences by branch"],
+    ["due_reminder_consent_events", "read due reminder consent by branch"],
+    ["due_reminders", "read due reminders by branch"],
+    ["due_reminder_attempts", "read due reminder attempts by branch"],
+    ["due_follow_ups", "read due follow-ups by branch"],
   ];
   for (const [table, policyName] of serviceReadPolicies) {
     const matches = policies.filter(
@@ -654,7 +735,7 @@ const EXPECTED_FUNCTIONS = [
     return matches.length !== 1 || !matches[0].convalidated;
   });
   console.log(
-    `validated checks: ${15 - missingChecks.length}/15; unvalidated public checks: ${unvalidated.length}`,
+    `validated checks: ${VALIDATED_CHECKS.length - missingChecks.length}/${VALIDATED_CHECKS.length}; unvalidated public checks: ${unvalidated.length}`,
   );
   if (missingChecks.length || unvalidated.length) {
     bad++;

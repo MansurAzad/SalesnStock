@@ -1,5 +1,12 @@
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
+type TableDefinition<Row, Insert, Update> = {
+  Row: Row;
+  Insert: Insert;
+  Update: Update;
+  Relationships: [];
+};
+
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
@@ -1917,6 +1924,202 @@ export type Database = {
         };
         Relationships: [];
       };
+      due_reminder_preferences: TableDefinition<
+        {
+          branch_id: string;
+          consent_source: string;
+          customer_id: string;
+          email_address: string | null;
+          email_consent: boolean;
+          preferred_channel: string;
+          sms_consent: boolean;
+          telegram_chat_id: string | null;
+          telegram_consent: boolean;
+          updated_at: string;
+          updated_by: string | null;
+        },
+        {
+          branch_id: string;
+          consent_source?: string;
+          customer_id: string;
+          email_address?: string | null;
+          email_consent?: boolean;
+          preferred_channel?: string;
+          sms_consent?: boolean;
+          telegram_chat_id?: string | null;
+          telegram_consent?: boolean;
+          updated_at?: string;
+          updated_by?: string | null;
+        },
+        {
+          branch_id?: string;
+          consent_source?: string;
+          customer_id?: string;
+          email_address?: string | null;
+          email_consent?: boolean;
+          preferred_channel?: string;
+          sms_consent?: boolean;
+          telegram_chat_id?: string | null;
+          telegram_consent?: boolean;
+          updated_at?: string;
+          updated_by?: string | null;
+        }
+      >;
+      due_reminder_consent_events: TableDefinition<
+        {
+          branch_id: string;
+          channel: string;
+          consent: boolean;
+          consent_source: string;
+          created_at: string;
+          customer_id: string;
+          id: string;
+          recorded_by: string | null;
+        },
+        {
+          branch_id: string;
+          channel: string;
+          consent: boolean;
+          consent_source: string;
+          created_at?: string;
+          customer_id: string;
+          id?: string;
+          recorded_by?: string | null;
+        },
+        {
+          branch_id?: string;
+          channel?: string;
+          consent?: boolean;
+          consent_source?: string;
+          created_at?: string;
+          customer_id?: string;
+          id?: string;
+          recorded_by?: string | null;
+        }
+      >;
+      due_reminders: TableDefinition<
+        {
+          attempt_count: number;
+          branch_id: string;
+          channel: string;
+          created_at: string;
+          customer_id: string;
+          event_type: string;
+          id: string;
+          installment_id: string;
+          last_error: string | null;
+          locked_at: string | null;
+          next_attempt_at: string;
+          provider_message_id: string | null;
+          scheduled_for: string;
+          sent_at: string | null;
+          status: string;
+        },
+        {
+          attempt_count?: number;
+          branch_id: string;
+          channel: string;
+          created_at?: string;
+          customer_id: string;
+          event_type: string;
+          id?: string;
+          installment_id: string;
+          last_error?: string | null;
+          locked_at?: string | null;
+          next_attempt_at?: string;
+          provider_message_id?: string | null;
+          scheduled_for: string;
+          sent_at?: string | null;
+          status?: string;
+        },
+        {
+          attempt_count?: number;
+          branch_id?: string;
+          channel?: string;
+          created_at?: string;
+          customer_id?: string;
+          event_type?: string;
+          id?: string;
+          installment_id?: string;
+          last_error?: string | null;
+          locked_at?: string | null;
+          next_attempt_at?: string;
+          provider_message_id?: string | null;
+          scheduled_for?: string;
+          sent_at?: string | null;
+          status?: string;
+        }
+      >;
+      due_reminder_attempts: TableDefinition<
+        {
+          attempt_no: number;
+          branch_id: string;
+          completed_at: string | null;
+          error_code: string | null;
+          id: string;
+          provider_message_id: string | null;
+          reminder_id: string;
+          started_at: string;
+          status: string;
+        },
+        {
+          attempt_no: number;
+          branch_id: string;
+          completed_at?: string | null;
+          error_code?: string | null;
+          id?: string;
+          provider_message_id?: string | null;
+          reminder_id: string;
+          started_at?: string;
+          status?: string;
+        },
+        {
+          attempt_no?: number;
+          branch_id?: string;
+          completed_at?: string | null;
+          error_code?: string | null;
+          id?: string;
+          provider_message_id?: string | null;
+          reminder_id?: string;
+          started_at?: string;
+          status?: string;
+        }
+      >;
+      due_follow_ups: TableDefinition<
+        {
+          branch_id: string;
+          contact_channel: string;
+          created_at: string;
+          created_by: string | null;
+          customer_id: string;
+          id: string;
+          installment_id: string;
+          note: string;
+          outcome: string;
+        },
+        {
+          branch_id: string;
+          contact_channel: string;
+          created_at?: string;
+          created_by?: string | null;
+          customer_id: string;
+          id?: string;
+          installment_id: string;
+          note: string;
+          outcome: string;
+        },
+        {
+          branch_id?: string;
+          contact_channel?: string;
+          created_at?: string;
+          created_by?: string | null;
+          customer_id?: string;
+          id?: string;
+          installment_id?: string;
+          note?: string;
+          outcome?: string;
+        }
+      >;
     };
     Views: {
       [_ in never]: never;
@@ -1945,6 +2148,55 @@ export type Database = {
       restore_admin_payload: {
         Args: { _payload: Json; _confirmation: string };
         Returns: Json;
+      };
+      set_due_reminder_preferences: {
+        Args: {
+          _consent_source?: string;
+          _customer: string;
+          _email_address?: string | null;
+          _email_consent: boolean;
+          _preferred_channel: string;
+          _sms_consent: boolean;
+          _telegram_chat_id?: string | null;
+          _telegram_consent: boolean;
+        };
+        Returns: undefined;
+      };
+      record_installment_follow_up: {
+        Args: {
+          _contact_channel: string;
+          _installment: string;
+          _note: string;
+          _outcome: string;
+        };
+        Returns: string;
+      };
+      enqueue_due_reminders: {
+        Args: { _as_of?: string; _branch?: string | null };
+        Returns: number;
+      };
+      claim_due_reminders: {
+        Args: { _branch?: string | null; _limit?: number };
+        Returns: {
+          amount_due: number;
+          attempt_id: string;
+          channel: string;
+          due_date: string;
+          event_type: string;
+          installment_seq: number;
+          recipient: string;
+          reminder_id: string;
+        }[];
+      };
+      complete_due_reminder: {
+        Args: {
+          _attempt: string;
+          _error_code?: string | null;
+          _provider_message_id?: string | null;
+          _retryable?: boolean;
+          _success: boolean;
+        };
+        Returns: string;
       };
       lookup_device_warranty: {
         Args: { _imei: string; _branch?: string | null };

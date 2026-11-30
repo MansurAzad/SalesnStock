@@ -42,17 +42,22 @@ setting is needed.
 2. Add the server runtime variables in **Vercel → Project Settings →
    Environment Variables** (see `.env.example`):
 
-   | Variable | Required | Used by |
-   | --- | --- | --- |
-   | `SUPABASE_URL` | No | Used only by the optional server-admin client as a project guard |
-   | `SUPABASE_PUBLISHABLE_KEY` | No | Not read from the environment by the current app |
-   | `SUPABASE_SERVICE_ROLE_KEY` | No | Needed only if the optional server-admin client is used |
-   | `LOVABLE_API_KEY` | No | AI insights page (Lovable AI Gateway) |
+   | Variable                                | Required | Used by                                                   |
+   | --------------------------------------- | -------- | --------------------------------------------------------- |
+   | `SUPABASE_URL`                          | Yes      | Reminder worker project guard                             |
+   | `SUPABASE_PUBLISHABLE_KEY`              | No       | Not read from the environment by the current app          |
+   | `SUPABASE_SERVICE_ROLE_KEY`             | Yes      | Scheduled due-reminder worker; privileged database access |
+   | `CRON_SECRET`                           | Yes      | Authenticates Vercel Cron requests                        |
+   | `TWILIO_*`                              | No       | Required only when sending SMS reminders                  |
+   | `TELEGRAM_BOT_TOKEN`                    | No       | Required only when sending Telegram reminders             |
+   | `RESEND_API_KEY`, `REMINDER_EMAIL_FROM` | No       | Required only when sending email reminders                |
+   | `LOVABLE_API_KEY`                       | No       | AI insights page (Lovable AI Gateway)                     |
 
    The browser app currently uses the canonical Supabase URL and publishable
    key in `src/integrations/supabase/config.ts`; the `VITE_SUPABASE_*` entries
    in `.env.example` are not read by the app. The publishable key is public;
    never place a service-role key in a `VITE_*` variable.
+
 3. Deploy, then add the new domain to your auth provider's allowed redirect
    URLs (Site URL / Redirect URLs in the backend auth settings) so sign-in
    works from the deployed URL.
@@ -109,6 +114,31 @@ quantity বা ভিন্ন unit cost গ্রহণ করতে variance 
 direct receipt রাখা হয়েছে। এই অনুমতি Settings-এর staff purchasing toggle
 দিয়ে নিয়ন্ত্রণ করা যায়।
 
+## কিস্তির due reminder ও follow-up
+
+Customer profile-এ SMS, Telegram বা email-এর একটি preferred channel, customer-এর
+explicit consent, Telegram chat ID/email address, এবং consent source রেকর্ড করা
+যায়। Consent পরিবর্তনের history branch-scoped থাকে। Customer-এর সম্মতি না থাকলে
+বা channel preference প্রত্যাহার করলে pending reminder বাতিল হয়। Automated
+reminder শুধু showroom/legacy installment schedule-এ চলে; finance-partner-এর
+নিজস্ব collection schedule-এ নয়।
+
+Vercel Cron প্রতিদিন 03:00 UTC-তে (বাংলাদেশ সময় সকাল ৯টা) `/api/due-reminders`
+চালায়। Reminder cadence: due date-এর ৩ দিন আগে, due date-এ, এবং ৩/৭/১৪ দিন
+overdue হলে। SMS Twilio, Telegram Bot API এবং email Resend ব্যবহার করে। প্রথম
+ব্যর্থতার পরে সর্বোচ্চ দুইবার retry হয়; প্রতিটি চেষ্টা, provider status/error
+code, এবং final status customer profile-এ দেখা যায়। Provider-এর credentials
+Vercel environment variables-এ সেট করুন; `.env.example`-এ নাম ও প্রয়োজনীয়তা
+দেওয়া আছে। `CRON_SECRET` সেট করলে Vercel cron request-এ সেটি Bearer token হিসেবে
+পাঠায়। Credentials না থাকলে সংশ্লিষ্ট channel-এর delivery স্পষ্টভাবে failed
+হয়, কিন্তু অন্য channel বা installment payment প্রভাবিত হয় না।
+
+Vercel ছাড়া deploy করলে দিনে একবার 03:00 UTC-তে
+`GET /api/due-reminders`-এ `Authorization: Bearer <CRON_SECRET>` পাঠানোর external
+scheduler configure করুন। Customer profile থেকে authorized staff কিস্তির
+collection follow-up, contact channel, outcome ও note-ও নথিভুক্ত করতে পারেন;
+এসব record শাখাভিত্তিক permission-এ সীমিত এবং audit log-এ লেখা হয়।
+
 ## অ্যাপ ডেটা ব্যাকআপের সীমা
 
 Settings-এর JSON backup-এ public application data, user profiles ও roles থাকে;
@@ -137,4 +167,3 @@ disaster recovery-এর জন্য Supabase-এর নিজস্ব backup/
   এগোয় কি না যাচাই করুন। JSON restore drill এবং
   `npm run db:smoke` আলাদা পরীক্ষা—smoke test শুধু database functions/RLS
   যাচাই করে, application backup restore করে না।
-

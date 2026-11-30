@@ -85,6 +85,11 @@ const asDb = async (tx) => {
   await tx`set local role postgres`;
 };
 
+const asReminderWorker = async (tx) => {
+  await tx`select set_config('request.jwt.claims', '{"role":"service_role"}', true)`;
+  await tx`set local role service_role`;
+};
+
 /**
  * Runs a call that is expected to fail and returns the error message.
  * The call happens inside a PL/pgSQL block with an exception handler, so the
@@ -285,6 +290,10 @@ async function runAll(tx) {
     ctx;
 
   const cart = (itemId, price = 12000) => JSON.stringify([{ item_id: itemId, price }]);
+  let reminderPlanId = null;
+  let reminderInstallmentId = null;
+  let reminderIdForBackup = null;
+  let reminderFollowUpId = null;
 
   await step("the error helper runs with the caller's permissions", async () => {
     const [helper] = await tx`
@@ -778,6 +787,159 @@ async function runAll(tx) {
     },
   );
 
+  await step(
+    "due reminders require consent, stay branch-scoped, retry, and retain follow-up history",
+    async () => {
+      const item = await mintItem(brA.id);
+      await as(tx, U.salesA);
+      const [sale] = await tx`
+        select public.create_sale(
+          ${brA.id}, ${custDue.id}, ${cart(item.id)}::text::jsonb,
+          0, 12000, 'cash', 'cash', null, null
+        ) as id`;
+
+      await asDb(tx);
+      const [plan] = await tx`
+        insert into public.installment_plans (
+          branch_id, customer_id, sale_id, down_payment, financed_amount, monthly_amount, months, status
+        )
+        values (${brA.id}, ${custDue.id}, ${sale.id}, 0, 12000, 12000, 1, 'active')
+        returning id`;
+      reminderPlanId = plan.id;
+      const [today] = await tx`select timezone('Asia/Dhaka', now())::date as day`;
+      const [installment] = await tx`
+        insert into public.installments (plan_id, branch_id, seq, due_date, amount)
+        values (${plan.id}, ${brA.id}, 1, ${today.day}, 12000)
+        returning id`;
+      reminderInstallmentId = installment.id;
+
+      await asReminderWorker(tx);
+      const [withoutConsent] =
+        await tx`select public.enqueue_due_reminders(now(), ${brA.id}) as count`;
+      eq(withoutConsent.count, 0, "reminders scheduled before customer consent");
+
+      await as(tx, U.manager);
+      await tx`
+        select public.set_due_reminder_preferences(
+          ${custDue.id}, 'sms', true, false, false, null, null, 'verbal'
+        )`;
+
+      await as(tx, U.salesB);
+      const [hidden] = await tx`
+        select count(*)::int as count
+        from public.due_reminder_preferences where customer_id = ${custDue.id}`;
+      eq(hidden.count, 0, "another branch can read reminder preferences");
+      await expectError(
+        tx,
+        "cross-branch reminder preference",
+        "set_due_reminder_preferences",
+        [custDue.id, "sms", true, false, false, null, null, "verbal"],
+        "Not allowed to manage reminders for this branch",
+      );
+      await as(tx, U.manager);
+      await expectStatementError(
+        tx,
+        "direct reminder preference write",
+        () =>
+          tx`update public.due_reminder_preferences
+             set preferred_channel = 'none' where customer_id = ${custDue.id}`,
+        "42501",
+      );
+
+      await asReminderWorker(tx);
+      const [scheduled] = await tx`select public.enqueue_due_reminders(now(), ${brA.id}) as count`;
+      eq(scheduled.count, 1, "scheduled reminders for opted-in customer");
+      await asDb(tx);
+      const [pending] = await tx`
+        select id, status from public.due_reminders where installment_id = ${installment.id}`;
+      assert(pending, "due reminder was not scheduled");
+      reminderIdForBackup = pending.id;
+      eq(pending.status, "pending", "new reminder status");
+
+      await as(tx, U.manager);
+      await tx`
+        select public.set_due_reminder_preferences(
+          ${custDue.id}, 'none', false, false, false, null, null, 'verbal'
+        )`;
+      await asDb(tx);
+      const [cancelled] = await tx`
+        select status from public.due_reminders where id = ${pending.id}`;
+      eq(cancelled.status, "cancelled", "reminder after consent withdrawal");
+
+      await as(tx, U.manager);
+      await tx`
+        select public.set_due_reminder_preferences(
+          ${custDue.id}, 'sms', true, false, false, null, null, 'written'
+        )`;
+      await asReminderWorker(tx);
+      const [rescheduled] =
+        await tx`select public.enqueue_due_reminders(now(), ${brA.id}) as count`;
+      eq(rescheduled.count, 1, "reactivated reminder after renewed consent");
+      const [claim] = await tx`
+        select * from public.claim_due_reminders(10, ${brA.id})`;
+      assert(claim?.attempt_id, "worker did not claim the opted-in reminder");
+      eq(claim.recipient, "01700000003", "claimed SMS recipient");
+
+      const [retryStatus] = await tx`
+        select public.complete_due_reminder(
+          ${claim.attempt_id}, false, null, 'twilio_http_429', true
+        ) as status`;
+      eq(retryStatus.status, "retry", "retryable provider failure status");
+      await asDb(tx);
+      const [retry] = await tx`
+        select status, attempt_count, next_attempt_at
+        from public.due_reminders where id = ${pending.id}`;
+      eq(retry.status, "retry", "reminder queue retry state");
+      eq(retry.attempt_count, 1, "reminder attempt counter");
+      assert(new Date(retry.next_attempt_at) > new Date(), "retry was not deferred");
+      const [attempt] = await tx`
+        select status, error_code
+        from public.due_reminder_attempts where reminder_id = ${pending.id}`;
+      eq(attempt.status, "failed", "failed delivery attempt status");
+      eq(attempt.error_code, "twilio_http_429", "stored sanitized provider error");
+
+      await as(tx, U.manager);
+      const [followUp] = await tx`
+        select public.record_installment_follow_up(
+          ${installment.id}, 'phone', 'promised_to_pay', 'Customer promised payment tomorrow'
+        ) as id`;
+      reminderFollowUpId = followUp.id;
+      const [events] = await tx`
+        select count(*)::int as count
+        from public.due_reminder_consent_events
+        where customer_id = ${custDue.id}`;
+      assert(events.count >= 5, "consent changes were not retained");
+
+      await as(tx, U.salesB);
+      const [hiddenFollowUps] = await tx`
+        select count(*)::int as count
+        from public.due_follow_ups where customer_id = ${custDue.id}`;
+      const [hiddenReminders] = await tx`
+        select count(*)::int as count
+        from public.due_reminders where customer_id = ${custDue.id}`;
+      eq(hiddenFollowUps.count, 0, "another branch can read follow-up history");
+      eq(hiddenReminders.count, 0, "another branch can read reminder history");
+    },
+  );
+
+  await step("reminder delivery RPCs are restricted to the service-role worker", async () => {
+    await as(tx, U.salesA);
+    await expectError(
+      tx,
+      "authenticated enqueue",
+      "enqueue_due_reminders",
+      ["2026-07-14T03:00:00Z", brA.id],
+      "permission denied for function enqueue_due_reminders",
+    );
+    await expectError(
+      tx,
+      "authenticated claim",
+      "claim_due_reminders",
+      [10, brA.id],
+      "permission denied for function claim_due_reminders",
+    );
+  });
+
   // ---------------------------------------------------------------------
   // 3. Transfers
   // ---------------------------------------------------------------------
@@ -1230,7 +1392,7 @@ async function runAll(tx) {
     eq(receipts.length, 0, "purchase receipts visible to another branch");
   });
 
-  await step("application backups include purchase orders and receipt history", async () => {
+  await step("application backups include purchase orders and reminder history", async () => {
     await as(tx, U.super);
     const [backup] = await tx`
       select public.create_admin_backup('purchase-order smoke backup') as id`;
@@ -1242,7 +1404,34 @@ async function runAll(tx) {
       "backup purchase order missing",
     );
     eq(snapshot.payload.purchase_order_receipts.length, 2, "backup receipt history count");
+    assert(
+      snapshot.payload.due_reminders.some((row) => row.installment_id === reminderInstallmentId),
+      "backup due reminder missing",
+    );
+    assert(
+      snapshot.payload.due_reminder_preferences.some((row) => row.customer_id === custDue.id),
+      "backup reminder preferences missing",
+    );
+    assert(
+      snapshot.payload.due_reminder_consent_events.some((row) => row.customer_id === custDue.id),
+      "backup consent history missing",
+    );
+    assert(
+      snapshot.payload.due_reminder_attempts.some((row) => row.reminder_id === reminderIdForBackup),
+      "backup delivery-attempt history missing",
+    );
+    assert(
+      snapshot.payload.due_follow_ups.some((row) => row.id === reminderFollowUpId),
+      "backup overdue follow-up missing",
+    );
     eq(snapshot.payload.checksum, snapshot.checksum, "backup checksum");
+  });
+
+  await step("reminder smoke data is removed before unrelated reporting checks", async () => {
+    await asDb(tx);
+    await tx`delete from public.installment_plans where id = ${reminderPlanId}`;
+    await tx`delete from public.due_reminder_consent_events where customer_id = ${custDue.id}`;
+    await tx`delete from public.due_reminder_preferences where customer_id = ${custDue.id}`;
   });
 
   await step("purchase order cancellation requires a reason and is audited", async () => {

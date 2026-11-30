@@ -33,6 +33,7 @@ import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedSyncRouteImport } from './routes/_authenticated/sync'
 import { Route as AuthenticatedTransfersRouteImport } from './routes/_authenticated/transfers'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
+import { Route as ApiDueRemindersRouteImport } from './routes/api/due-reminders'
 import { Route as ApiInsightsRouteImport } from './routes/api/insights'
 import { Route as AuthenticatedCustomersCustomerIdRouteImport } from './routes/_authenticated/customers_.$customerId'
 import { Route as AuthenticatedKistiReceiptInstallmentIdRouteImport } from './routes/_authenticated/kisti-receipt.$installmentId'
@@ -159,6 +160,11 @@ const AuthenticatedUsersRoute = AuthenticatedUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const ApiDueRemindersRoute = ApiDueRemindersRouteImport.update({
+  id: '/api/due-reminders',
+  path: '/api/due-reminders',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiInsightsRoute = ApiInsightsRouteImport.update({
   id: '/api/insights',
   path: '/api/insights',
@@ -213,6 +219,7 @@ export interface FileRoutesByFullPath {
   '/sync': typeof AuthenticatedSyncRoute
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -243,6 +250,7 @@ export interface FileRoutesByTo {
   '/sync': typeof AuthenticatedSyncRoute
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -275,6 +283,7 @@ export interface FileRoutesById {
   '/_authenticated/sync': typeof AuthenticatedSyncRoute
   '/_authenticated/transfers': typeof AuthenticatedTransfersRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
+  '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/_authenticated/customers_/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/_authenticated/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -307,6 +316,7 @@ export interface FileRouteTypes {
     | '/sync'
     | '/transfers'
     | '/users'
+    | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
     | '/kisti-receipt/$installmentId'
@@ -337,6 +347,7 @@ export interface FileRouteTypes {
     | '/sync'
     | '/transfers'
     | '/users'
+    | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
     | '/kisti-receipt/$installmentId'
@@ -368,6 +379,7 @@ export interface FileRouteTypes {
     | '/_authenticated/sync'
     | '/_authenticated/transfers'
     | '/_authenticated/users'
+    | '/api/due-reminders'
     | '/api/insights'
     | '/_authenticated/customers_/$customerId'
     | '/_authenticated/kisti-receipt/$installmentId'
@@ -379,6 +391,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  ApiDueRemindersRoute: typeof ApiDueRemindersRoute
   ApiInsightsRoute: typeof ApiInsightsRoute
 }
 
@@ -552,6 +565,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsersRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/due-reminders': {
+      id: '/api/due-reminders'
+      path: '/api/due-reminders'
+      fullPath: '/api/due-reminders'
+      preLoaderRoute: typeof ApiDueRemindersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/insights': {
       id: '/api/insights'
       path: '/api/insights'
@@ -655,6 +675,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  ApiDueRemindersRoute: ApiDueRemindersRoute,
   ApiInsightsRoute: ApiInsightsRoute,
 }
 export const routeTree = rootRouteImport
