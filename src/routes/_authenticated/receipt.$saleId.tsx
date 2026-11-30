@@ -147,12 +147,12 @@ function ReceiptPage() {
 
   const Header = (
     <div
-      className={`flex items-center gap-3 ${small ? "flex-col text-center" : "border-b-2 border-foreground pb-3"}`}
+      className={`flex items-center gap-2 ${small ? "flex-col text-center" : "border-b-2 border-foreground pb-2"}`}
     >
       <img
         src={logoSrc(s?.logo_url)}
-        alt=""
-        className={small ? "h-7 max-w-[72px] object-contain" : "h-8 max-w-[100px] object-contain"}
+        alt="Company logo"
+        className={small ? "h-6 w-16 shrink-0 object-contain" : "h-7 w-24 shrink-0 object-contain"}
       />
       <div className={small ? "" : "flex-1"}>
         <div className={small ? "text-base font-bold" : "text-2xl font-bold"}>

@@ -64,8 +64,12 @@ function PurchasePrint() {
         className="mx-auto bg-card p-6 text-card-foreground shadow print:p-0 print:shadow-none"
         style={{ maxWidth: "210mm" }}
       >
-        <div className="flex items-center gap-3 border-b-2 border-foreground pb-3">
-          {<img src={logoSrc(s?.logo_url)} alt="" className="h-16" />}
+        <div className="flex items-center gap-2 border-b-2 border-foreground pb-2">
+          <img
+            src={logoSrc(s?.logo_url)}
+            alt="Company logo"
+            className="h-8 w-28 shrink-0 object-contain"
+          />
           <div className="flex-1">
             <div className="text-2xl font-bold">{s?.company_name ?? "Dealer ERP"}</div>
             {s?.tagline && <div className="text-xs">{s.tagline}</div>}

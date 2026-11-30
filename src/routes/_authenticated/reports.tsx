@@ -88,7 +88,11 @@ function Reports() {
       </PageHeader>
       <div className="mb-4 hidden print:block">
         <div className="flex items-center gap-2">
-          <img src={logoSrc(settings?.logo_url)} alt="" className="h-10" />
+          <img
+            src={logoSrc(settings?.logo_url)}
+            alt="Company logo"
+            className="h-8 w-28 shrink-0 object-contain"
+          />
           <div className="text-xl font-bold">{settings?.company_name}</div>
         </div>
         {settings?.address && (
