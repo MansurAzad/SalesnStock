@@ -15,7 +15,7 @@ import {
   useProducts,
   useSettings,
 } from "@/lib/erp";
-import { isValidImei } from "@/lib/imei";
+import { isValidImei, matchesImei } from "@/lib/imei";
 import { useT } from "@/lib/i18n";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { Card } from "@/components/ui/card";
@@ -168,6 +168,27 @@ function Receive({ branch }: { branch: string }) {
     }
     setBusy(true);
     try {
+      const uniqueImeis = [...new Set(lines.map((line) => line.imei))];
+      let existingItems: { imei: string }[] = [];
+      let existingError: Error | null = null;
+      try {
+        existingItems = await fetchAllPages(
+          supabase.from("inventory_items").select("imei").eq("branch_id", branch),
+        );
+      } catch (error) {
+        existingError = error instanceof Error ? error : new Error(String(error));
+      }
+      if (existingError) {
+        toast.error(existingError.message);
+        return;
+      }
+      const matchedExisting = (existingItems ?? []).find((item) =>
+        uniqueImeis.some((imei) => matchesImei(item.imei, imei)),
+      );
+      if (matchedExisting) {
+        toast.error(`IMEI ${matchedExisting.imei} is already in branch inventory`);
+        return;
+      }
       const { error } = await supabase.rpc("create_purchase", {
         _supplier: supplier,
         _branch: branch,
@@ -289,7 +310,18 @@ function Receive({ branch }: { branch: string }) {
           <Label>IMEIs (one per line; or paste from Excel: IMEI, IMEI2, cost)</Label>
           <ScanButton
             continuous
-            onScan={(c) => setImeis((v) => (v.includes(c) ? v : (v ? v + "\n" : "") + c))}
+            onScan={(c) =>
+              setImeis((v) => {
+                const alreadyScanned = v
+                  .split(/\n/)
+                  .some((line) => matchesImei(line.trim().split(/[,\t;]/)[0] ?? "", c));
+                if (alreadyScanned) {
+                  toast.error("This IMEI has already been scanned");
+                  return v;
+                }
+                return v ? v + "\n" + c : c;
+              })
+            }
           />
         </div>
         <Textarea

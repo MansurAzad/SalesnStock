@@ -17,7 +17,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
-import { isValidImei } from "@/lib/imei";
+import { isValidImei, matchesImei } from "@/lib/imei";
+import { parsePurchaseImeiRows } from "@/lib/purchase-imei";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
@@ -43,25 +44,6 @@ const emptyDraftItem = (): DraftItem => ({
   ordered_qty: "1",
   unit_cost: "",
 });
-
-function parseReceiptRows(text: string, defaultCost: number): ReceiptRow[] {
-  return text
-    .split(/\n/)
-    .map((row) => row.trim())
-    .filter(Boolean)
-    .map((row) => {
-      const [imei = "", second = "", third = ""] = row.split(/[,\t;]/).map((part) => part.trim());
-      const secondIsImei = isValidImei(second);
-      const secondIsNumber = second !== "" && Number.isFinite(Number(second));
-      const imei2 = secondIsImei || (!secondIsNumber && second !== "") ? second : "";
-      const costText = third || (secondIsNumber && !secondIsImei ? second : "");
-      return {
-        imei,
-        imei2,
-        cost: costText ? Number(costText) : defaultCost,
-      };
-    });
-}
 
 function statusVariant(status: string): "default" | "outline" | "destructive" | "secondary" {
   if (status === "approved" || status === "partially_received") return "default";
@@ -320,7 +302,7 @@ export function PurchaseOrders({ branch }: { branch: string }) {
 
   const receivingItems = orderItems.filter((item) => item.purchase_order_id === receivingOrderId);
   const parsedReceipt = receivingItems.flatMap((item) =>
-    parseReceiptRows(receiptTexts[item.id] ?? "", Number(item.unit_cost)).map((row) => ({
+    parsePurchaseImeiRows(receiptTexts[item.id] ?? "", Number(item.unit_cost)).map((row) => ({
       ...row,
       purchase_order_item_id: item.id,
       quotedCost: Number(item.unit_cost),
@@ -371,6 +353,29 @@ export function PurchaseOrders({ branch }: { branch: string }) {
       return;
     }
     setSavingReceipt(true);
+    const uniqueImeis = [...new Set(parsedReceipt.map((row) => row.imei))];
+    let existingItems: { imei: string }[] = [];
+    let existingError: Error | null = null;
+    try {
+      existingItems = await fetchAllPages(
+        supabase.from("inventory_items").select("imei").eq("branch_id", order.branch_id),
+      );
+    } catch (error) {
+      existingError = error instanceof Error ? error : new Error(String(error));
+    }
+    if (existingError) {
+      setSavingReceipt(false);
+      toast.error(existingError.message);
+      return;
+    }
+    const matchedExisting = (existingItems ?? []).find((item) =>
+      uniqueImeis.some((imei) => matchesImei(item.imei, imei)),
+    );
+    if (matchedExisting) {
+      setSavingReceipt(false);
+      toast.error(`IMEI ${matchedExisting.imei} is already in branch inventory`);
+      return;
+    }
     const { error } = await supabase.rpc("receive_purchase_order", {
       _order: order.id,
       _invoice: receiptInvoice,
@@ -638,12 +643,20 @@ export function PurchaseOrders({ branch }: { branch: string }) {
                   </Label>
                   <ScanButton
                     continuous
-                    onScan={(code) =>
+                    onScan={(code) => {
+                      const existingRows = parsePurchaseImeiRows(
+                        receiptTexts[item.id] ?? "",
+                        Number(item.unit_cost),
+                      );
+                      if (existingRows.some((row) => matchesImei(row.imei, code))) {
+                        toast.error("This IMEI has already been scanned for this order item");
+                        return;
+                      }
                       setReceiptTexts((current) => ({
                         ...current,
                         [item.id]: current[item.id] ? `${current[item.id]}\n${code}` : code,
-                      }))
-                    }
+                      }));
+                    }}
                   />
                 </div>
                 <Textarea
