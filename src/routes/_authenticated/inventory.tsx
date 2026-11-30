@@ -301,6 +301,12 @@ function Inventory() {
                   )))
             }
             canManage={!!me?.canWriteHq}
+            canRequestStaffProductCreation={
+              !!me &&
+              !me.canWriteHq &&
+              me.roles.some((role) => ["branch_manager", "sales", "accountant"].includes(role))
+            }
+            staffProductCreationEnabled={settings?.allow_staff_product_creation}
           />
         </TabsContent>
       </Tabs>
@@ -313,16 +319,21 @@ function ProductsTab({
   branches,
   canAdd,
   canManage,
+  canRequestStaffProductCreation,
+  staffProductCreationEnabled,
 }: {
   branchId: string;
   branches: { id: string; name: string }[];
   canAdd: boolean;
   canManage: boolean;
+  canRequestStaffProductCreation: boolean;
+  staffProductCreationEnabled: boolean | undefined;
 }) {
   const { t } = useT();
   const { data: products = [] } = useProducts();
   const qc = useQueryClient();
   const canCreateForBranch = !!branchId && branchId !== "all";
+  const [adding, setAdding] = useState(false);
   const [f, setF] = useState({
     brand: "",
     model: "",
@@ -370,33 +381,45 @@ function ProductsTab({
       toast.error(t("Warranty months must be a whole number from 0 to 120"));
       return;
     }
-    const { error } = await supabase.from("products").insert({
-      ...f,
-      branch_id: branchId,
-      brand,
-      model,
-      variant: f.variant.trim() || null,
-      purchase_price,
-      sale_price,
-      min_stock: Number(f.min_stock) || 0,
-      warranty_months,
-    });
-    if (error) {
-      toast.error(error.message);
+    const min_stock = f.min_stock.trim() === "" ? 0 : Number(f.min_stock);
+    if (!Number.isFinite(min_stock) || min_stock < 0) {
+      toast.error("Reorder level must be zero or more");
       return;
     }
-    toast.success("Product added");
-    setF({
-      brand: "",
-      model: "",
-      variant: "",
-      kind: "phone",
-      purchase_price: "",
-      sale_price: "",
-      min_stock: "",
-      warranty_months: "0",
-    });
-    qc.invalidateQueries({ queryKey: ["products"] });
+    setAdding(true);
+    try {
+      const { error } = await supabase.from("products").insert({
+        ...f,
+        branch_id: branchId,
+        brand,
+        model,
+        variant: f.variant.trim() || null,
+        purchase_price,
+        sale_price,
+        min_stock,
+        warranty_months,
+      });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success("Product added");
+      setF({
+        brand: "",
+        model: "",
+        variant: "",
+        kind: "phone",
+        purchase_price: "",
+        sale_price: "",
+        min_stock: "",
+        warranty_months: "0",
+      });
+      qc.invalidateQueries({ queryKey: ["products"] });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAdding(false);
+    }
   }
   async function saveProduct() {
     if (!editing) return;
@@ -469,8 +492,23 @@ function ProductsTab({
   }
   return (
     <div className="space-y-3">
+      {canRequestStaffProductCreation && staffProductCreationEnabled === false && (
+        <Card className="border-warning/40 bg-warning/10 p-4 text-sm">
+          {t(
+            "Product creation is disabled for branch staff. Ask an admin to enable Allow staff to add products in Settings → Staff access.",
+          )}
+        </Card>
+      )}
       {canAdd && (
         <Card className="flex flex-wrap items-end gap-2 p-4">
+          <div className="w-full">
+            <h2 className="font-semibold">{t("Add product")}</h2>
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "The product will be created for the selected branch and can then be used in purchases and inventory.",
+              )}
+            </p>
+          </div>
           {!canCreateForBranch && (
             <p className="w-full text-sm text-muted-foreground">
               {t("Choose a branch above to add a product for that branch.")}
@@ -482,11 +520,13 @@ function ProductsTab({
             <div key={k} className="space-y-1">
               <Label className="text-xs capitalize">
                 {k === "min_stock" ? "Reorder at" : k.replace("_", " ")}
+                {["brand", "model", "purchase_price", "sale_price"].includes(k) ? " *" : ""}
               </Label>
               <Input
                 className="w-36"
                 type={k.includes("price") || k === "min_stock" ? "number" : "text"}
                 min={k.includes("price") || k === "min_stock" ? 0 : undefined}
+                step={k.includes("price") ? "0.01" : k === "min_stock" ? "1" : undefined}
                 value={f[k]}
                 onChange={(e) => setF({ ...f, [k]: e.target.value })}
               />
@@ -507,29 +547,37 @@ function ProductsTab({
               {t("Starts on sale date. 0 means no warranty policy is configured.")}
             </p>
           </div>
-          <Select value={f.kind} onValueChange={(v) => setF({ ...f, kind: v })}>
-            <SelectTrigger className="w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="phone">Phone</SelectItem>
-              <SelectItem value="accessory">Accessory</SelectItem>
-            </SelectContent>
-          </Select>
+          <div className="space-y-1">
+            <Label className="text-xs">{t("Product type")}</Label>
+            <Select value={f.kind} onValueChange={(v) => setF({ ...f, kind: v })}>
+              <SelectTrigger className="w-32">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="phone">Phone</SelectItem>
+                <SelectItem value="accessory">Accessory</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <Button
             onClick={add}
             disabled={
+              adding ||
               !f.brand.trim() ||
               !f.model.trim() ||
               !canCreateForBranch ||
+              !f.purchase_price.trim() ||
+              !f.sale_price.trim() ||
               !Number.isFinite(Number(f.purchase_price)) ||
               !Number.isFinite(Number(f.sale_price)) ||
               Number(f.purchase_price) < 0 ||
               Number(f.sale_price) <= 0 ||
+              (f.min_stock.trim() !== "" &&
+                (!Number.isFinite(Number(f.min_stock)) || Number(f.min_stock) < 0)) ||
               parseWarrantyMonths(f.warranty_months) === null
             }
           >
-            Add product
+            {adding ? t("Adding product…") : t("Add product")}
           </Button>
         </Card>
       )}
@@ -603,6 +651,16 @@ function ProductsTab({
                 )}
               </TableRow>
             ))}
+            {products.length === 0 && (
+              <TableRow>
+                <TableCell
+                  colSpan={canManage ? 9 : 7}
+                  className="py-8 text-center text-muted-foreground"
+                >
+                  {t("No products are available for this selection yet.")}
+                </TableCell>
+              </TableRow>
+            )}
           </TableBody>
         </Table>
       </Card>

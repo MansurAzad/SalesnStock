@@ -126,6 +126,15 @@ const dict: Record<string, string> = {
   "Search an IMEI to see its sale, customer, warranty and service history.":
     "বিক্রয়, কাস্টমার, ওয়ারেন্টি ও সার্ভিস ইতিহাস দেখতে IMEI খুঁজুন।",
   "Scan IMEI": "IMEI স্ক্যান",
+  "Filter sales report by IMEI": "IMEI দিয়ে বিক্রয় রিপোর্ট ফিল্টার করুন",
+  "Product creation is disabled for branch staff. Ask an admin to enable Allow staff to add products in Settings → Staff access.":
+    "শাখার কর্মীদের পণ্য যোগ করার সুবিধা বন্ধ আছে। একজন অ্যাডমিনকে Settings → Staff access থেকে Allow staff to add products চালু করতে বলুন।",
+  "The product will be created for the selected branch and can then be used in purchases and inventory.":
+    "পণ্যটি নির্বাচিত শাখার জন্য তৈরি হবে এবং এরপর ক্রয় ও স্টকে ব্যবহার করা যাবে।",
+  "Product type": "পণ্যের ধরন",
+  "Adding product…": "পণ্য যোগ হচ্ছে…",
+  "No products are available for this selection yet.": "এই নির্বাচনের জন্য এখনো কোনো পণ্য নেই।",
+  "Reorder level must be zero or more": "পুনরায় অর্ডারের পরিমাণ শূন্য বা তার বেশি হতে হবে",
   "Enter an IMEI to search": "খোঁজার জন্য IMEI দিন",
   "No accessible sold device was found for this IMEI":
     "এই IMEI-এর কোনো অনুমতিপ্রাপ্ত বিক্রিত ডিভাইস পাওয়া যায়নি",

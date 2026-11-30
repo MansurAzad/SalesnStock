@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { ScanButton } from "@/components/BarcodeScanner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
@@ -25,6 +26,7 @@ import { fetchAllPages } from "@/lib/paginated-query";
 import { localDate } from "@/lib/date";
 import { methodLabel, isMfs } from "@/lib/payment-methods";
 import { EXPENSE_HEADS } from "@/lib/expense-heads";
+import { matchesImei } from "@/lib/imei";
 
 export const Route = createFileRoute("/_authenticated/reports")({
   head: () => ({
@@ -224,6 +226,8 @@ function DataTable({ rows, name, money = [] }: { rows: Row[]; name: string; mone
 }
 
 function SalesReport({ branch, from, to, bname }: P) {
+  const { t } = useT();
+  const [imeiFilter, setImeiFilter] = useState("");
   const { data = [] } = useQuery({
     queryKey: ["rep-sales", branch, from, to],
     enabled: !!branch,
@@ -240,6 +244,15 @@ function SalesReport({ branch, from, to, bname }: P) {
       return fetchAllPages(q);
     },
   });
+  const matchingSales = data.filter(
+    (sale) =>
+      !imeiFilter ||
+      sale.sale_items.some(
+        (item) =>
+          matchesImei(item.inventory_items?.imei, imeiFilter) ||
+          matchesImei(item.inventory_items?.imei2, imeiFilter),
+      ),
+  );
   // sales.created_by has no foreign key, so PostgREST cannot embed the name.
   // The staff list is short, and knowing which salesman sold what is half the
   // point of a showroom day book.
@@ -247,8 +260,8 @@ function SalesReport({ branch, from, to, bname }: P) {
     queryKey: ["rep-staff"],
     queryFn: async () => fetchAllPages(supabase.from("profiles").select("id,full_name")),
   });
-  const activeSales = data.filter((s) => s.status !== "returned");
-  const returnedSales = data.filter((s) => s.status === "returned");
+  const activeSales = matchingSales.filter((s) => s.status !== "returned");
+  const returnedSales = matchingSales.filter((s) => s.status === "returned");
   const rows: Row[] = activeSales.flatMap((s) =>
     s.sale_items.map((i) => {
       const list = Number(i.inventory_items?.products?.sale_price ?? 0);
@@ -283,6 +296,16 @@ function SalesReport({ branch, from, to, bname }: P) {
   const profit = total - cost;
   return (
     <>
+      <div className="mb-3 flex max-w-lg flex-wrap gap-2 print:hidden">
+        <Input
+          value={imeiFilter}
+          onChange={(event) => setImeiFilter(event.target.value)}
+          placeholder={t("Filter sales report by IMEI")}
+          aria-label={t("Filter sales report by IMEI")}
+          className="min-w-52 flex-1 bg-card font-mono"
+        />
+        <ScanButton label={t("Scan IMEI")} onScan={setImeiFilter} />
+      </div>
       <Summary
         items={[
           ["Invoices", activeSales.length],

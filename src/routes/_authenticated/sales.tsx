@@ -11,6 +11,7 @@ import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { ScanButton } from "@/components/BarcodeScanner";
 import {
   Select,
   SelectContent,
@@ -49,7 +50,7 @@ function Sales() {
       let q = supabase
         .from("sales")
         .select(
-          "*, customers(name,phone), sale_items(price, inventory_items(imei, products(brand,model,variant)))",
+          "*, customers(name,phone), sale_items(price, inventory_items(imei, imei2, products(brand,model,variant)))",
         )
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
@@ -100,6 +101,7 @@ function Sales() {
       s.customers?.phone,
       ...s.sale_items.flatMap((i) => [
         i.inventory_items?.imei,
+        i.inventory_items?.imei2,
         productLabel(i.inventory_items?.products),
       ]),
     ]
@@ -116,12 +118,21 @@ function Sales() {
       <PageHeader title={t("Sales")}>
         <BranchPicker value={branch} onChange={setBranch} allowAll />
       </PageHeader>
-      <div className="mb-3 flex flex-wrap gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <Input
           className="max-w-sm bg-card"
           placeholder="Search invoice, customer, phone, model or IMEI"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+        />
+        <ScanButton
+          label={t("Scan IMEI")}
+          onScan={(code) => {
+            setSearch(code);
+            setPeriod("all");
+            setTypeFilter("any");
+            setStatusFilter("any");
+          }}
         />
         <Select value={typeFilter} onValueChange={setTypeFilter}>
           <SelectTrigger className="w-40 bg-card">
@@ -211,6 +222,11 @@ function Sales() {
                       <span className="font-mono text-muted-foreground">
                         {i.inventory_items?.imei}
                       </span>
+                      {i.inventory_items?.imei2 && (
+                        <div className="font-mono text-muted-foreground">
+                          IMEI 2: {i.inventory_items.imei2}
+                        </div>
+                      )}
                       {canViewService && s.status !== "returned" && i.inventory_items?.imei && (
                         <Link
                           to="/service"
