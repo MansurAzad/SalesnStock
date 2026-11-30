@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
     fetch: vi.fn<typeof fetch>(),
     createOpenAI: vi.fn(),
     streamText: vi.fn(),
+    aiOptions: null as { system: string; messages: { role: string; content: string }[] } | null,
     publishableKey: "sb_publishable_canonical_test_only",
   };
 });
@@ -46,7 +47,12 @@ vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: InsightsOptions) => options,
 }));
 vi.mock("@ai-sdk/openai", () => ({ createOpenAI: mocks.createOpenAI }));
-vi.mock("ai", () => ({ streamText: mocks.streamText }));
+vi.mock("ai", () => ({
+  streamText: (options: { system: string; messages: { role: string; content: string }[] }) => {
+    mocks.aiOptions = options;
+    return mocks.streamText();
+  },
+}));
 
 const PROJECT_ID = "fftxkldvtqcgpuryetun";
 const CANONICAL_URL = `https://${PROJECT_ID}.supabase.co`;
@@ -58,6 +64,7 @@ const USER_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0LXVzZXIifQ.test-signature
 beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
+  mocks.aiOptions = null;
   for (const name of ["VITE_SUPABASE_URL", "SUPABASE_URL"]) {
     vi.stubEnv(name, FOREIGN_URL);
   }
@@ -99,6 +106,28 @@ async function publicFetch() {
 function sentHeaders() {
   expect(mocks.fetch).toHaveBeenCalledTimes(1);
   return new Headers(mocks.fetch.mock.calls[0]?.[1]?.headers);
+}
+
+function insightsQueryBuilder(count: number, error: { message: string } | null = null) {
+  const result = { data: [], error, count };
+  const selectedColumns: string[] = [];
+  const builder = {
+    selectedColumns,
+    select: vi.fn((columns: string) => {
+      selectedColumns.push(columns);
+      return builder;
+    }),
+    eq: vi.fn(() => builder),
+    neq: vi.fn(() => builder),
+    gte: vi.fn(() => builder),
+    order: vi.fn(() => builder),
+    limit: vi.fn(() => builder),
+    then: (
+      onfulfilled?: (value: typeof result) => unknown,
+      onrejected?: (reason: unknown) => unknown,
+    ) => Promise.resolve(result).then(onfulfilled, onrejected),
+  };
+  return builder;
 }
 
 describe("canonical Supabase backend", () => {
@@ -254,6 +283,49 @@ describe("canonical Supabase backend", () => {
     expect(mocks.createOpenAI).not.toHaveBeenCalled();
     expect(mocks.streamText).not.toHaveBeenCalled();
     expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not produce AI insights from an incomplete set of failed queries", async () => {
+    mocks.client.auth.getUser.mockResolvedValue({ data: { user: { id: "test-user" } } });
+    const builder = insightsQueryBuilder(0, { message: "query failed" });
+    mocks.client.from.mockReturnValue(builder);
+    const { Route } = await import("@/routes/api/insights");
+    const response = await (Route as unknown as InsightsOptions).server.handlers.POST({
+      request: new Request("https://app.test/api/insights", {
+        method: "POST",
+        headers: { authorization: `Bearer ${USER_JWT}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ question: "Summarize sales" }),
+      }),
+    });
+
+    expect(response.status).toBe(502);
+    expect(await response.text()).toContain("Could not load complete data");
+    expect(mocks.streamText).not.toHaveBeenCalled();
+  });
+
+  it("keeps customer and supplier identities out of AI facts and flags capped data", async () => {
+    mocks.client.auth.getUser.mockResolvedValue({ data: { user: { id: "test-user" } } });
+    const builder = insightsQueryBuilder(5001);
+    mocks.client.from.mockReturnValue(builder);
+    mocks.createOpenAI.mockReturnValue({ responses: vi.fn() });
+    mocks.streamText.mockReturnValue({
+      toTextStreamResponse: () => new Response("answer"),
+    });
+    vi.stubEnv("LOVABLE_API_KEY", "test-ai-key");
+    const { Route } = await import("@/routes/api/insights");
+    const response = await (Route as unknown as InsightsOptions).server.handlers.POST({
+      request: new Request("https://app.test/api/insights", {
+        method: "POST",
+        headers: { authorization: `Bearer ${USER_JWT}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ question: "Summarize sales" }),
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    const selectedColumns = builder.selectedColumns.join(" ");
+    expect(selectedColumns).not.toMatch(/customer|supplier/i);
+    expect(mocks.aiOptions?.system).toContain("data_limits_reached");
+    expect(mocks.aiOptions?.messages[0]?.content).toContain('"sales"');
   });
 });
 

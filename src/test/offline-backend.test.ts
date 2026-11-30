@@ -179,6 +179,59 @@ describe("backend-scoped offline outbox", () => {
     expectProjectIsolation();
   });
 
+  it("holds ownerless project operations until explicitly claimed", async () => {
+    const unclaimed = operation("ownerless-project-op");
+    mocks.store.set(PROJECT_KEY, [unclaimed]);
+    const { claimOutboxOperation, syncNow } = await import("@/lib/offline");
+
+    await expect(syncNow()).resolves.toEqual({ applied: 0, conflicts: 0 });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+
+    await claimOutboxOperation(unclaimed.client_ref, USER_ID);
+    expect(mocks.store.get(PROJECT_KEY)).toEqual([
+      expect.objectContaining({
+        client_ref: unclaimed.client_ref,
+        user_id: USER_ID,
+        state: "pending",
+      }),
+    ]);
+
+    await expect(syncNow()).resolves.toEqual({ applied: 1, conflicts: 0 });
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+      "apply_offline_op",
+      expect.objectContaining({ _client_ref: unclaimed.client_ref, _actor: USER_ID }),
+    );
+    expectProjectIsolation();
+  });
+
+  it("does not enqueue an operation without a signed-in owner", async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    const { enqueue } = await import("@/lib/offline");
+
+    await expect(enqueue("expense", { amount: 100 }, "Unowned expense")).rejects.toThrow(
+      "Sign in before saving an offline operation.",
+    );
+    expect(mocks.store.has(PROJECT_KEY)).toBe(false);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expectProjectIsolation();
+  });
+
+  it("uses the signed-in session when enqueue has no explicit owner", async () => {
+    const { enqueue } = await import("@/lib/offline");
+
+    await enqueue("expense", { amount: 100 }, "Session-owned expense");
+
+    expect(mocks.store.get(PROJECT_KEY)).toEqual([
+      expect.objectContaining({
+        label: "Session-owned expense",
+        user_id: USER_ID,
+        state: "pending",
+      }),
+    ]);
+    expect(mocks.getSession).toHaveBeenCalledTimes(1);
+    expectProjectIsolation();
+  });
+
   it("does not replay project operations without a signed-in session", async () => {
     const own = operation("current-user-op", USER_ID);
     mocks.store.set(PROJECT_KEY, [own]);

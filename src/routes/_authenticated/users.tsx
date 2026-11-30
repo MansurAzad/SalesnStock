@@ -186,6 +186,10 @@ function Users() {
           {t(
             "Role determines default menus. Grant extra branch-level menus below when needed; admin menus stay restricted. Changing a role or branch clears extra menus.",
           )}
+          <br />
+          {t(
+            "Additional menu grants control navigation only. Available data and actions still depend on the assigned role, branch scope, and database permissions.",
+          )}
         </p>
         <Input
           className="mb-3 max-w-sm bg-card"

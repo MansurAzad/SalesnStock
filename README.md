@@ -44,13 +44,15 @@ setting is needed.
 
    | Variable | Required | Used by |
    | --- | --- | --- |
-   | `SUPABASE_URL` | Yes | Server functions, SSR, API routes |
-   | `SUPABASE_PUBLISHABLE_KEY` | Yes | Server functions, SSR, API routes |
-   | `SUPABASE_SERVICE_ROLE_KEY` | No | Privileged admin operations (currently unused) |
+   | `SUPABASE_URL` | No | Used only by the optional server-admin client as a project guard |
+   | `SUPABASE_PUBLISHABLE_KEY` | No | Not read from the environment by the current app |
+   | `SUPABASE_SERVICE_ROLE_KEY` | No | Needed only if the optional server-admin client is used |
    | `LOVABLE_API_KEY` | No | AI insights page (Lovable AI Gateway) |
 
-   The browser-side `VITE_SUPABASE_*` values are embedded at build time from
-   the committed `.env`, so no extra setting is needed for them.
+   The browser app currently uses the canonical Supabase URL and publishable
+   key in `src/integrations/supabase/config.ts`; the `VITE_SUPABASE_*` entries
+   in `.env.example` are not read by the app. The publishable key is public;
+   never place a service-role key in a `VITE_*` variable.
 3. Deploy, then add the new domain to your auth provider's allowed redirect
    URLs (Site URL / Redirect URLs in the backend auth settings) so sign-in
    works from the deployed URL.
@@ -74,11 +76,65 @@ DB_URL সেট করে:
 export DB_URL="postgres://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
 npm run db:migrate   # সব মাইগ্রেশন ক্রমানুসারে প্রয়োগ করে
 npm run db:check     # টেবিল, কলাম, ফাংশন ও RLS যাচাই করে
-npm run db:smoke     # এন্ড-টু-এন্ড টেস্ট (৬৮টি চেক)
+npm run db:smoke     # এন্ড-টু-এন্ড ডেটাবেস টেস্ট
 ```
 
 `npm run db:smoke` একটি মাত্র ট্রানজ্যাকশনের ভেতরে সব দৃশ্য চালায় এবং শেষে
 সেটি রোলব্যাক করে — লাইভ ডেটা অক্ষত থাকে। টেস্টটি ব্যবহারকারীদের `SET ROLE
 authenticated` ও নকল JWT দিয়ে সিমুলেট করে, তাই RLS ও পারমিশন চেক ব্রাউজারের
 মতোই কাজ করে। বিকল হলে এটি সমস্যার লাইন নম্বর দেখায়।
+
+## IMEI ওয়ারেন্টি এবং সার্ভিস ইতিহাস
+
+Inventory → Products-এ পণ্যের জন্য ০–১২০ মাসের ওয়ারেন্টি নির্ধারণ করা যায়।
+ওয়ারেন্টি বিক্রির Dhaka-local তারিখ থেকে শুরু হয় এবং বিক্রির সময়কার মেয়াদ
+প্রতিটি ডিভাইসের জন্য সংরক্ষিত হয়; পরবর্তী পণ্য-নীতি পরিবর্তন পুরোনো বিক্রিকে
+বদলায় না। মাইগ্রেশনের আগের বিক্রিতে ওয়ারেন্টি স্বয়ংক্রিয়ভাবে পেছনের তারিখে
+যোগ হয় না—সেগুলো “Warranty not recorded” হিসেবে দেখায়।
+
+Service history মেনুতে অনুমতিপ্রাপ্ত IMEI দিয়ে বিক্রি, কাস্টমার ও ওয়ারেন্টি
+দেখা যায়; মেরামত বা সক্রিয়-ওয়ারেন্টি দাবি খোলা, অগ্রগতি/সিদ্ধান্ত নথিভুক্ত
+করা এবং গ্রাহকের কাছে হস্তান্তর রেকর্ড করা যায়। রেকর্ড ও ইতিহাস শাখাভিত্তিক
+RLS-এ সীমিত থাকে; কাজ করার অনুমতি backend RPC-তে যাচাই হয়।
+
+## Purchase order workflow
+
+শাখার জন্য Purchase Orders-এ draft তৈরি ও সম্পাদনা করে submit করা যায়। Branch
+Manager অথবা HQ admin অনুমোদন করেন; প্রস্তুতকারী বা জমাদানকারী নিজের অর্ডার
+অনুমোদন করতে পারবেন না। অনুমোদিত অর্ডার এক বা একাধিক ধাপে receive করা যায়। প্রতিটি received
+IMEI থেকেই inventory, purchase item এবং supplier ledger entry atomically তৈরি
+হয়—draft, submit বা approval-এ stock/ledger তৈরি হয় না। অর্ডারের চেয়ে বেশি
+quantity বা ভিন্ন unit cost গ্রহণ করতে variance reason দিতে হয়; cancellation-ও
+কারণসহ audit হয়। Branch user-দের সরাসরি goods receive বন্ধ; HQ admin-এর জন্য
+direct receipt রাখা হয়েছে। এই অনুমতি Settings-এর staff purchasing toggle
+দিয়ে নিয়ন্ত্রণ করা যায়।
+
+## অ্যাপ ডেটা ব্যাকআপের সীমা
+
+Settings-এর JSON backup-এ public application data, user profiles ও roles থাকে;
+Supabase Auth account/password credentials বা Supabase project configuration
+থাকে না। Restore করার আগে লক্ষ্য project-এ backup-এ উল্লেখিত Auth user ID-গুলো
+থাকতে হবে। এটি সম্পূর্ণ Supabase project backup-এর বিকল্প নয়; project-level
+disaster recovery-এর জন্য Supabase-এর নিজস্ব backup/restore ব্যবস্থাও প্রস্তুত
+রাখুন এবং নিয়মিত restore drill চালান।
+
+### Restore drill checklist
+
+- প্রতিটি শোরুম ডিভাইস অনলাইনে এনে Sync পেজে pending অপারেশন সিঙ্ক করুন এবং
+  conflict-গুলো যাচাই করে সমাধান করুন। ডিভাইসের IndexedDB-তে থাকা unsynced
+  offline অপারেশন server-side JSON backup-এ থাকে না।
+- JSON backup আলাদা, access-controlled storage-এ রাখুন। Supabase Auth,
+  database schema/configuration এবং Storage-এর জন্য Supabase project-level
+  backup-ও আলাদাভাবে প্রস্তুত রাখুন।
+- disposable staging project-এ বর্তমান migrations প্রয়োগ করুন এবং backup-এ
+  থাকা user ID-গুলোর matching Auth accounts provision করুন। তারপর Settings থেকে
+  JSON restore করুন। Restore target-এর application tables প্রতিস্থাপন করে;
+  তাই drill কখনও production project-এ চালাবেন না।
+- restore-এর পর table row counts, user/role ও branch links, stock quantities,
+  sales/transactions, finance ledger এবং audit history যাচাই করুন; staging-এ
+  login ও গুরুত্বপূর্ণ workflows পরীক্ষা করুন। নতুন sale ও purchase তৈরি করে
+  invoice/document sequence এবং inventory movement sequence আগের মানের চেয়ে
+  এগোয় কি না যাচাই করুন। JSON restore drill এবং
+  `npm run db:smoke` আলাদা পরীক্ষা—smoke test শুধু database functions/RLS
+  যাচাই করে, application backup restore করে না।
 

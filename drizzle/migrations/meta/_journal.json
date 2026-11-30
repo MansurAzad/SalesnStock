@@ -246,6 +246,27 @@
       "when": 1796030971101,
       "tag": "0034_role_based_menu_access",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796033902910,
+      "tag": "0035_restore_admin_sequences",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796034000000,
+      "tag": "0036_imei_service_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796035000000,
+      "tag": "0037_purchase_order_workflow",
+      "breakpoints": true
     }
   ]
 }

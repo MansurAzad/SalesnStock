@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { PageHeader } from "@/components/BranchPicker";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_authenticated/installments")({
   head: () => ({ meta: [{ title: "Partner financing — Dealer ERP" }] }),
@@ -9,27 +10,30 @@ export const Route = createFileRoute("/_authenticated/installments")({
 });
 
 function PartnerFinancingNotice() {
+  const { t } = useT();
   return (
     <div>
-      <PageHeader title="Partner financing" />
+      <PageHeader title={t("Partner financing")} />
       <Card className="max-w-2xl space-y-3 p-6">
         <h2 className="text-lg font-semibold">
-          Customer installment collection is handled by the financial partner
+          {t("Customer installments are partner-collected")}
         </h2>
         <p className="text-sm text-muted-foreground">
-          This business uses third-party financing. Customers pay the down payment at the showroom;
-          the financial partner pays the remaining sale balance to the dealer and collects the
-          customer’s monthly installments directly. Showroom users must not create monthly
-          installment schedules or collect those installments.
+          {t(
+            "For new partner-financed sales, customers pay the down payment at the showroom. The partner pays the remaining balance to the dealer and collects monthly installments directly. Do not create showroom schedules or collect partner installments.",
+          )}
         </p>
         <p className="text-sm text-muted-foreground">
-          To review partner receivables, record bank settlements, and reconcile payments, use the
-          Finance page. Historical installment records remain in the database for audit purposes but
-          are no longer presented as active customer collections.
+          {t(
+            "Older in-house installment schedules remain on customer profiles. Collect them only when they belong to an active legacy showroom-financed agreement. Use Finance to review and settle partner receivables.",
+          )}
         </p>
-        <div>
+        <div className="flex flex-wrap gap-2">
           <Button asChild>
-            <Link to="/finance">Open Finance Partner Settlements</Link>
+            <Link to="/finance">{t("Open Finance Partner Settlements")}</Link>
+          </Button>
+          <Button variant="outline" asChild>
+            <Link to="/customers">{t("Review legacy customer schedules")}</Link>
           </Button>
         </div>
       </Card>

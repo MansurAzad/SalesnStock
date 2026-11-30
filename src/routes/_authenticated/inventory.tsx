@@ -1,9 +1,10 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
+import { ScanButton } from "@/components/BarcodeScanner";
 import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
@@ -18,7 +19,6 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import {
   Select,
@@ -35,9 +35,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ScanButton } from "@/components/BarcodeScanner";
-import { isValidImei } from "@/lib/imei";
-import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
+import { parseWarrantyMonths } from "@/lib/service-workflow";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchAllPages } from "@/lib/paginated-query";
 
@@ -131,7 +129,7 @@ function Inventory() {
       <PageHeader title={t("Inventory")}>
         <BranchPicker value={branch} onChange={setBranch} allowAll />
         {me && (me.canWriteHq || (!!me.branch_id && me.roles.includes("branch_manager"))) && (
-          <AddStock fixedBranchId={me.canWriteHq ? undefined : (me.branch_id ?? undefined)} />
+          <AddStock />
         )}
       </PageHeader>
       <Tabs defaultValue="items">
@@ -291,6 +289,7 @@ function ProductsTab({
     purchase_price: "",
     sale_price: "",
     min_stock: "",
+    warranty_months: "0",
   });
   const [editing, setEditing] = useState<{
     id: string;
@@ -301,6 +300,7 @@ function ProductsTab({
     purchase_price: string;
     sale_price: string;
     min_stock: string;
+    warranty_months: string;
   } | null>(null);
   async function add() {
     if (!canCreateForBranch) {
@@ -315,12 +315,17 @@ function ProductsTab({
     }
     const purchase_price = f.purchase_price.trim() === "" ? NaN : Number(f.purchase_price);
     const sale_price = f.sale_price.trim() === "" ? NaN : Number(f.sale_price);
+    const warranty_months = parseWarrantyMonths(f.warranty_months);
     if (!Number.isFinite(purchase_price) || purchase_price < 0) {
       toast.error("Enter a valid purchase price");
       return;
     }
     if (!Number.isFinite(sale_price) || sale_price <= 0) {
       toast.error("Enter a valid sale price");
+      return;
+    }
+    if (warranty_months === null) {
+      toast.error(t("Warranty months must be a whole number from 0 to 120"));
       return;
     }
     const { error } = await supabase.from("products").insert({
@@ -332,6 +337,7 @@ function ProductsTab({
       purchase_price,
       sale_price,
       min_stock: Number(f.min_stock) || 0,
+      warranty_months,
     });
     if (error) {
       toast.error(error.message);
@@ -346,6 +352,7 @@ function ProductsTab({
       purchase_price: "",
       sale_price: "",
       min_stock: "",
+      warranty_months: "0",
     });
     qc.invalidateQueries({ queryKey: ["products"] });
   }
@@ -356,6 +363,7 @@ function ProductsTab({
       fields.purchase_price.trim() === "" ? NaN : Number(fields.purchase_price);
     const sale_price = fields.sale_price.trim() === "" ? NaN : Number(fields.sale_price);
     const min_stock = Number(fields.min_stock) || 0;
+    const warranty_months = parseWarrantyMonths(fields.warranty_months);
     if (!fields.brand.trim() || !fields.model.trim()) {
       toast.error("Brand and model are required");
       return;
@@ -366,6 +374,10 @@ function ProductsTab({
     }
     if (!Number.isFinite(sale_price) || sale_price <= 0) {
       toast.error("Enter a valid sale price");
+      return;
+    }
+    if (warranty_months === null) {
+      toast.error(t("Warranty months must be a whole number from 0 to 120"));
       return;
     }
     if (min_stock < 0) {
@@ -382,6 +394,7 @@ function ProductsTab({
         purchase_price,
         sale_price,
         min_stock,
+        warranty_months,
       })
       .eq("id", id);
     if (error) {
@@ -437,6 +450,21 @@ function ProductsTab({
               />
             </div>
           ))}
+          <div className="space-y-1">
+            <Label className="text-xs">{t("Warranty months")}</Label>
+            <Input
+              className="w-36"
+              type="number"
+              min={0}
+              max={120}
+              step={1}
+              value={f.warranty_months}
+              onChange={(e) => setF({ ...f, warranty_months: e.target.value })}
+            />
+            <p className="max-w-40 text-xs text-muted-foreground">
+              {t("Starts on sale date. 0 means no warranty policy is configured.")}
+            </p>
+          </div>
           <Select value={f.kind} onValueChange={(v) => setF({ ...f, kind: v })}>
             <SelectTrigger className="w-32">
               <SelectValue />
@@ -455,7 +483,8 @@ function ProductsTab({
               !Number.isFinite(Number(f.purchase_price)) ||
               !Number.isFinite(Number(f.sale_price)) ||
               Number(f.purchase_price) < 0 ||
-              Number(f.sale_price) < 0
+              Number(f.sale_price) <= 0 ||
+              parseWarrantyMonths(f.warranty_months) === null
             }
           >
             Add product
@@ -472,6 +501,7 @@ function ProductsTab({
               {canManage && <TableHead>Branch</TableHead>}
               <TableHead className="text-right">Cost</TableHead>
               <TableHead className="text-right">MRP</TableHead>
+              <TableHead className="text-right">{t("Warranty")}</TableHead>
               <TableHead className="text-right">Reorder at</TableHead>
               {canManage && <TableHead />}
             </TableRow>
@@ -492,6 +522,9 @@ function ProductsTab({
                 )}
                 <TableCell className="text-right tabular">{taka(p.purchase_price)}</TableCell>
                 <TableCell className="text-right tabular">{taka(p.sale_price)}</TableCell>
+                <TableCell className="text-right tabular">
+                  {p.warranty_months > 0 ? `${p.warranty_months} ${t("months")}` : t("Not set")}
+                </TableCell>
                 <TableCell className="text-right tabular">{p.min_stock || "—"}</TableCell>
                 {canManage && (
                   <TableCell className="text-right">
@@ -509,6 +542,7 @@ function ProductsTab({
                             purchase_price: String(p.purchase_price),
                             sale_price: String(p.sale_price),
                             min_stock: String(p.min_stock ?? 0),
+                            warranty_months: String(p.warranty_months ?? 0),
                           })
                         }
                       >
@@ -539,7 +573,11 @@ function ProductsTab({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Edit product</DialogTitle>
-            <DialogDescription>Update this product's model details and prices.</DialogDescription>
+            <DialogDescription>
+              {t(
+                "Update product details and prices. Warranty changes apply only to devices sold after the change.",
+              )}
+            </DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-2 gap-3">
             {(
@@ -563,6 +601,24 @@ function ProductsTab({
               </div>
             ))}
             <div className="space-y-1">
+              <Label className="text-xs">{t("Warranty months")}</Label>
+              <Input
+                type="number"
+                min={0}
+                max={120}
+                step={1}
+                value={editing?.warranty_months ?? ""}
+                onChange={(e) =>
+                  setEditing((current) =>
+                    current ? { ...current, warranty_months: e.target.value } : current,
+                  )
+                }
+              />
+              <p className="text-xs text-muted-foreground">
+                {t("0 means no warranty policy is configured.")}
+              </p>
+            </div>
+            <div className="space-y-1">
               <Label className="text-xs">Type</Label>
               <Select
                 value={editing?.kind ?? "phone"}
@@ -585,7 +641,8 @@ function ProductsTab({
                 !editing?.brand.trim() ||
                 !editing.model.trim() ||
                 Number(editing.purchase_price) < 0 ||
-                Number(editing.sale_price) < 0
+                Number(editing.sale_price) <= 0 ||
+                parseWarrantyMonths(editing.warranty_months) === null
               }
               onClick={saveProduct}
             >
@@ -598,265 +655,11 @@ function ProductsTab({
   );
 }
 
-function AddStock({ fixedBranchId }: { fixedBranchId?: string | undefined }) {
+function AddStock() {
   const { t } = useT();
-  const qc = useQueryClient();
-  const { data: products = [] } = useProducts();
-  const { data: branches = [] } = useBranches();
-  const { data: suppliers = [] } = useQuery({
-    queryKey: ["suppliers"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("suppliers").select("*").order("name");
-      if (error) throw error;
-      return data ?? [];
-    },
-  });
-  const [open, setOpen] = useState(false);
-  const [productId, setProductId] = useState("");
-  const [branchId, setBranchId] = useState(fixedBranchId ?? "");
-  const [imeis, setImeis] = useState("");
-  const [supplierId, setSupplierId] = useState("");
-  const [invoice, setInvoice] = useState("");
-  const [cost, setCost] = useState("");
-  const [paid, setPaid] = useState("");
-  const [method, setMethod] = useState("cash");
-  const [note, setNote] = useState("");
-  const product = products.find((p) => p.id === productId);
-  // A branch manager can only book stock into their own showroom.
-  useEffect(() => {
-    if (fixedBranchId) setBranchId(fixedBranchId);
-  }, [fixedBranchId]);
-  // Each line is "imei" or "imei,imeei2" — a phone with two IMEI codes is the
-  // normal case in this trade, so the second one must not be thrown away.
-  // Lines may also be pasted as a tab separated column straight from Excel.
-  const list = Array.from(
-    new Map(
-      imeis
-        .split(/[\n\r\t]+/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => {
-          const [a, b] = line.split(/[,|]/).map((s) => s.trim());
-          return { imei: a ?? "", imei2: b || null };
-        })
-        .map((row) => [row.imei, row] as const),
-    ).values(),
-  );
-  const invalid = list.filter((x) => !isValidImei(x.imei));
-  const unitCost = cost === "" ? Number(product?.purchase_price ?? 0) : Number(cost);
-  const totalCost = list.length * unitCost;
-  const paidAmount = Number(paid) || 0;
-
-  async function save() {
-    if (!product || !branchId || !supplierId) return;
-    if (!Number.isFinite(unitCost) || unitCost < 0) {
-      toast.error("Enter a valid purchase cost");
-      return;
-    }
-    if (paidAmount > totalCost) {
-      toast.error("Paid amount cannot be more than the total cost");
-      return;
-    }
-    const { error } = await supabase.rpc("create_purchase", {
-      _supplier: supplierId,
-      _branch: branchId,
-      _invoice: invoice,
-      _paid: paidAmount,
-      _method: method,
-      _note: note.trim() || "Stock received from inventory page",
-      _items: list.map((row) => ({
-        product_id: product.id,
-        imei: row.imei,
-        imei2: row.imei2,
-        cost: unitCost,
-      })),
-    });
-    if (error) {
-      toast.error(
-        error.message.includes("duplicate") ? "One or more IMEIs already exist" : error.message,
-      );
-      return;
-    }
-    toast.success(`${list.length} items added`);
-    setImeis("");
-    setProductId("");
-    setSupplierId("");
-    setCost("");
-    setInvoice("");
-    setPaid("");
-    setNote("");
-    setOpen(false);
-    qc.invalidateQueries();
-  }
-
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button>{t("Add stock")}</Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("Add stock")} (purchase)</DialogTitle>
-          <DialogDescription>
-            Enter one IMEI per line — the stock is booked in as a supplier purchase.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3">
-          <Select value={productId} onValueChange={setProductId}>
-            <SelectTrigger>
-              <SelectValue placeholder={t("Product")} />
-            </SelectTrigger>
-            <SelectContent>
-              {products.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {productLabel(p)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <div className="grid grid-cols-2 gap-2">
-            <Select value={branchId} onValueChange={setBranchId} disabled={!!fixedBranchId}>
-              <SelectTrigger>
-                <SelectValue placeholder={t("Branch")} />
-              </SelectTrigger>
-              <SelectContent>
-                {branches.map((b) => (
-                  <SelectItem key={b.id} value={b.id}>
-                    {b.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={supplierId} onValueChange={setSupplierId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Supplier" />
-              </SelectTrigger>
-              <SelectContent>
-                {suppliers.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <Input
-            placeholder="Supplier invoice no. (optional)"
-            value={invoice}
-            onChange={(e) => setInvoice(e.target.value)}
-          />
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <Label className="text-xs" htmlFor="stock-cost">
-                Cost per item
-              </Label>
-              <Input
-                id="stock-cost"
-                type="number"
-                min={0}
-                step="0.01"
-                placeholder={String(product?.purchase_price ?? "")}
-                value={cost}
-                onChange={(e) => setCost(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs" htmlFor="stock-paid">
-                Amount paid now
-              </Label>
-              <Input
-                id="stock-paid"
-                type="number"
-                min={0}
-                step="0.01"
-                placeholder="0"
-                value={paid}
-                onChange={(e) => setPaid(e.target.value)}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <Label className="text-xs">Payment method</Label>
-              <Select value={method} onValueChange={setMethod}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {EXPENSE_METHODS.map((m) => (
-                    <SelectItem key={m} value={m}>
-                      {methodLabel(m)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs" htmlFor="stock-note">
-                Note
-              </Label>
-              <Input
-                id="stock-note"
-                placeholder="Optional note for this purchase"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-              />
-            </div>
-          </div>
-          {product && (
-            <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs">
-              Total cost <span className="font-semibold">{taka(totalCost)}</span> for {list.length}{" "}
-              item{list.length === 1 ? "" : "s"}
-              {paidAmount > 0 && (
-                <>
-                  {" "}
-                  · due <span className="font-semibold">{taka(totalCost - paidAmount)}</span>
-                </>
-              )}
-            </div>
-          )}
-          <div>
-            <div className="flex items-center justify-between">
-              <Label className="text-xs">
-                IMEI numbers (one per line, 15 digits — add IMEI2 after a comma)
-              </Label>
-              <ScanButton
-                continuous
-                label="Scan"
-                onScan={(c) => setImeis((v) => (v.includes(c) ? v : (v ? v + "\n" : "") + c))}
-              />
-            </div>
-            <Textarea
-              rows={6}
-              className="font-mono text-xs"
-              placeholder={"356938035643809\n356938035643817,356938035643825"}
-              value={imeis}
-              onChange={(e) => setImeis(e.target.value)}
-            />
-            <div className="mt-1 text-xs text-muted-foreground">
-              {list.length} IMEI
-              {invalid.length > 0 && (
-                <span className="text-destructive"> · {invalid.length} invalid</span>
-              )}
-              {invalid.length > 0 && (
-                <span className="block">
-                  One IMEI per line — a second IMEI goes after a comma, and a pasted column from
-                  Excel works too.
-                </span>
-              )}
-            </div>
-          </div>
-          <Button
-            className="w-full"
-            disabled={
-              !productId || !branchId || !supplierId || list.length === 0 || invalid.length > 0
-            }
-            onClick={save}
-          >
-            {t("Save")}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+    <Button asChild>
+      <Link to="/purchases">{t("Create purchase order")}</Link>
+    </Button>
   );
 }

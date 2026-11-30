@@ -39,38 +39,49 @@ export const Route = createFileRoute("/api/insights")({
           .from("sales")
           .select(
             "created_at,total,paid,discount,sale_type,payment_method,branch_id,sale_items(price,inventory_items(purchase_price,products(brand,model,variant)))",
+            { count: "exact" },
           )
           .neq("status", "returned")
           .gte("created_at", since)
+          .order("created_at", { ascending: false })
           .limit(3000);
         let invQ = sb
           .from("inventory_items")
           .select(
             "status,purchase_price,created_at,branch_id,products(brand,model,variant,sale_price)",
+            { count: "exact" },
           )
           .eq("status", "in_stock")
+          .order("created_at", { ascending: false })
           .limit(5000);
         let expQ = sb
           .from("expenses")
-          .select("amount,category,method,status,expense_date,branch_id")
+          .select("amount,category,method,status,expense_date,branch_id", { count: "exact" })
           .gte("expense_date", sinceDay)
+          .order("expense_date", { ascending: false })
           .limit(2000);
         let txQ = sb
           .from("transactions")
-          .select("kind,category,amount,method,branch_id,created_at")
+          .select("kind,category,amount,method,branch_id,created_at", { count: "exact" })
           .gte("created_at", since)
+          .order("created_at", { ascending: false })
           .limit(3000);
         let instQ = sb
           .from("installments")
-          .select(
-            "amount,paid_amount,due_date,branch_id,installment_plans(months,sales(invoice_no),customers(name))",
-          )
+          .select("amount,paid_amount,due_date,branch_id", { count: "exact" })
           .eq("cancelled", false)
+          .order("due_date", { ascending: true })
           .limit(4000);
         let purQ = sb
           .from("purchases")
-          .select("total,paid,returned,branch_id,created_at,suppliers(name)")
+          .select("total,paid,returned,branch_id,created_at", { count: "exact" })
           .gte("created_at", since)
+          .order("created_at", { ascending: false })
+          .limit(1000);
+        let branchesQ = sb
+          .from("branches")
+          .select("id,name", { count: "exact" })
+          .order("name")
           .limit(1000);
         if (body.branchId) {
           salesQ = salesQ.eq("branch_id", body.branchId);
@@ -79,24 +90,71 @@ export const Route = createFileRoute("/api/insights")({
           txQ = txQ.eq("branch_id", body.branchId);
           instQ = instQ.eq("branch_id", body.branchId);
           purQ = purQ.eq("branch_id", body.branchId);
+          branchesQ = branchesQ.eq("id", body.branchId);
         }
         const [
-          { data: sales },
-          { data: inv },
-          { data: branches },
-          { data: expenses },
-          { data: tx },
-          { data: inst },
-          { data: purchases },
-        ] = await Promise.all([
-          salesQ,
-          invQ,
-          sb.from("branches").select("id,name"),
-          expQ,
-          txQ,
-          instQ,
-          purQ,
-        ]);
+          salesResult,
+          inventoryResult,
+          branchesResult,
+          expensesResult,
+          transactionsResult,
+          installmentsResult,
+          purchasesResult,
+        ] = await Promise.all([salesQ, invQ, branchesQ, expQ, txQ, instQ, purQ]);
+        const queryErrors = [
+          { query: "sales", error: salesResult.error },
+          { query: "inventory", error: inventoryResult.error },
+          { query: "branches", error: branchesResult.error },
+          { query: "expenses", error: expensesResult.error },
+          { query: "transactions", error: transactionsResult.error },
+          { query: "installments", error: installmentsResult.error },
+          { query: "purchases", error: purchasesResult.error },
+        ].filter(({ error }) => error !== null);
+        if (queryErrors.length) {
+          console.error(
+            "Insights data query failed",
+            queryErrors.map(({ query, error }) => ({ query, message: error?.message })),
+          );
+          return new Response("Could not load complete data for AI insights. Please try again.", {
+            status: 502,
+          });
+        }
+
+        const sales = salesResult.data ?? [];
+        const inv = inventoryResult.data ?? [];
+        const branches = branchesResult.data ?? [];
+        const expenses = expensesResult.data ?? [];
+        const tx = transactionsResult.data ?? [];
+        const inst = installmentsResult.data ?? [];
+        const purchases = purchasesResult.data ?? [];
+        const limitReached = {
+          sales:
+            salesResult.count === null ? sales.length >= 3000 : salesResult.count > sales.length,
+          inventory:
+            inventoryResult.count === null
+              ? inv.length >= 5000
+              : inventoryResult.count > inv.length,
+          expenses:
+            expensesResult.count === null
+              ? expenses.length >= 2000
+              : expensesResult.count > expenses.length,
+          transactions:
+            transactionsResult.count === null
+              ? tx.length >= 3000
+              : transactionsResult.count > tx.length,
+          installments:
+            installmentsResult.count === null
+              ? inst.length >= 4000
+              : installmentsResult.count > inst.length,
+          purchases:
+            purchasesResult.count === null
+              ? purchases.length >= 1000
+              : purchasesResult.count > purchases.length,
+          branches:
+            branchesResult.count === null
+              ? branches.length >= 1000
+              : branchesResult.count > branches.length,
+        };
         const bName = new Map((branches ?? []).map((b) => [b.id, b.name]));
 
         type Agg = { units: number; revenue: number; profit: number };
@@ -204,7 +262,6 @@ export const Route = createFileRoute("/api/insights")({
         let kistiOverdue = 0;
         let kistiOverdueCount = 0;
         const kistiByMonth: Record<string, number> = {};
-        const worstDebtors: Record<string, { name: string; due: number }> = {};
         for (const i of inst ?? []) {
           const due = Math.max(0, Number(i.amount) - Number(i.paid_amount));
           kistiBilled += Number(i.amount);
@@ -214,16 +271,11 @@ export const Route = createFileRoute("/api/insights")({
             kistiOverdue += due;
             kistiOverdueCount++;
           }
-          const cust = i.installment_plans?.customers?.name ?? "Unknown";
-          if (due > 0) {
-            worstDebtors[cust] = { name: cust, due: (worstDebtors[cust]?.due ?? 0) + due };
-          }
           const month = i.due_date.slice(0, 7);
           kistiByMonth[month] = (kistiByMonth[month] ?? 0) + due;
         }
 
-        // Purchases — what was bought and what is still unpaid to suppliers.
-        const purBySupplier: Record<string, number> = {};
+        // Purchases — totals only; supplier identities are not sent to the AI provider.
         let purTotal = 0;
         let purPaid = 0;
         let purDue = 0;
@@ -235,8 +287,6 @@ export const Route = createFileRoute("/api/insights")({
           purPaid += paid;
           // What the supplier still has to be paid: total minus what came back.
           purDue += Math.max(0, total - returned - paid);
-          const name = p.suppliers?.name ?? "Unknown";
-          purBySupplier[name] = (purBySupplier[name] ?? 0) + total;
         }
 
         const facts = {
@@ -259,6 +309,9 @@ export const Route = createFileRoute("/api/insights")({
           stock_on_hand: Object.entries(stock)
             .sort((a, b) => b[1].value - a[1].value)
             .slice(0, 60),
+          data_limits_reached: Object.entries(limitReached)
+            .filter(([, reached]) => reached)
+            .map(([table]) => table),
           expenses: {
             total: r(expTotal),
             by_category: Object.fromEntries(
@@ -276,27 +329,19 @@ export const Route = createFileRoute("/api/insights")({
             net: r(inflow - outflow),
             by_method: cashByMethod,
           },
-          kisti: {
+          legacy_installments: {
             billed: r(kistiBilled),
             collected: r(kistiCollected),
             outstanding: r(kistiOutstanding),
             overdue_amount: r(kistiOverdue),
             overdue_count: kistiOverdueCount,
             due_by_month: Object.fromEntries(Object.entries(kistiByMonth).sort()),
-            top_debtors: Object.values(worstDebtors)
-              .sort((a, b) => b.due - a.due)
-              .slice(0, 15),
           },
           purchases: {
             count: (purchases ?? []).length,
             total: r(purTotal),
             paid: r(purPaid),
             due: r(purDue),
-            by_supplier: Object.fromEntries(
-              Object.entries(purBySupplier)
-                .sort((a, b) => b[1] - a[1])
-                .slice(0, 20),
-            ),
           },
         };
 
@@ -327,7 +372,7 @@ export const Route = createFileRoute("/api/insights")({
           maxRetries: 0,
           abortSignal: request.signal,
           system:
-            "You are a retail analyst for a Bangladeshi mobile phone showroom chain. Amounts are in BDT (৳). Answer the manager's question using ONLY the JSON facts provided. The facts cover sales and profit, stock on hand, expenses, the cash book (income vs expense per payment method), kisti dues and ageing, and purchases from suppliers. Be concise, use short markdown sections: **Summary**, **Trends**, **Opportunities** (concrete, actionable: restock, discount slow stock, transfer between branches, push models, chase overdue kisti, cut an expense category). Reply in the same language as the question (English or Bangla). If data is insufficient, say so.",
+            "You are a retail analyst for a Bangladeshi mobile phone showroom chain. Amounts are in BDT (৳). Answer using ONLY the JSON facts provided. The facts contain aggregated sales, stock, expenses, cash-book totals, legacy in-house installment totals, and purchase totals; customer and supplier names are intentionally excluded. New partner-financed installment collections belong to the financial partner, not the showroom. If data_limits_reached is non-empty, explicitly say the affected figures are partial and avoid firm totals or recommendations based on them. Be concise, use short markdown sections: **Summary**, **Trends**, **Opportunities**. Reply in the same language as the question (English or Bangla). If data is insufficient, say so.",
           messages: [
             { role: "user", content: `Question: ${question}\n\nFacts:\n${JSON.stringify(facts)}` },
           ],

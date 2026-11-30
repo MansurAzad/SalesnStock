@@ -15,7 +15,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { dismiss, syncNow, useOnline, useOutbox, deviceName } from "@/lib/offline";
+import {
+  claimOutboxOperation,
+  dismiss,
+  syncNow,
+  useOnline,
+  useOutbox,
+  deviceName,
+} from "@/lib/offline";
 import { useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { fetchAllPages } from "@/lib/paginated-query";
@@ -35,8 +42,8 @@ function SyncPage() {
   const online = useOnline();
   const qc = useQueryClient();
   const { data: me } = useMe();
-  // Only this user's own queue is shown — the server attributes each synced
-  // entry to whoever is signed in when it is sent.
+  const canResolve = !!me && (me.canWriteHq || me.roles.includes("branch_manager"));
+  // Unknown-owner entries are shown for explicit review, but are never auto-synced.
   const box = useOutbox(me?.id);
   // deviceName() writes to localStorage — resolve it once, not on every render.
   const [device] = useState(deviceName);
@@ -65,6 +72,28 @@ function SyncPage() {
       toast.error((e as Error).message);
     }
   }
+  async function claimAndSync(ref: string) {
+    if (!me?.id || !canResolve) return;
+    if (!window.confirm(t("Claiming an ownerless entry confirmation"))) return;
+    try {
+      await claimOutboxOperation(ref, me.id);
+      if (!online) {
+        toast.info(t("Entry claimed; it will sync when online."));
+        return;
+      }
+      const result = await syncNow();
+      if (result.applied || result.conflicts) {
+        toast.success(
+          `${result.applied} synced${result.conflicts ? `, ${result.conflicts} conflicts` : ""}`,
+        );
+      } else {
+        toast.info(t("Entry claimed; it will sync when online."));
+      }
+      qc.invalidateQueries();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
   async function resolve(ref: string) {
     const { error } = await supabase
       .from("offline_ops")
@@ -77,9 +106,6 @@ function SyncPage() {
     qc.invalidateQueries({ queryKey: ["offline-conflicts"] });
   }
 
-  // Resolving a conflict needs the "managers resolve offline conflicts" RLS policy.
-  const canResolve = !!me && (me.canWriteHq || me.roles.includes("branch_manager"));
-
   return (
     <div>
       <PageHeader title={t("Offline sync")}>
@@ -91,10 +117,14 @@ function SyncPage() {
         </Button>
       </PageHeader>
       <p className="mb-4 text-sm text-muted-foreground">
-        Device: <span className="font-mono">{device}</span>. Without internet, POS sales, kisti
-        collections and expenses are saved here and sent automatically when the connection returns.
-        If the same phone was sold elsewhere first, the later sale is rejected and listed below for
-        a manager.
+        Device: <span className="font-mono">{device}</span>.{" "}
+        {t(
+          "Without internet, POS sales, kisti collections and expenses are saved here and sent automatically when the connection returns.",
+        )}{" "}
+        {t("Entries without a recorded owner are held for review and will not sync automatically.")}{" "}
+        {t(
+          "If the same phone was sold elsewhere first, the later sale is rejected and listed below for a manager.",
+        )}
       </p>
       <h2 className="mb-2 font-semibold">On this device</h2>
       <Card className="mb-8">
@@ -115,18 +145,53 @@ function SyncPage() {
                 </TableCell>
                 <TableCell>{o.label}</TableCell>
                 <TableCell>
-                  {o.state === "pending" ? (
+                  {!o.user_id ? (
+                    <span className="text-sm text-destructive">{t(o.error ?? "")}</span>
+                  ) : o.state === "pending" ? (
                     <Badge variant="secondary">Waiting</Badge>
                   ) : (
                     <span className="text-sm text-destructive">{o.error}</span>
                   )}
                 </TableCell>
                 <TableCell className="text-right">
-                  {o.state === "conflict" && (
+                  {!o.user_id ? (
+                    canResolve ? (
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void claimAndSync(o.client_ref)}
+                        >
+                          {t("Claim & sync")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                t(
+                                  "Discard this ownerless offline entry permanently? This cannot be undone.",
+                                ),
+                              )
+                            ) {
+                              void dismiss(o.client_ref);
+                            }
+                          }}
+                        >
+                          {t("Discard")}
+                        </Button>
+                      </div>
+                    ) : (
+                      <span className="text-sm text-muted-foreground">
+                        {t("Needs manager review")}
+                      </span>
+                    )
+                  ) : o.state === "conflict" ? (
                     <Button size="sm" variant="outline" onClick={() => dismiss(o.client_ref)}>
                       Dismiss
                     </Button>
-                  )}
+                  ) : null}
                 </TableCell>
               </TableRow>
             ))}

@@ -37,6 +37,7 @@ let syncing = false;
 // never triggered a re-render.
 let snapshot: { ops: OutboxOp[]; syncing: boolean } = { ops, syncing };
 const subs = new Set<() => void>();
+const UNKNOWN_OWNER_ERROR = "Owner unknown. Review and claim this entry before syncing.";
 const emit = () => {
   snapshot = { ops, syncing };
   subs.forEach((f) => f());
@@ -69,7 +70,16 @@ function load(): Promise<void> {
       loaded = true;
       return;
     }
-    ops = ((await get(KEY)) as OutboxOp[] | undefined) ?? [];
+    const stored = ((await get(KEY)) as OutboxOp[] | undefined) ?? [];
+    ops = stored.map((op): OutboxOp =>
+      op.user_id
+        ? op
+        : {
+            ...op,
+            state: "conflict",
+            error: UNKNOWN_OWNER_ERROR,
+          },
+    );
     loaded = true;
     emit();
   })();
@@ -107,10 +117,6 @@ export function deviceName() {
   }
 }
 
-/** The entries of one user; entries queued before the owner was recorded count as theirs. */
-const ownedBy = (op: OutboxOp, userId: string | undefined) =>
-  !op.user_id || !userId || op.user_id === userId;
-
 export async function enqueue(
   kind: OpKind,
   payload: Record<string, unknown>,
@@ -118,6 +124,13 @@ export async function enqueue(
   userId?: string,
 ) {
   await load();
+  let owner = userId;
+  if (!owner) {
+    const { data, error } = await supabase.auth.getSession();
+    if (error) throw error;
+    owner = data.session?.user.id;
+  }
+  if (!owner) throw new Error("Sign in before saving an offline operation.");
   ops = [
     ...ops,
     {
@@ -127,7 +140,7 @@ export async function enqueue(
       label,
       queued_at: new Date().toISOString(),
       state: "pending",
-      user_id: userId,
+      user_id: owner,
     },
   ];
   await save();
@@ -136,6 +149,22 @@ export async function enqueue(
 export async function dismiss(ref: string) {
   await load();
   ops = ops.filter((o) => o.client_ref !== ref);
+  await save();
+}
+
+export async function claimOutboxOperation(ref: string, userId: string) {
+  if (!userId) throw new Error("Sign in before claiming an offline operation.");
+  await load();
+  const op = ops.find((entry) => entry.client_ref === ref);
+  if (!op) throw new Error("Offline operation not found.");
+  if (op.user_id && op.user_id !== userId) {
+    throw new Error("This offline operation belongs to another account.");
+  }
+  ops = ops.map((entry) =>
+    entry.client_ref === ref
+      ? { ...entry, user_id: userId, state: "pending", error: undefined }
+      : entry,
+  );
   await save();
 }
 
@@ -157,7 +186,7 @@ export async function syncNow(): Promise<{ applied: number; conflicts: number }>
     const { data: s } = await supabase.auth.getSession();
     if (!s.session) return { applied, conflicts };
     const uid = s.session.user.id;
-    for (const op of ops.filter((o) => o.state === "pending" && ownedBy(o, uid))) {
+    for (const op of ops.filter((o) => o.state === "pending" && o.user_id === uid)) {
       const { data, error } = await supabase.rpc("apply_offline_op", {
         _client_ref: op.client_ref,
         _kind: op.kind,
@@ -217,7 +246,7 @@ export function useOutbox(userId?: string) {
     snap,
     () => serverSnapshot,
   );
-  const list = state.ops.filter((o) => ownedBy(o, userId));
+  const list = userId ? state.ops.filter((o) => !o.user_id || o.user_id === userId) : [];
   return {
     ops: list,
     pending: list.filter((o) => o.state === "pending").length,

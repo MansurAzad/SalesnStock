@@ -97,6 +97,7 @@ export function canAccessMenu(
 
 export function menuKeyForPath(path: string): MenuKey | null {
   const detailMenus: [string, MenuKey][] = [
+    ["/service", "inventory"],
     ["/customers_", "customers"],
     ["/receipt/", "sales"],
     ["/purchase-print/", "purchases"],

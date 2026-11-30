@@ -133,8 +133,8 @@ async function seed(tx) {
     values ('Smoke Branch B', 'SMK-B', 5, 1000) returning id`;
 
   const [prod] = await tx`
-    insert into public.products (brand, model, variant, purchase_price, sale_price, min_stock)
-    values ('SmokeBrand', 'ModelX', '8/128', 10000, 12000, 2) returning id`;
+    insert into public.products (brand, model, variant, purchase_price, sale_price, min_stock, warranty_months)
+    values ('SmokeBrand', 'ModelX', '8/128', 10000, 12000, 2, 12) returning id`;
   const [prodLow] = await tx`
     insert into public.products (brand, model, variant, purchase_price, sale_price, min_stock)
     values ('SmokeBrand', 'ModelY', '8/256', 20000, 24000, 10) returning id`;
@@ -426,8 +426,11 @@ async function runAll(tx) {
   // 1. Cash sale
   // ---------------------------------------------------------------------
   let saleId = null;
+  let soldItemId = null;
+  let soldImei = null;
   await step("cash sale is recorded, the item is sold and the money is booked", async () => {
     const item = await mintItem(brA.id);
+    soldItemId = item.id;
     await as(tx, U.salesA);
     const rows = await tx`
       select public.create_sale(${brA.id}, ${custA.id}, ${cart(item.id)}::text::jsonb, 0, 12000, 'cash', 'cash', null, null) as id`;
@@ -445,15 +448,135 @@ async function runAll(tx) {
     const [line] = await tx`select price from public.sale_items where sale_id = ${saleId}`;
     eq(line.price, 12000, "sale_items.price");
 
-    const [stock] = await tx`select status from public.inventory_items where id = ${item.id}`;
+    const [stock] = await tx`select status, imei from public.inventory_items where id = ${item.id}`;
     eq(stock.status, "sold", "inventory_items.status");
+    soldImei = stock.imei;
 
     const [entry] = await tx`
       select * from public.transactions where ref_id = ${saleId} and kind = 'income'`;
     eq(entry.amount, 12000, "transactions.amount");
     eq(entry.category, "Sales", "transactions.category");
     eq(entry.method, "cash", "transactions.method");
+
+    const [warranty] = await tx`
+      select w.warranty_months,
+             w.warranty_start = timezone('Asia/Dhaka', s.created_at)::date as start_matches_sale,
+             w.warranty_end = (timezone('Asia/Dhaka', s.created_at)::date + interval '12 months')::date as end_matches_policy
+      from public.device_warranties w
+      join public.sales s on s.id = w.sale_id
+      where w.sale_id = ${saleId} and w.item_id = ${item.id}`;
+    eq(warranty.warranty_months, 12, "snapshotted warranty months");
+    eq(warranty.start_matches_sale, true, "warranty start follows local sale date");
+    eq(warranty.end_matches_policy, true, "warranty end follows configured duration");
   });
+
+  let serviceCaseId = null;
+  await step(
+    "IMEI lookup and service cases enforce warranty, branch and handover rules",
+    async () => {
+      await as(tx, U.salesA);
+      const [device] = await tx`
+      select * from public.lookup_device_warranty(${soldImei}, ${brA.id}::uuid)`;
+      eq(device.item_id, soldItemId, "IMEI lookup item");
+      eq(device.customer_name, "Smoke Customer A", "IMEI lookup customer");
+      eq(device.warranty_status, "active", "IMEI lookup warranty status");
+
+      await as(tx, U.salesB);
+      await expectError(
+        tx,
+        "cross-branch IMEI lookup",
+        "lookup_device_warranty",
+        [soldImei, brA.id],
+        "No accessible sold device",
+      );
+      const hiddenCases = await tx`select id from public.service_cases where sale_id = ${saleId}`;
+      eq(hiddenCases.length, 0, "another branch cannot read the service case");
+
+      await asDb(tx);
+      await tx`
+      update public.device_warranties
+      set warranty_end = timezone('Asia/Dhaka', now())::date - 1
+      where sale_id = ${saleId} and item_id = ${soldItemId}`;
+      await as(tx, U.salesA);
+      await expectError(
+        tx,
+        "expired warranty claim",
+        "create_service_case",
+        [
+          soldImei,
+          "warranty_claim",
+          "Screen issue",
+          "Smoke Customer A",
+          "01700000001",
+          null,
+          brA.id,
+        ],
+        "only be opened while the recorded warranty is active",
+      );
+      await asDb(tx);
+      await tx`
+      update public.device_warranties
+      set warranty_end = (warranty_start + interval '12 months')::date
+      where sale_id = ${saleId} and item_id = ${soldItemId}`;
+
+      await as(tx, U.salesA);
+      const [created] = await tx`
+      select public.create_service_case(
+        ${soldImei}, 'warranty_claim', 'Screen issue',
+        'Smoke Customer A', '01700000001', null, ${brA.id}::uuid
+      ) as id`;
+      serviceCaseId = created.id;
+      assert(serviceCaseId, "service case was not created");
+      await expectError(
+        tx,
+        "invalid service transition",
+        "update_service_case",
+        [serviceCaseId, "ready", null, null, null, null, null, null],
+        "Invalid service status transition",
+      );
+      await tx`
+      select public.update_service_case(
+        ${serviceCaseId}::uuid, 'diagnosing', 'approved',
+        'Inspection started', 'Display fault', null, null, null
+      )`;
+      await expectError(
+        tx,
+        "finalized warranty decision cannot change",
+        "update_service_case",
+        [serviceCaseId, "diagnosing", "denied", "Decision correction", null, null, null, null],
+        "cannot be changed after it is finalized",
+      );
+      await tx`
+      select public.update_service_case(
+        ${serviceCaseId}::uuid, 'ready', null,
+        'Repair completed', null, 'Display module replaced', null, null
+      )`;
+      await expectError(
+        tx,
+        "handover requires recipient",
+        "update_service_case",
+        [serviceCaseId, "handed_over", null, null, null, null, null, null],
+        "record who received it",
+      );
+      await tx`
+      select public.update_service_case(
+        ${serviceCaseId}::uuid, 'handed_over', null, 'Customer collected',
+        null, null, 'Smoke Customer A', '01700000001'
+      )`;
+      await asDb(tx);
+      const [serviceCase] =
+        await tx`select * from public.service_cases where id = ${serviceCaseId}`;
+      eq(serviceCase.status, "handed_over", "service case final status");
+      eq(serviceCase.claim_decision, "approved", "warranty claim decision");
+      eq(serviceCase.handed_over_to, "Smoke Customer A", "handover recipient");
+      eq(serviceCase.handed_over_phone, "01700000001", "handover phone");
+      const events = await tx`
+      select * from public.service_case_events
+      where case_id = ${serviceCaseId} order by created_at, id`;
+      eq(events.length, 4, "immutable service event count");
+      eq(events[3].event_type, "handover", "handover event type");
+    },
+  );
 
   await step("a cash sale that is not fully paid is refused", async () => {
     const item = await mintItem(brA.id);
@@ -970,33 +1093,180 @@ async function runAll(tx) {
   // 6. Purchases
   // ---------------------------------------------------------------------
   let purchaseId = null;
-  await step("a purchase adds stock and records the supplier due", async () => {
+  let purchaseOrderId = null;
+  await step("draft and submitted purchase orders do not create stock", async () => {
+    await mintItem(brA.id);
     await as(tx, U.manager);
-    const rows = await tx`
-      select public.create_purchase(${supplier.id}, ${brA.id}, 'SMK-INV-1',
-        ${JSON.stringify([
-          { product_id: prod.id, imei: "SMK-P-1", imei2: "", cost: 10000 },
-          { product_id: prod.id, imei: "SMK-P-2", imei2: "", cost: 10000 },
-        ])}::text::jsonb, 0, 'cash', 'opening stock') as id`;
-    purchaseId = rows[0].id;
-    assert(purchaseId, "the purchase was not created");
+    const [order] = await tx`
+      select public.create_purchase_order(${supplier.id}, ${brA.id}, 'opening stock',
+        ${JSON.stringify([{ product_id: prod.id, ordered_qty: 3, unit_cost: 10000 }])}::text::jsonb) as id`;
+    purchaseOrderId = order.id;
+    await tx`
+      select public.update_purchase_order(${purchaseOrderId}, ${supplier.id}, 'opening stock revised',
+        ${JSON.stringify([{ product_id: prod.id, ordered_qty: 3, unit_cost: 10000 }])}::text::jsonb)`;
+    await tx`select public.submit_purchase_order(${purchaseOrderId})`;
+    await as(tx, U.salesA);
+    await expectError(
+      tx,
+      "salesman approval",
+      "approve_purchase_order",
+      [purchaseOrderId, ""],
+      "Only this branch manager or an HQ admin",
+    );
+    await as(tx, U.manager);
+    await expectError(
+      tx,
+      "creator self-approval",
+      "approve_purchase_order",
+      [purchaseOrderId, ""],
+      "creator or submitter cannot approve their own order",
+    );
 
     await asDb(tx);
-    const [purchase] = await tx`select * from public.purchases where id = ${purchaseId}`;
-    eq(purchase.total, 20000, "purchases.total");
-    eq(purchase.paid, 0, "purchases.paid");
-    const lines = await tx`select * from public.purchase_items where purchase_id = ${purchaseId}`;
-    eq(lines.length, 2, "the number of purchase lines");
+    const [orderStatus] =
+      await tx`select status from public.purchase_orders where id = ${purchaseOrderId}`;
+    eq(orderStatus.status, "submitted", "purchase order status before approval");
     const stock = await tx`select * from public.inventory_items where imei like 'SMK-P-%'`;
-    eq(stock.length, 2, "the number of new stock rows");
+    eq(stock.length, 0, "stock created before approval");
+    const purchases =
+      await tx`select id from public.purchases where supplier_invoice like 'SMK-INV-%'`;
+    eq(purchases.length, 0, "purchase ledger rows created before receipt");
+
+    await as(tx, U.super);
+    await tx`select public.approve_purchase_order(${purchaseOrderId}, 'approved by HQ')`;
+    await asDb(tx);
+    const [approved] =
+      await tx`select status from public.purchase_orders where id = ${purchaseOrderId}`;
+    eq(approved.status, "approved", "purchase order status after approval");
+    const approvedStock = await tx`select id from public.inventory_items where imei like 'SMK-P-%'`;
+    eq(approvedStock.length, 0, "stock created by approval");
+  });
+
+  await step(
+    "partial goods receipts record only received IMEIs and require variance reasons",
+    async () => {
+      await asDb(tx);
+      const [line] = await tx`
+      select id from public.purchase_order_items where purchase_order_id = ${purchaseOrderId}`;
+      await as(tx, U.manager);
+      const [firstReceipt] = await tx`
+      select public.receive_purchase_order(${purchaseOrderId}, 'SMK-INV-1',
+        ${JSON.stringify([
+          { purchase_order_item_id: line.id, imei: "SMK-P-1", imei2: "", cost: 10000 },
+          { purchase_order_item_id: line.id, imei: "SMK-P-2", imei2: "", cost: 10000 },
+        ])}::text::jsonb, 0, 'cash', 'first delivery', '') as id`;
+      purchaseId = firstReceipt.id;
+
+      await asDb(tx);
+      const [partial] = await tx`
+      select status from public.purchase_orders where id = ${purchaseOrderId}`;
+      eq(partial.status, "partially_received", "purchase order after a partial receipt");
+      const [lineAfterFirst] = await tx`
+      select ordered_qty, received_qty, received_cost_total
+      from public.purchase_order_items where id = ${line.id}`;
+      eq(lineAfterFirst.ordered_qty, 3, "ordered quantity");
+      eq(lineAfterFirst.received_qty, 2, "received quantity after first receipt");
+      near(lineAfterFirst.received_cost_total, 20000, "actual cost after first receipt");
+      const stock = await tx`select * from public.inventory_items where imei like 'SMK-P-%'`;
+      eq(stock.length, 2, "stock rows from first receipt");
+      assert(
+        stock.every((row) => row.status === "in_stock"),
+        "the new stock must be in stock",
+      );
+
+      await as(tx, U.manager);
+      const extraItems = [
+        { purchase_order_item_id: line.id, imei: "SMK-P-3", imei2: "", cost: 11000 },
+        { purchase_order_item_id: line.id, imei: "SMK-P-4", imei2: "", cost: 10000 },
+      ];
+      await expectError(
+        tx,
+        "quantity and cost variance without reason",
+        "receive_purchase_order",
+        [purchaseOrderId, "SMK-INV-2", extraItems, 0, "cash", "", ""],
+        "reason is required",
+      );
+      const [secondReceipt] = await tx`
+      select public.receive_purchase_order(${purchaseOrderId}, 'SMK-INV-2',
+        ${JSON.stringify(extraItems)}::text::jsonb, 0, 'cash', 'second delivery',
+        'Supplier delivered one extra unit and changed one unit price') as id`;
+      assert(secondReceipt.id !== purchaseId, "each receipt must create a separate purchase");
+
+      await asDb(tx);
+      const [complete] =
+        await tx`select status from public.purchase_orders where id = ${purchaseOrderId}`;
+      eq(complete.status, "received", "purchase order after the final receipt");
+      const [lineAfterSecond] = await tx`
+      select received_qty, received_cost_total
+      from public.purchase_order_items where id = ${line.id}`;
+      eq(lineAfterSecond.received_qty, 4, "over-received quantity");
+      near(lineAfterSecond.received_cost_total, 41000, "total actual received cost");
+      const receipts = await tx`
+      select * from public.purchase_order_receipts
+      where purchase_order_id = ${purchaseOrderId} order by received_at`;
+      eq(receipts.length, 2, "purchase receipt history count");
+      eq(
+        receipts[1].variance_reason,
+        "Supplier delivered one extra unit and changed one unit price",
+        "quantity and cost variance reason",
+      );
+      const received = await tx`
+      select count(*)::integer as count
+      from public.purchase_order_receipt_items ri
+      join public.purchase_items pi on pi.id = ri.purchase_item_id
+      join public.inventory_items i on i.id = pi.item_id
+      where ri.receipt_id = ${receipts[1].id} and round(ri.quoted_cost, 2) <> round(ri.received_cost, 2)`;
+      eq(received[0].count, 1, "cost variance audit detail");
+    },
+  );
+
+  await step("purchase orders and receipts are hidden from other branches", async () => {
+    await as(tx, U.salesB);
+    const orders = await tx`
+      select id from public.purchase_orders where id = ${purchaseOrderId}`;
+    const receipts = await tx`
+      select id from public.purchase_order_receipts where purchase_order_id = ${purchaseOrderId}`;
+    eq(orders.length, 0, "purchase orders visible to another branch");
+    eq(receipts.length, 0, "purchase receipts visible to another branch");
+  });
+
+  await step("application backups include purchase orders and receipt history", async () => {
+    await as(tx, U.super);
+    const [backup] = await tx`
+      select public.create_admin_backup('purchase-order smoke backup') as id`;
+    await asDb(tx);
+    const [snapshot] = await tx`
+      select payload, checksum from public.admin_backups where id = ${backup.id}`;
     assert(
-      stock.every((row) => row.status === "in_stock"),
-      "the new stock must be in stock",
+      snapshot.payload.purchase_orders.some((row) => row.id === purchaseOrderId),
+      "backup purchase order missing",
     );
+    eq(snapshot.payload.purchase_order_receipts.length, 2, "backup receipt history count");
+    eq(snapshot.payload.checksum, snapshot.checksum, "backup checksum");
+  });
+
+  await step("purchase order cancellation requires a reason and is audited", async () => {
+    await as(tx, U.manager);
+    const [order] = await tx`
+      select public.create_purchase_order(${supplier.id}, ${brA.id}, '',
+        ${JSON.stringify([{ product_id: prod.id, ordered_qty: 1, unit_cost: 10000 }])}::text::jsonb) as id`;
+    await expectError(
+      tx,
+      "cancellation without reason",
+      "cancel_purchase_order",
+      [order.id, ""],
+      "A cancellation reason is required",
+    );
+    await tx`select public.cancel_purchase_order(${order.id}, 'Supplier cancelled the order')`;
+    await asDb(tx);
+    const [cancelled] = await tx`
+      select status, cancel_reason from public.purchase_orders where id = ${order.id}`;
+    eq(cancelled.status, "cancelled", "cancelled order status");
+    eq(cancelled.cancel_reason, "Supplier cancelled the order", "cancellation reason");
   });
 
   await step("the same IMEI cannot be bought twice", async () => {
-    await as(tx, U.manager);
+    await as(tx, U.super);
     await expectError(
       tx,
       "duplicate IMEI",
@@ -1014,11 +1284,11 @@ async function runAll(tx) {
     );
   });
 
-  await step("a salesman cannot buy stock", async () => {
+  await step("branch users cannot bypass the purchase-order approval flow", async () => {
     await as(tx, U.salesA);
     await expectError(
       tx,
-      "salesman buys",
+      "branch direct receipt",
       "create_purchase",
       [
         supplier.id,
@@ -1029,7 +1299,29 @@ async function runAll(tx) {
         "cash",
         "",
       ],
-      "Not allowed to purchase for this branch",
+      "Direct stock receipts are restricted to HQ",
+    );
+    await expectError(
+      tx,
+      "internal stock receipt RPC",
+      "create_purchase_unplanned",
+      [
+        supplier.id,
+        brA.id,
+        "SMK-INV-4",
+        [{ product_id: prod.id, imei: "SMK-P-10", imei2: "", cost: 10000 }],
+        0,
+        "cash",
+        "",
+      ],
+      "permission denied for function create_purchase_unplanned",
+    );
+    await expectError(
+      tx,
+      "salesman purchase order",
+      "create_purchase_order",
+      [supplier.id, brA.id, "", [{ product_id: prod.id, ordered_qty: 1, unit_cost: 10000 }]],
+      "Not allowed to create a purchase order",
     );
   });
 
@@ -1890,7 +2182,7 @@ async function runAll(tx) {
   // 17. The stock movement ledger (requirement C)
   // ---------------------------------------------------------------------
   await step("a purchase, a sale and a return each leave a movement line", async () => {
-    await as(tx, U.manager);
+    await as(tx, U.super);
     await tx`
       select public.create_purchase(${supplier.id}, ${brA.id}, 'SMK-MOV-1',
         ${JSON.stringify([

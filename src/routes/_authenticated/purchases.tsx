@@ -5,8 +5,10 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ScanButton } from "@/components/BarcodeScanner";
+import { PurchaseOrders } from "@/components/PurchaseOrders";
 import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
 import { isValidImei } from "@/lib/imei";
+import { useT } from "@/lib/i18n";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -47,17 +49,23 @@ export const Route = createFileRoute("/_authenticated/purchases")({
 
 function Purchases() {
   const [branch, setBranch] = useState("");
+  const { data: me } = useMe();
+  const { t } = useT();
   return (
     <div>
       <PageHeader title="Purchases">
         <BranchPicker value={branch} onChange={setBranch} allowAll />
       </PageHeader>
-      <Tabs defaultValue="receive">
+      <Tabs defaultValue="orders">
         <TabsList>
-          <TabsTrigger value="receive">Goods receive</TabsTrigger>
+          <TabsTrigger value="orders">{t("Purchase orders")}</TabsTrigger>
+          {me?.canWriteHq && <TabsTrigger value="receive">{t("Direct goods receive")}</TabsTrigger>}
           <TabsTrigger value="history">History & dues</TabsTrigger>
           <TabsTrigger value="suppliers">Suppliers</TabsTrigger>
         </TabsList>
+        <TabsContent value="orders">
+          <PurchaseOrders branch={branch} />
+        </TabsContent>
         <TabsContent value="receive">
           <Receive branch={branch} />
         </TabsContent>
@@ -82,7 +90,6 @@ function useSuppliers() {
 function Receive({ branch }: { branch: string }) {
   const qc = useQueryClient();
   const { data: me } = useMe();
-  const { data: settings } = useSettings();
   const { data: suppliers = [] } = useSuppliers();
   const { data: products = [] } = useProducts();
   const [supplier, setSupplier] = useState("");
@@ -94,17 +101,7 @@ function Receive({ branch }: { branch: string }) {
   const [method, setMethod] = useState("cash");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const canOperateBranch =
-    !!me &&
-    me.branch_id === branch &&
-    me.roles.some((role) => ["branch_manager", "sales", "accountant"].includes(role));
-  const canReceive =
-    !!me &&
-    !!branch &&
-    branch !== "all" &&
-    (me.canWriteHq ||
-      (me.branch_id === branch && me.roles.includes("branch_manager")) ||
-      (!!settings?.allow_staff_purchasing && canOperateBranch));
+  const canReceive = !!me?.canWriteHq && !!branch && branch !== "all";
   // Each line: IMEI[,IMEI2][,cost] — lets staff paste from Excel/CSV
   const lines = imeis
     .split(/\n/)
@@ -198,7 +195,8 @@ function Receive({ branch }: { branch: string }) {
   if (!canReceive)
     return (
       <Card className="p-6 text-sm text-muted-foreground">
-        Choose a branch you manage to receive a purchase.
+        Direct goods receipt is restricted to HQ. Branch purchases must be received against an
+        approved purchase order.
       </Card>
     );
 

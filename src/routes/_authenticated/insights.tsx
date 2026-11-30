@@ -3,6 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/BranchPicker";
 import { useBranches, useMe } from "@/lib/erp";
+import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,7 @@ const examples = [
   "Which stock is slow-moving and how can I clear it?",
   "Compare branch performance and suggest transfers.",
   "How much cash do we have and where did the money go this month?",
-  "Who has overdue kisti and how much should we chase?",
+  "How much is overdue on legacy in-house installment agreements?",
   "What did we spend on expenses this month and which category grew?",
   "How much do we owe suppliers and what did we buy?",
   "এই মাসে বিক্রির প্রবণতা কেমন? কী করা উচিত?",
@@ -116,6 +117,7 @@ function Markdown({ text }: { text: string }) {
 }
 
 function InsightsPage() {
+  const { t } = useT();
   const { data: me } = useMe();
   const { data: branches = [] } = useBranches();
   const [q, setQ] = useState("");
@@ -175,6 +177,11 @@ function InsightsPage() {
     <div className="space-y-4">
       <PageHeader title="AI insights" />
       <Card className="space-y-3 p-4">
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "Your question and aggregated business figures are sent to Lovable AI to generate an answer. Customer and supplier names are excluded from the figures. Do not include personal or confidential details in your question.",
+          )}
+        </p>
         <div className="flex flex-wrap gap-2 text-sm">
           {me?.isHq && (
             <select

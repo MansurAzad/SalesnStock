@@ -279,6 +279,278 @@ export type Database = {
           },
         ];
       };
+      device_warranties: {
+        Row: {
+          branch_id: string;
+          created_at: string;
+          customer_id: string | null;
+          id: string;
+          item_id: string;
+          sale_id: string;
+          warranty_end: string | null;
+          warranty_months: number;
+          warranty_start: string;
+        };
+        Insert: {
+          branch_id: string;
+          created_at?: string;
+          customer_id?: string | null;
+          id?: string;
+          item_id: string;
+          sale_id: string;
+          warranty_end?: string | null;
+          warranty_months: number;
+          warranty_start: string;
+        };
+        Update: {
+          branch_id?: string;
+          created_at?: string;
+          customer_id?: string | null;
+          id?: string;
+          item_id?: string;
+          sale_id?: string;
+          warranty_end?: string | null;
+          warranty_months?: number;
+          warranty_start?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "device_warranties_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "device_warranties_customer_id_fkey";
+            columns: ["customer_id"];
+            isOneToOne: false;
+            referencedRelation: "customers";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "device_warranties_item_id_fkey";
+            columns: ["item_id"];
+            isOneToOne: false;
+            referencedRelation: "inventory_items";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "device_warranties_sale_id_fkey";
+            columns: ["sale_id"];
+            isOneToOne: false;
+            referencedRelation: "sales";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      service_cases: {
+        Row: {
+          branch_id: string;
+          case_type: string;
+          claim_decision: string;
+          contact_name: string;
+          contact_phone: string;
+          created_at: string;
+          created_by: string;
+          customer_id: string | null;
+          diagnosis: string | null;
+          expected_return_date: string | null;
+          handed_over_at: string | null;
+          handed_over_by: string | null;
+          handed_over_phone: string | null;
+          handed_over_to: string | null;
+          id: string;
+          imei: string;
+          invoice_no: string;
+          issue: string;
+          item_id: string;
+          product_label: string;
+          resolution: string | null;
+          sale_date: string;
+          sale_id: string;
+          status: string;
+          updated_at: string;
+          updated_by: string;
+          warranty_end: string | null;
+          warranty_id: string | null;
+          warranty_months: number | null;
+          warranty_recorded: boolean;
+          warranty_start: string | null;
+        };
+        Insert: {
+          branch_id: string;
+          case_type: string;
+          claim_decision?: string;
+          contact_name: string;
+          contact_phone: string;
+          created_at?: string;
+          created_by?: string;
+          customer_id?: string | null;
+          diagnosis?: string | null;
+          expected_return_date?: string | null;
+          handed_over_at?: string | null;
+          handed_over_by?: string | null;
+          handed_over_phone?: string | null;
+          handed_over_to?: string | null;
+          id?: string;
+          imei: string;
+          invoice_no: string;
+          issue: string;
+          item_id: string;
+          product_label: string;
+          resolution?: string | null;
+          sale_date: string;
+          sale_id: string;
+          status?: string;
+          updated_at?: string;
+          updated_by?: string;
+          warranty_end?: string | null;
+          warranty_id?: string | null;
+          warranty_months?: number | null;
+          warranty_recorded?: boolean;
+          warranty_start?: string | null;
+        };
+        Update: {
+          branch_id?: string;
+          case_type?: string;
+          claim_decision?: string;
+          contact_name?: string;
+          contact_phone?: string;
+          created_at?: string;
+          created_by?: string;
+          customer_id?: string | null;
+          diagnosis?: string | null;
+          expected_return_date?: string | null;
+          handed_over_at?: string | null;
+          handed_over_by?: string | null;
+          handed_over_phone?: string | null;
+          handed_over_to?: string | null;
+          id?: string;
+          imei?: string;
+          invoice_no?: string;
+          issue?: string;
+          item_id?: string;
+          product_label?: string;
+          resolution?: string | null;
+          sale_date?: string;
+          sale_id?: string;
+          status?: string;
+          updated_at?: string;
+          updated_by?: string;
+          warranty_end?: string | null;
+          warranty_id?: string | null;
+          warranty_months?: number | null;
+          warranty_recorded?: boolean;
+          warranty_start?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "service_cases_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_cases_customer_id_fkey";
+            columns: ["customer_id"];
+            isOneToOne: false;
+            referencedRelation: "customers";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_cases_item_id_fkey";
+            columns: ["item_id"];
+            isOneToOne: false;
+            referencedRelation: "inventory_items";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_cases_sale_id_fkey";
+            columns: ["sale_id"];
+            isOneToOne: false;
+            referencedRelation: "sales";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_cases_warranty_id_fkey";
+            columns: ["warranty_id"];
+            isOneToOne: false;
+            referencedRelation: "device_warranties";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      service_case_events: {
+        Row: {
+          branch_id: string;
+          case_id: string;
+          claim_decision_from: string | null;
+          claim_decision_to: string;
+          created_at: string;
+          created_by: string;
+          diagnosis: string | null;
+          event_type: string;
+          handover_phone: string | null;
+          handover_to: string | null;
+          id: string;
+          note: string | null;
+          resolution: string | null;
+          status_from: string | null;
+          status_to: string;
+        };
+        Insert: {
+          branch_id: string;
+          case_id: string;
+          claim_decision_from?: string | null;
+          claim_decision_to: string;
+          created_at?: string;
+          created_by?: string;
+          diagnosis?: string | null;
+          event_type: string;
+          handover_phone?: string | null;
+          handover_to?: string | null;
+          id?: string;
+          note?: string | null;
+          resolution?: string | null;
+          status_from?: string | null;
+          status_to: string;
+        };
+        Update: {
+          branch_id?: string;
+          case_id?: string;
+          claim_decision_from?: string | null;
+          claim_decision_to?: string;
+          created_at?: string;
+          created_by?: string;
+          diagnosis?: string | null;
+          event_type?: string;
+          handover_phone?: string | null;
+          handover_to?: string | null;
+          id?: string;
+          note?: string | null;
+          resolution?: string | null;
+          status_from?: string | null;
+          status_to?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "service_case_events_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_case_events_case_id_fkey";
+            columns: ["case_id"];
+            isOneToOne: false;
+            referencedRelation: "service_cases";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       employees: {
         Row: {
           active: boolean;
@@ -895,6 +1167,7 @@ export type Database = {
           purchase_price: number;
           sale_price: number;
           variant: string | null;
+          warranty_months: number;
         };
         Insert: {
           brand: string;
@@ -907,6 +1180,7 @@ export type Database = {
           purchase_price?: number;
           sale_price?: number;
           variant?: string | null;
+          warranty_months?: number;
         };
         Update: {
           brand?: string;
@@ -919,6 +1193,7 @@ export type Database = {
           purchase_price?: number;
           sale_price?: number;
           variant?: string | null;
+          warranty_months?: number;
         };
         Relationships: [
           {
@@ -961,6 +1236,256 @@ export type Database = {
             columns: ["branch_id"];
             isOneToOne: false;
             referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      purchase_order_items: {
+        Row: {
+          branch_id: string;
+          created_at: string;
+          id: string;
+          ordered_qty: number;
+          product_id: string;
+          purchase_order_id: string;
+          received_cost_total: number;
+          received_qty: number;
+          unit_cost: number;
+        };
+        Insert: {
+          branch_id: string;
+          created_at?: string;
+          id?: string;
+          ordered_qty: number;
+          product_id: string;
+          purchase_order_id: string;
+          received_cost_total?: number;
+          received_qty?: number;
+          unit_cost: number;
+        };
+        Update: {
+          branch_id?: string;
+          created_at?: string;
+          id?: string;
+          ordered_qty?: number;
+          product_id?: string;
+          purchase_order_id?: string;
+          received_cost_total?: number;
+          received_qty?: number;
+          unit_cost?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "purchase_order_items_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "purchase_order_items_product_id_fkey";
+            columns: ["product_id"];
+            isOneToOne: false;
+            referencedRelation: "products";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "purchase_order_items_purchase_order_id_fkey";
+            columns: ["purchase_order_id"];
+            isOneToOne: false;
+            referencedRelation: "purchase_orders";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      purchase_order_receipt_items: {
+        Row: {
+          branch_id: string;
+          id: string;
+          purchase_item_id: string;
+          purchase_order_item_id: string;
+          receipt_id: string;
+          quoted_cost: number;
+          received_cost: number;
+          variance_reason: string | null;
+        };
+        Insert: {
+          branch_id: string;
+          id?: string;
+          purchase_item_id: string;
+          purchase_order_item_id: string;
+          receipt_id: string;
+          quoted_cost: number;
+          received_cost: number;
+          variance_reason?: string | null;
+        };
+        Update: {
+          branch_id?: string;
+          id?: string;
+          purchase_item_id?: string;
+          purchase_order_item_id?: string;
+          receipt_id?: string;
+          quoted_cost?: number;
+          received_cost?: number;
+          variance_reason?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "purchase_order_receipt_items_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "purchase_order_receipt_items_purchase_item_id_fkey";
+            columns: ["purchase_item_id"];
+            isOneToOne: true;
+            referencedRelation: "purchase_items";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "purchase_order_receipt_items_purchase_order_item_id_fkey";
+            columns: ["purchase_order_item_id"];
+            isOneToOne: false;
+            referencedRelation: "purchase_order_items";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "purchase_order_receipt_items_receipt_id_fkey";
+            columns: ["receipt_id"];
+            isOneToOne: false;
+            referencedRelation: "purchase_order_receipts";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      purchase_order_receipts: {
+        Row: {
+          branch_id: string;
+          id: string;
+          note: string | null;
+          purchase_id: string;
+          purchase_order_id: string;
+          received_at: string;
+          received_by: string;
+          variance_reason: string | null;
+        };
+        Insert: {
+          branch_id: string;
+          id?: string;
+          note?: string | null;
+          purchase_id: string;
+          purchase_order_id: string;
+          received_at?: string;
+          received_by?: string;
+          variance_reason?: string | null;
+        };
+        Update: {
+          branch_id?: string;
+          id?: string;
+          note?: string | null;
+          purchase_id?: string;
+          purchase_order_id?: string;
+          received_at?: string;
+          received_by?: string;
+          variance_reason?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "purchase_order_receipts_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "purchase_order_receipts_purchase_id_fkey";
+            columns: ["purchase_id"];
+            isOneToOne: true;
+            referencedRelation: "purchases";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "purchase_order_receipts_purchase_order_id_fkey";
+            columns: ["purchase_order_id"];
+            isOneToOne: false;
+            referencedRelation: "purchase_orders";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      purchase_orders: {
+        Row: {
+          approval_note: string | null;
+          approved_at: string | null;
+          approved_by: string | null;
+          branch_id: string;
+          cancel_reason: string | null;
+          cancelled_at: string | null;
+          cancelled_by: string | null;
+          completed_at: string | null;
+          created_at: string;
+          created_by: string;
+          id: string;
+          note: string | null;
+          status: string;
+          submitted_at: string | null;
+          submitted_by: string | null;
+          supplier_id: string;
+          updated_at: string;
+        };
+        Insert: {
+          approval_note?: string | null;
+          approved_at?: string | null;
+          approved_by?: string | null;
+          branch_id: string;
+          cancel_reason?: string | null;
+          cancelled_at?: string | null;
+          cancelled_by?: string | null;
+          completed_at?: string | null;
+          created_at?: string;
+          created_by?: string;
+          id?: string;
+          note?: string | null;
+          status?: string;
+          submitted_at?: string | null;
+          submitted_by?: string | null;
+          supplier_id: string;
+          updated_at?: string;
+        };
+        Update: {
+          approval_note?: string | null;
+          approved_at?: string | null;
+          approved_by?: string | null;
+          branch_id?: string;
+          cancel_reason?: string | null;
+          cancelled_at?: string | null;
+          cancelled_by?: string | null;
+          completed_at?: string | null;
+          created_at?: string;
+          created_by?: string;
+          id?: string;
+          note?: string | null;
+          status?: string;
+          submitted_at?: string | null;
+          submitted_by?: string | null;
+          supplier_id?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "purchase_orders_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "purchase_orders_supplier_id_fkey";
+            columns: ["supplier_id"];
+            isOneToOne: false;
+            referencedRelation: "suppliers";
             referencedColumns: ["id"];
           },
         ];
@@ -1421,6 +1946,51 @@ export type Database = {
         Args: { _payload: Json; _confirmation: string };
         Returns: Json;
       };
+      lookup_device_warranty: {
+        Args: { _imei: string; _branch?: string | null };
+        Returns: {
+          branch_id: string;
+          customer_id: string | null;
+          customer_name: string | null;
+          customer_phone: string | null;
+          invoice_no: string;
+          item_id: string;
+          imei: string;
+          product_label: string;
+          sale_date: string;
+          sale_id: string;
+          warranty_end: string | null;
+          warranty_months: number | null;
+          warranty_recorded: boolean;
+          warranty_start: string | null;
+          warranty_status: string;
+        }[];
+      };
+      create_service_case: {
+        Args: {
+          _imei: string;
+          _case_type: string;
+          _issue: string;
+          _contact_name?: string | null;
+          _contact_phone?: string | null;
+          _expected_return_date?: string | null;
+          _branch?: string | null;
+        };
+        Returns: string;
+      };
+      update_service_case: {
+        Args: {
+          _case: string;
+          _next_status: string;
+          _claim_decision?: string | null;
+          _note?: string | null;
+          _diagnosis?: string | null;
+          _resolution?: string | null;
+          _handover_to?: string | null;
+          _handover_phone?: string | null;
+        };
+        Returns: undefined;
+      };
       reset_admin_data: {
         Args: { _scope: string; _confirmation: string };
         Returns: Json;
@@ -1509,6 +2079,38 @@ export type Database = {
           _note: string;
           _paid: number;
           _supplier: string;
+        };
+        Returns: string;
+      };
+      create_purchase_order: {
+        Args: { _branch: string; _items: Json; _note: string; _supplier: string };
+        Returns: string;
+      };
+      update_purchase_order: {
+        Args: { _items: Json; _note: string; _order: string; _supplier: string };
+        Returns: undefined;
+      };
+      submit_purchase_order: {
+        Args: { _order: string };
+        Returns: undefined;
+      };
+      approve_purchase_order: {
+        Args: { _note?: string | null; _order: string };
+        Returns: undefined;
+      };
+      cancel_purchase_order: {
+        Args: { _order: string; _reason: string };
+        Returns: undefined;
+      };
+      receive_purchase_order: {
+        Args: {
+          _invoice: string;
+          _items: Json;
+          _method: string;
+          _note?: string | null;
+          _order: string;
+          _paid: number;
+          _variance_reason?: string | null;
         };
         Returns: string;
       };

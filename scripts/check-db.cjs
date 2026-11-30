@@ -15,6 +15,7 @@ const EXPECTED_TABLES = [
   "branches",
   "customers",
   "daily_cash_records",
+  "device_warranties",
   "employee_payroll",
   "employees",
   "expenses",
@@ -29,10 +30,16 @@ const EXPECTED_TABLES = [
   "products",
   "profiles",
   "purchase_items",
+  "purchase_order_items",
+  "purchase_order_receipt_items",
+  "purchase_order_receipts",
+  "purchase_orders",
   "purchase_payments",
   "purchases",
   "sale_items",
   "sales",
+  "service_case_events",
+  "service_cases",
   "stock_transfers",
   "suppliers",
   "transactions",
@@ -46,6 +53,7 @@ const EXPECTED_COLUMNS = [
   ["sales", "down_payment_discount"],
   ["products", "min_stock"],
   ["products", "branch_id"],
+  ["products", "warranty_months"],
   ["user_roles", "extra_menus"],
   ["customers", "notes"],
   ["app_settings", "default_print_lang"],
@@ -59,6 +67,16 @@ const EXPECTED_COLUMNS = [
   ["daily_cash_records", "opening_cash"],
   ["daily_cash_records", "counted_cash"],
   ["inventory_movements", "seq"],
+  ["purchase_orders", "status"],
+  ["purchase_orders", "submitted_by"],
+  ["purchase_orders", "approved_by"],
+  ["purchase_orders", "cancel_reason"],
+  ["purchase_order_items", "ordered_qty"],
+  ["purchase_order_items", "received_qty"],
+  ["purchase_order_items", "received_cost_total"],
+  ["purchase_order_receipts", "variance_reason"],
+  ["purchase_order_receipt_items", "quoted_cost"],
+  ["purchase_order_receipt_items", "received_cost"],
 ];
 
 // The ledger, the vouchers and the offline replay all hang off triggers; a
@@ -73,6 +91,7 @@ const EXPECTED_TRIGGERS = [
   ["expenses", "tr_expenses_offline_timestamp"],
   ["expenses", "tr_expenses_offline_actor"],
   ["installment_plans", "trg_guard_partner_financed_installment_plan"],
+  ["sale_items", "tr_record_device_warranty"],
 ];
 
 const METHODS = ["cash", "bank", "bkash", "nagad", "rocket", "card", "cheque", "online"];
@@ -104,9 +123,15 @@ const VALIDATED_CHECKS = [
   ["purchases", "chk_purchases_returned"],
   ["purchases", "chk_purchases_paid"],
   ["purchase_items", "chk_purchase_items_cost"],
+  ["purchase_orders", "purchase_orders_status_check"],
+  ["purchase_order_items", "purchase_order_items_ordered_qty_check"],
+  ["purchase_order_items", "purchase_order_items_unit_cost_check"],
+  ["purchase_order_receipt_items", "purchase_order_receipt_items_quoted_cost_check"],
+  ["purchase_order_receipt_items", "purchase_order_receipt_items_received_cost_check"],
   ["branches", "chk_branches_max_discount"],
   ["branches", "chk_branches_expense_limit"],
   ["products", "chk_products_prices"],
+  ["products", "products_warranty_months_check"],
   ["sales", "chk_sales_amounts"],
   ["installment_plans", "chk_installment_plans"],
   ["installments", "chk_installments"],
@@ -116,9 +141,14 @@ const VALIDATED_CHECKS = [
 const INTERNAL_FUNCTIONS = [
   "set_offline_replay",
   "clear_offline_replay",
+  "create_purchase_unplanned",
   "inventory_movement_context",
   "take_inventory_movement_context",
   "pay_installment",
+  "replace_purchase_order_items",
+  "ensure_branch_product",
+  "create_admin_backup_with_service",
+  "restore_admin_payload_with_purchase_orders",
 ];
 
 const MANAGED_TABLES = [
@@ -186,12 +216,21 @@ const EXPECTED_FUNCTIONS = [
   "apply_offline_actor",
   "audit_branch_change",
   "create_purchase",
+  "create_purchase_order",
+  "update_purchase_order",
+  "submit_purchase_order",
+  "approve_purchase_order",
+  "cancel_purchase_order",
+  "receive_purchase_order",
   "pay_supplier",
   "return_purchase_item",
   "cancel_transfer",
   "update_pending_expense",
   "update_pending_finance_case",
   "cancel_pending_finance_case",
+  "lookup_device_warranty",
+  "create_service_case",
+  "update_service_case",
 ];
 
 (async () => {
@@ -266,8 +305,8 @@ const EXPECTED_FUNCTIONS = [
     );
   }
   const triggerFunctions = fns.filter((fn) => fn.is_trigger);
-  if (triggerFunctions.length !== 8) {
-    permissionIssues.push(`expected 8 trigger functions, found ${triggerFunctions.length}`);
+  if (triggerFunctions.length !== 9) {
+    permissionIssues.push(`expected 9 trigger functions, found ${triggerFunctions.length}`);
   }
   console.log(`function permissions: ${permissionIssues.length} problem(s)`);
   if (permissionIssues.length) {
@@ -451,6 +490,59 @@ const EXPECTED_FUNCTIONS = [
       }
     }
   }
+  const serviceReadPolicies = [
+    ["device_warranties", "read device warranties by branch"],
+    ["service_cases", "read service cases by branch"],
+    ["service_case_events", "read service events by branch"],
+  ];
+  for (const [table, policyName] of serviceReadPolicies) {
+    const matches = policies.filter(
+      (policy) =>
+        policy.tablename === table &&
+        policy.policyname === policyName &&
+        policy.cmd === "SELECT" &&
+        policy.permissive === "PERMISSIVE" &&
+        policy.roles.length === 1 &&
+        policy.roles[0] === "authenticated" &&
+        normalized(policy.qual) === "can_access_branchauth.uid,branch_id" &&
+        !policy.with_check,
+    );
+    if (matches.length !== 1) {
+      policyIssues.push(`${table}: branch-scoped SELECT policy missing or changed`);
+    }
+  }
+  const purchaseOrderReadPolicies = [
+    ["purchase_orders", "read purchase orders by branch"],
+    ["purchase_order_items", "read purchase order items by branch"],
+    ["purchase_order_receipts", "read purchase order receipts by branch"],
+    ["purchase_order_receipt_items", "read purchase order receipt items by branch"],
+  ];
+  for (const [table, policyName] of purchaseOrderReadPolicies) {
+    const matches = policies.filter(
+      (policy) =>
+        policy.tablename === table &&
+        policy.policyname === policyName &&
+        policy.cmd === "SELECT" &&
+        policy.permissive === "PERMISSIVE" &&
+        policy.roles.length === 1 &&
+        policy.roles[0] === "authenticated" &&
+        normalized(policy.qual) === "can_access_branchauth.uid,branch_id" &&
+        !policy.with_check,
+    );
+    if (matches.length !== 1) {
+      policyIssues.push(`${table}: branch-scoped SELECT policy missing or changed`);
+    }
+    const [grants] = await sql`
+      select has_table_privilege('authenticated', ${`public.${table}`}, 'SELECT') as auth_select,
+             has_table_privilege('authenticated', ${`public.${table}`}, 'INSERT, UPDATE, DELETE') as auth_write,
+             has_table_privilege('anon', ${`public.${table}`}, 'SELECT') as anon_select`;
+    if (!grants.auth_select || grants.auth_write || grants.anon_select) {
+      policyIssues.push(`${table}: expected authenticated read-only access`);
+    }
+    if (policies.some((policy) => policy.tablename === table && policy.cmd !== "SELECT")) {
+      policyIssues.push(`${table}: writes must go through security-definer RPCs`);
+    }
+  }
   for (const p of policies) {
     for (const expr of [p.qual, p.with_check]) {
       if (!expr) continue;
@@ -506,6 +598,24 @@ const EXPECTED_FUNCTIONS = [
         `  ${g.relname}: ${g.privilege} = ${g.allowed}, column write = ${g.column_write}`,
       );
     }
+    const serviceGrants = await sql`
+      select table_name,
+             has_table_privilege('authenticated', table_name, 'SELECT') as can_select,
+             has_table_privilege('authenticated', table_name, 'INSERT') as can_insert,
+             has_table_privilege('authenticated', table_name, 'UPDATE') as can_update,
+             has_table_privilege('authenticated', table_name, 'DELETE') as can_delete
+      from unnest(${["device_warranties", "service_cases", "service_case_events"]}::text[])
+        as service_tables(table_name)`;
+    const changedServiceGrants = serviceGrants.filter(
+      (grant) => !grant.can_select || grant.can_insert || grant.can_update || grant.can_delete,
+    );
+    if (serviceGrants.length !== 3 || changedServiceGrants.length) {
+      bad++;
+      console.log("service table grants: unexpected direct access");
+      for (const grant of changedServiceGrants) {
+        console.log(`  ${grant.table_name}: ${JSON.stringify(grant)}`);
+      }
+    }
   }
 
   const trig = await sql`
@@ -544,7 +654,7 @@ const EXPECTED_FUNCTIONS = [
     return matches.length !== 1 || !matches[0].convalidated;
   });
   console.log(
-    `validated money checks: ${14 - missingChecks.length}/14; unvalidated public checks: ${unvalidated.length}`,
+    `validated checks: ${15 - missingChecks.length}/15; unvalidated public checks: ${unvalidated.length}`,
   );
   if (missingChecks.length || unvalidated.length) {
     bad++;

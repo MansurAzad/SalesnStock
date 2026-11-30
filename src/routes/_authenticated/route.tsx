@@ -35,6 +35,7 @@ import {
   PackagePlus,
   ReceiptText,
   History,
+  Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useEffect, useState } from "react";
@@ -57,6 +58,7 @@ const nav = [
   { key: "dashboard", to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { key: "pos", to: "/pos", label: "POS", icon: ShoppingCart },
   { key: "inventory", to: "/inventory", label: "Inventory", icon: Boxes },
+  { key: "inventory", to: "/service", label: "Service history", icon: Wrench },
   { key: "purchases", to: "/purchases", label: "Purchases", icon: PackagePlus },
   { key: "transfers", to: "/transfers", label: "Transfers", icon: ArrowLeftRight },
   { key: "sales", to: "/sales", label: "Sales", icon: Receipt },

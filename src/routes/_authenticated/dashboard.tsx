@@ -4,7 +4,7 @@ import { useState } from "react";
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
-import { taka, useBranches } from "@/lib/erp";
+import { canAccessMenu, menuKeyForPath, taka, useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +28,7 @@ function Dashboard() {
   const { t } = useT();
   const [branch, setBranch] = useState("");
   const { data: branches = [] } = useBranches();
+  const { data: me } = useMe();
   const { data, error } = useQuery({
     queryKey: ["dashboard", branch],
     enabled: !!branch,
@@ -96,7 +97,10 @@ function Dashboard() {
         0,
       );
 
-      const cash = tx.reduce((a, x) => a + (x.kind === "income" ? 1 : -1) * Number(x.amount), 0);
+      const ledgerNet = tx.reduce(
+        (a, x) => a + (x.kind === "income" ? 1 : -1) * Number(x.amount),
+        0,
+      );
 
       return {
         todaySales,
@@ -105,7 +109,7 @@ function Dashboard() {
         overdue: overdueTotal,
         overdueCount: overdue.length,
         upcoming: upcomingTotal,
-        cash,
+        ledgerNet,
         pendingFinance: fin.length,
         pendingFinanceAmount: fin.reduce((a, x) => a + Number(x.amount), 0),
         pendingExpenses: exp.length,
@@ -123,12 +127,16 @@ function Dashboard() {
     { label: "Month sales", value: taka(data?.monthSales), to: "/sales" },
     { label: "In stock", value: String(data?.stock ?? 0) + " pcs", to: "/inventory" },
     {
-      label: "Overdue kisti",
+      label: "Legacy overdue kisti",
       value: taka(data?.overdue),
-      to: "/installments",
+      to: "/customers",
       danger: (data?.overdue ?? 0) > 0,
     },
-    { label: "Cash balance", value: taka(data?.cash), to: "/accounts" },
+    {
+      label: "All-time net movement (all methods)",
+      value: taka(data?.ledgerNet),
+      to: "/accounts",
+    },
   ];
 
   const alerts: {
@@ -141,9 +149,9 @@ function Dashboard() {
   if ((data?.overdueCount ?? 0) > 0) {
     alerts.push({
       key: "overdue",
-      label: `${data?.overdueCount} ${t("kisti overdue")}`,
+      label: `${data?.overdueCount} ${t("legacy kisti overdue")}`,
       detail: taka(data?.overdue),
-      to: "/installments",
+      to: "/customers",
       danger: true,
     });
   }
@@ -177,6 +185,15 @@ function Dashboard() {
       danger: false,
     });
   }
+  const canAccessPath = (path: string) => {
+    const menu = menuKeyForPath(path);
+    return menu === null || (!!me && canAccessMenu(menu, me));
+  };
+  const visibleStats = stats.filter((item) => canAccessPath(item.to));
+  const visibleAlerts = alerts.filter((item) => canAccessPath(item.to));
+  const canViewCustomers = !!me && canAccessMenu("customers", me);
+  const canViewSales = !!me && canAccessMenu("sales", me);
+  const canViewInventory = !!me && canAccessMenu("inventory", me);
 
   return (
     <div>
@@ -189,7 +206,7 @@ function Dashboard() {
         </p>
       )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        {stats.map((s, i) => (
+        {visibleStats.map((s, i) => (
           <Link key={s.label} to={s.to} className="block">
             <Card
               className={`p-5 transition-colors hover:border-primary/60 ${i === 0 ? "border-accent bg-accent/15" : ""}`}
@@ -207,11 +224,11 @@ function Dashboard() {
         ))}
       </div>
 
-      {alerts.length > 0 && (
+      {visibleAlerts.length > 0 && (
         <>
           <h2 className="mb-3 mt-8 text-lg font-semibold">{t("Needs attention")}</h2>
           <div className="mb-8 grid gap-3 md:grid-cols-2">
-            {alerts.map((a) => (
+            {visibleAlerts.map((a) => (
               <Link key={a.key} to={a.to}>
                 <Card
                   className={`flex items-start gap-3 p-4 transition-colors hover:border-primary/60 ${
@@ -233,13 +250,13 @@ function Dashboard() {
         </>
       )}
 
-      {data && data.ageing.length > 0 && (
+      {canViewCustomers && data && data.ageing.length > 0 && (
         <>
-          <h2 className="mb-3 mt-8 text-lg font-semibold">{t("Kisti ageing")}</h2>
+          <h2 className="mb-3 mt-8 text-lg font-semibold">{t("Legacy kisti ageing")}</h2>
           <Card className="mb-8 p-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {data.ageing.map((a) => (
-                <Link key={a.bucket} to="/installments" className="block">
+                <Link key={a.bucket} to="/customers" className="block">
                   <div className="rounded-md border p-3 transition-colors hover:border-primary/60">
                     <div className="text-xs uppercase text-muted-foreground">
                       {a.bucket === "overdue"
@@ -264,50 +281,54 @@ function Dashboard() {
         </>
       )}
 
-      <h2 className="mb-3 mt-8 text-lg font-semibold">{t("Recent sales")}</h2>
-      <Card>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("Invoice")}</TableHead>
-              <TableHead>{t("Branch")}</TableHead>
-              <TableHead>{t("Type")}</TableHead>
-              <TableHead className="text-right">{t("Total")}</TableHead>
-              <TableHead className="text-right">{t("Paid")}</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data?.recent.map((s) => (
-              <TableRow key={s.id}>
-                <TableCell className="font-mono text-xs">{s.invoice_no}</TableCell>
-                <TableCell>{bname(s.branch_id)}</TableCell>
-                <TableCell className="capitalize">{s.sale_type}</TableCell>
-                <TableCell className="text-right tabular">{taka(s.total)}</TableCell>
-                <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
-                <TableCell className="text-right">
-                  <Link
-                    to="/receipt/$saleId"
-                    params={{ saleId: s.id }}
-                    className="text-sm text-primary hover:underline"
-                  >
-                    {t("Receipt")}
-                  </Link>
-                </TableCell>
-              </TableRow>
-            ))}
-            {data && data.recent.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                  {t("No sales this month yet.")}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </Card>
+      {canViewSales && (
+        <>
+          <h2 className="mb-3 mt-8 text-lg font-semibold">{t("Recent sales")}</h2>
+          <Card>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("Invoice")}</TableHead>
+                  <TableHead>{t("Branch")}</TableHead>
+                  <TableHead>{t("Type")}</TableHead>
+                  <TableHead className="text-right">{t("Total")}</TableHead>
+                  <TableHead className="text-right">{t("Paid")}</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data?.recent.map((s) => (
+                  <TableRow key={s.id}>
+                    <TableCell className="font-mono text-xs">{s.invoice_no}</TableCell>
+                    <TableCell>{bname(s.branch_id)}</TableCell>
+                    <TableCell className="capitalize">{s.sale_type}</TableCell>
+                    <TableCell className="text-right tabular">{taka(s.total)}</TableCell>
+                    <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
+                    <TableCell className="text-right">
+                      <Link
+                        to="/receipt/$saleId"
+                        params={{ saleId: s.id }}
+                        className="text-sm text-primary hover:underline"
+                      >
+                        {t("Receipt")}
+                      </Link>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {data && data.recent.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                      {t("No sales this month yet.")}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </Card>
+        </>
+      )}
 
-      {data && data.lowStock.length > 0 && (
+      {canViewInventory && data && data.lowStock.length > 0 && (
         <>
           <h2 className="mb-3 mt-8 text-lg font-semibold">{t("Low stock")}</h2>
           <Card>

@@ -69,7 +69,7 @@ function Sales() {
     (me.canWriteHq || (me.branch_id === s.branch_id && me.roles.includes("branch_manager")));
   async function doReturn(id: string, inv: string, saleMethod: string) {
     const reason = window.prompt(
-      `Return sale ${inv}? Stock goes back and a refund is recorded. Reason:`,
+      `${t("Return the entire invoice")} ${inv} (${t("all items")})? ${t("Stock goes back and a refund is recorded. Reason:")}`,
     );
     if (!reason?.trim()) return;
     const m = window.prompt(`Refund method (${PAYMENT_METHODS.join(", ")})`, saleMethod || "cash");
@@ -243,7 +243,7 @@ function Sales() {
                       className="ml-3 text-sm text-destructive"
                       onClick={() => doReturn(s.id, s.invoice_no, s.payment_method)}
                     >
-                      Return
+                      {t("Return all")}
                     </button>
                   )}
                 </TableCell>

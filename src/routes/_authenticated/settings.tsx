@@ -126,7 +126,7 @@ function SettingsPage() {
   }
 
   const canEdit = !!me?.canWriteHq;
-  const [backupLabel, setBackupLabel] = useState("Full backup");
+  const [backupLabel, setBackupLabel] = useState("Application data backup");
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [pendingUpload, setPendingUpload] = useState<Record<string, unknown> | null>(null);
   const [restoreText, setRestoreText] = useState("");
@@ -169,7 +169,7 @@ function SettingsPage() {
     setCreatingBackup(true);
     try {
       const { data: backupId, error } = await supabase.rpc("create_admin_backup", {
-        _label: backupLabel.trim() || "Full backup",
+        _label: backupLabel.trim() || "Application data backup",
       });
       if (error) throw error;
       if (!backupId) throw new Error("Backup was not created");
@@ -200,7 +200,7 @@ function SettingsPage() {
         typeof parsed !== "object" ||
         (parsed as { format?: unknown }).format !== "salesnstock-full-backup-v1"
       ) {
-        throw new Error("This is not a valid SalesnStock full backup");
+        throw new Error("This is not a valid SalesnStock application data backup");
       }
       setPendingUpload(parsed as Record<string, unknown>);
       setRestoreText("");
@@ -341,10 +341,12 @@ function SettingsPage() {
                 </div>
                 <div className="flex items-start justify-between gap-4">
                   <div className="space-y-1">
-                    <Label htmlFor="allow-staff-purchasing">Allow staff to create purchases</Label>
+                    <Label htmlFor="allow-staff-purchasing">
+                      {t("Allow staff to prepare purchase orders")}
+                    </Label>
                     <p className="text-sm text-muted-foreground">
                       {t(
-                        "Assigned branch staff may receive stock, record supplier payments and return eligible items to the supplier for their own branch.",
+                        "Assigned branch staff may prepare and submit purchase orders, receive stock after approval, record supplier payments and return eligible items for their own branch. The creator or submitter cannot approve their own order.",
                       )}
                     </p>
                   </div>
@@ -352,7 +354,7 @@ function SettingsPage() {
                     id="allow-staff-purchasing"
                     checked={allowStaffPurchasing}
                     onCheckedChange={setAllowStaffPurchasing}
-                    aria-label="Allow staff to create purchases"
+                    aria-label="Allow staff to prepare purchase orders"
                   />
                 </div>
               </div>
@@ -363,11 +365,14 @@ function SettingsPage() {
               <div className="flex items-start gap-3">
                 <DatabaseBackup className="mt-0.5 h-5 w-5 text-primary" />
                 <div>
-                  <h2 className="font-semibold">360° Backup & Restore</h2>
+                  <h2 className="font-semibold">Application Data Backup & Restore</h2>
                   <p className="text-sm text-muted-foreground">
-                    Creates a complete JSON snapshot of settings, branches, users, inventory, sales,
-                    purchases, transfers, finance, payroll, accounts and audit history. Keep the
-                    downloaded file in a secure location.
+                    Creates a JSON snapshot of public application data, including settings,
+                    branches, user profiles and roles, inventory, sales, purchases, finance, payroll
+                    and audit history. Supabase Auth accounts and credentials are not included.
+                    Restoring requires the matching Auth user IDs to already exist in Supabase. This
+                    is not a complete Supabase project backup; keep the downloaded file secure.
+                    {` ${t("Before relying on a backup, sync every showroom device and resolve its conflicts. Pending offline operations stored only on a device are not included. Test restores on staging, never production.")}`}
                   </p>
                 </div>
               </div>
@@ -408,7 +413,9 @@ function SettingsPage() {
                 />
                 <p className="text-xs text-muted-foreground">
                   Restore replaces public application data after checksum and format validation.
-                  Authentication accounts and password credentials are not deleted.
+                  Authentication accounts and password credentials are not included or deleted. The
+                  target Supabase project must already contain the Auth users referenced by the
+                  backup.
                 </p>
               </div>
 
@@ -423,11 +430,12 @@ function SettingsPage() {
               >
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Restore the complete backup?</AlertDialogTitle>
+                    <AlertDialogTitle>Restore this application data snapshot?</AlertDialogTitle>
                     <AlertDialogDescription>
                       This will replace branches, stock, sales, purchases, accounts, payroll,
-                      expenses and audit data with the uploaded snapshot. Download a fresh backup
-                      first. Type <strong>RESTORE</strong> to continue.
+                      expenses and audit data with the uploaded snapshot. Matching Supabase Auth
+                      users must already exist and are not restored by this file. Download a fresh
+                      backup first. Type <strong>RESTORE</strong> to continue.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <Input

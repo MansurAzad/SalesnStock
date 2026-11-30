@@ -386,20 +386,6 @@ function CustomerDetail() {
                                 </option>
                               ))}
                             </select>
-                            <select
-                              aria-label={`How kisti ${i.seq} was paid`}
-                              className="h-8 w-24 rounded-md border bg-background px-1 text-sm"
-                              value={collectMethods[i.id] ?? "cash"}
-                              onChange={(e) =>
-                                setCollectMethods((prev) => ({ ...prev, [i.id]: e.target.value }))
-                              }
-                            >
-                              {COLLECTION_METHODS.map((m) => (
-                                <option key={m} value={m}>
-                                  {methodLabel(m)}
-                                </option>
-                              ))}
-                            </select>
                             <Input
                               type="number"
                               className="h-8 w-24"
