@@ -4,7 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/BranchPicker";
-import { roleLabel, useBranches, useMe } from "@/lib/erp";
+import { MENU_ACCESS_OPTIONS, ROLE_MENU_DEFAULTS, roleLabel, useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { HqOnly } from "@/components/HqOnly";
 import { Card } from "@/components/ui/card";
@@ -56,7 +56,10 @@ function Users() {
       ]);
       return profiles.map((x) => {
         const roles = roleRows.filter((y) => y.user_id === x.id).map((y) => y.role as string);
-        return { ...x, roles, role: roles[0] ?? "" };
+        const menuGrants = roleRows
+          .filter((row) => row.user_id === x.id)
+          .flatMap((row) => row.extra_menus ?? []);
+        return { ...x, roles, role: roles[0] ?? "", menuGrants };
       });
     },
   });
@@ -96,6 +99,14 @@ function Users() {
       toast.error("Sales and Branch Manager need a branch");
       return;
     }
+    if (
+      row.menuGrants.length &&
+      (e.role !== row.role || e.branch !== (row.branch_id ?? "none")) &&
+      !window.confirm(
+        "Changing a role or branch also clears the user's additional menu access. Continue?",
+      )
+    )
+      return;
     const extra = row.roles.filter((r) => r !== e.role);
     if (
       extra.length &&
@@ -143,6 +154,21 @@ function Users() {
     qc.invalidateQueries({ queryKey: ["users"] });
   }
 
+  async function setMenuAccess(id: string, menuKey: string, allowed: boolean) {
+    const { error } = await supabase.rpc("admin_set_user_menu_access", {
+      _user: id,
+      _menu_key: menuKey,
+      _allowed: allowed,
+    });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success(allowed ? "Menu access granted" : "Menu access removed");
+    qc.invalidateQueries({ queryKey: ["users"] });
+    if (id === me?.id) qc.invalidateQueries({ queryKey: ["me"] });
+  }
+
   const isSuper = !!me?.roles.includes("super_admin");
   const anySuper = data.some((u) => u.roles.includes("super_admin"));
   // Only a super admin manages super admins — but if the project has none, any
@@ -156,6 +182,10 @@ function Users() {
         <p className="mb-4 text-sm text-muted-foreground">
           Staff sign up themselves, then you assign their role and branch here. Showroom roles need
           a branch.
+          <br />
+          {t(
+            "Role determines default menus. Grant extra branch-level menus below when needed; admin menus stay restricted. Changing a role or branch clears extra menus.",
+          )}
         </p>
         <Input
           className="mb-3 max-w-sm bg-card"
@@ -177,6 +207,7 @@ function Users() {
                 <TableHead>Email</TableHead>
                 <TableHead>{t("Role")}</TableHead>
                 <TableHead>{t("Branch")}</TableHead>
+                <TableHead>{t("Additional menus")}</TableHead>
                 <TableHead />
               </TableRow>
             </TableHeader>
@@ -250,6 +281,44 @@ function Users() {
                       </Select>
                     </TableCell>
                     <TableCell>
+                      {me?.canWriteHq && u.role && !locked ? (
+                        u.roles.some((role) => ["super_admin", "dealer_admin"].includes(role)) ? (
+                          <span className="text-sm text-muted-foreground">{t("All menus")}</span>
+                        ) : (
+                          <details className="relative min-w-40">
+                            <summary className="cursor-pointer rounded-md border px-2 py-1.5 text-sm">
+                              {u.menuGrants.length
+                                ? `${u.menuGrants.length} ${t("extra menus")}`
+                                : t("Configure")}
+                            </summary>
+                            <div className="absolute left-0 z-30 mt-1 max-h-64 w-60 overflow-y-auto rounded-md border bg-popover p-2 shadow-lg">
+                              {MENU_ACCESS_OPTIONS.filter(
+                                ({ key }) => !ROLE_MENU_DEFAULTS[u.role]?.includes(key),
+                              ).map(({ key, label }) => (
+                                <label
+                                  key={key}
+                                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={u.menuGrants.includes(key)}
+                                    onChange={(event) =>
+                                      void setMenuAccess(u.id, key, event.currentTarget.checked)
+                                    }
+                                  />
+                                  {t(label)}
+                                </label>
+                              ))}
+                            </div>
+                          </details>
+                        )
+                      ) : (
+                        <span className="text-sm text-muted-foreground">
+                          {!u.role ? t("Assign a role first") : t("—")}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell>
                       {me?.canWriteHq && (
                         <div className="flex gap-2">
                           <Button
@@ -278,7 +347,7 @@ function Users() {
               })}
               {shown.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                  <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
                     {data.length ? "No users match this search." : "No users yet."}
                   </TableCell>
                 </TableRow>

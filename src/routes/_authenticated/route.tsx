@@ -10,7 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { del as idbDel } from "idb-keyval";
 import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
-import { useMe, roleLabel, useSettings } from "@/lib/erp";
+import { canAccessMenu, menuKeyForPath, useMe, roleLabel, useSettings } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import {
   LayoutDashboard,
@@ -54,26 +54,26 @@ export const Route = createFileRoute("/_authenticated")({
 });
 
 const nav = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/pos", label: "POS", icon: ShoppingCart },
-  { to: "/inventory", label: "Inventory", icon: Boxes },
-  { to: "/purchases", label: "Purchases", icon: PackagePlus },
-  { to: "/transfers", label: "Transfers", icon: ArrowLeftRight },
-  { to: "/sales", label: "Sales", icon: Receipt },
-  { to: "/customers", label: "Customers", icon: Users },
-  { to: "/installments", label: "Installments", icon: CalendarClock },
-  { to: "/accounts", label: "Accounts", icon: Wallet },
-  { to: "/expenses", label: "Expenses", icon: ReceiptText },
-  { to: "/finance", label: "Finance", icon: Landmark },
-  { to: "/employees", label: "Employees", icon: IdCard },
-  { to: "/labels", label: "Labels", icon: Barcode },
-  { to: "/reports", label: "Reports", icon: FileBarChart },
-  { to: "/insights", label: "AI insights", icon: Sparkles },
-  { to: "/branches", label: "Branches", icon: Store, hq: true },
-  { to: "/users", label: "Users", icon: ShieldCheck, hq: true },
-  { to: "/sync", label: "Offline sync", icon: RefreshCw },
-  { to: "/audit", label: "Audit log", icon: History, hq: true },
-  { to: "/settings", label: "Settings", icon: Settings, hq: true },
+  { key: "dashboard", to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { key: "pos", to: "/pos", label: "POS", icon: ShoppingCart },
+  { key: "inventory", to: "/inventory", label: "Inventory", icon: Boxes },
+  { key: "purchases", to: "/purchases", label: "Purchases", icon: PackagePlus },
+  { key: "transfers", to: "/transfers", label: "Transfers", icon: ArrowLeftRight },
+  { key: "sales", to: "/sales", label: "Sales", icon: Receipt },
+  { key: "customers", to: "/customers", label: "Customers", icon: Users },
+  { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
+  { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
+  { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },
+  { key: "finance", to: "/finance", label: "Finance", icon: Landmark },
+  { key: "employees", to: "/employees", label: "Employees", icon: IdCard },
+  { key: "labels", to: "/labels", label: "Labels", icon: Barcode },
+  { key: "reports", to: "/reports", label: "Reports", icon: FileBarChart },
+  { key: "insights", to: "/insights", label: "AI insights", icon: Sparkles },
+  { key: "branches", to: "/branches", label: "Branches", icon: Store, hq: true },
+  { key: "users", to: "/users", label: "Users", icon: ShieldCheck, hq: true },
+  { key: "sync", to: "/sync", label: "Offline sync", icon: RefreshCw },
+  { key: "audit", to: "/audit", label: "Audit log", icon: History, hq: true },
+  { key: "settings", to: "/settings", label: "Settings", icon: Settings, hq: true },
 ] as const;
 
 function Layout() {
@@ -102,6 +102,11 @@ function Layout() {
   }
 
   const noAccess = me && me.roles.length === 0;
+  const currentMenu = menuKeyForPath(path);
+  const pageAccessAllowed = !currentMenu || (!!me && canAccessMenu(currentMenu, me));
+  const visibleNav = nav.filter(
+    (item) => (!("hq" in item) || me?.canWriteHq) && !!me && canAccessMenu(item.key, me),
+  );
   const [open, setOpen] = useState(false);
   useEffect(() => {
     setOpen(false);
@@ -114,7 +119,7 @@ function Layout() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
-  const bottom = [nav[0], nav[1], nav[2]];
+  const bottom = visibleNav.slice(0, 3);
   const online = useOnline();
   const box = useOutbox(me?.id);
   useEffect(() => {
@@ -156,25 +161,23 @@ function Layout() {
           </button>
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
-          {nav
-            .filter((n) => !("hq" in n) || me?.isHq)
-            .map((n) => {
-              const active = path.startsWith(n.to);
-              return (
-                <Link
-                  key={n.to}
-                  to={n.to}
-                  onClick={() => setOpen(false)}
-                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
-                    active
-                      ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold"
-                      : "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                  }`}
-                >
-                  <n.icon className="h-4 w-4" /> {t(n.label)}
-                </Link>
-              );
-            })}
+          {visibleNav.map((n) => {
+            const active = path.startsWith(n.to);
+            return (
+              <Link
+                key={n.to}
+                to={n.to}
+                onClick={() => setOpen(false)}
+                className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
+                  active
+                    ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold"
+                    : "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                }`}
+              >
+                <n.icon className="h-4 w-4" /> {t(n.label)}
+              </Link>
+            );
+          })}
         </nav>
         <div className="space-y-3 border-t border-sidebar-border p-4 text-xs">
           <div className="flex rounded-md bg-sidebar-accent p-0.5">
@@ -234,6 +237,20 @@ function Layout() {
             </p>
             <Button variant="outline" className="mt-4" onClick={signOut}>
               {t("Sign out")}
+            </Button>
+          </div>
+        ) : !pageAccessAllowed ? (
+          <div className="mx-auto mt-24 max-w-md rounded-xl border bg-card p-8 text-center">
+            <h2 className="text-xl font-semibold">{t("Menu access required")}</h2>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t("Your role does not include this menu. Ask an admin to grant access if needed.")}
+            </p>
+            <Button
+              variant="outline"
+              className="mt-4"
+              onClick={() => navigate({ to: "/dashboard" })}
+            >
+              {t("Go to dashboard")}
             </Button>
           </div>
         ) : (

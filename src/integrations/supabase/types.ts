@@ -1373,16 +1373,19 @@ export type Database = {
       };
       user_roles: {
         Row: {
+          extra_menus: string[] | null;
           id: string;
           role: Database["public"]["Enums"]["app_role"];
           user_id: string;
         };
         Insert: {
+          extra_menus?: string[] | null;
           id?: string;
           role: Database["public"]["Enums"]["app_role"];
           user_id: string;
         };
         Update: {
+          extra_menus?: string[] | null;
           id?: string;
           role?: Database["public"]["Enums"]["app_role"];
           user_id?: string;
@@ -1446,6 +1449,10 @@ export type Database = {
           _role: Database["public"]["Enums"]["app_role"];
           _user: string;
         };
+        Returns: undefined;
+      };
+      admin_set_user_menu_access: {
+        Args: { _allowed: boolean; _menu_key: string; _user: string };
         Returns: undefined;
       };
       apply_offline_op: {

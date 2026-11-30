@@ -7,6 +7,115 @@ export const taka = (n: number | string | null | undefined) =>
 
 export const HQ_WRITE = ["super_admin", "dealer_admin"];
 
+export const MENU_ACCESS_OPTIONS = [
+  { key: "dashboard", label: "Dashboard" },
+  { key: "pos", label: "POS" },
+  { key: "inventory", label: "Inventory" },
+  { key: "purchases", label: "Purchases" },
+  { key: "transfers", label: "Transfers" },
+  { key: "sales", label: "Sales" },
+  { key: "customers", label: "Customers" },
+  { key: "installments", label: "Installments" },
+  { key: "accounts", label: "Accounts" },
+  { key: "expenses", label: "Expenses" },
+  { key: "finance", label: "Finance" },
+  { key: "employees", label: "Employees" },
+  { key: "labels", label: "Labels" },
+  { key: "reports", label: "Reports" },
+  { key: "insights", label: "AI insights" },
+  { key: "sync", label: "Offline sync" },
+] as const;
+
+export type MenuKey =
+  (typeof MENU_ACCESS_OPTIONS)[number]["key"] | "branches" | "users" | "audit" | "settings";
+
+export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
+  branch_manager: [
+    "dashboard",
+    "pos",
+    "inventory",
+    "purchases",
+    "transfers",
+    "sales",
+    "customers",
+    "installments",
+    "accounts",
+    "expenses",
+    "finance",
+    "employees",
+    "labels",
+    "reports",
+    "sync",
+  ],
+  sales: ["dashboard", "pos", "inventory", "sales", "customers", "installments", "labels", "sync"],
+  accountant: [
+    "dashboard",
+    "inventory",
+    "purchases",
+    "sales",
+    "customers",
+    "installments",
+    "accounts",
+    "expenses",
+    "finance",
+    "employees",
+    "reports",
+    "insights",
+    "sync",
+  ],
+  auditor: [
+    "dashboard",
+    "inventory",
+    "purchases",
+    "transfers",
+    "sales",
+    "customers",
+    "installments",
+    "accounts",
+    "expenses",
+    "finance",
+    "employees",
+    "reports",
+    "insights",
+    "sync",
+  ],
+};
+
+const ADMIN_ONLY_MENUS: readonly MenuKey[] = ["branches", "users", "audit", "settings"];
+
+export function canAccessMenu(
+  menu: MenuKey,
+  user: Pick<Me, "roles" | "canWriteHq" | "menuGrants">,
+) {
+  if (user.canWriteHq) return true;
+  if (ADMIN_ONLY_MENUS.includes(menu)) return false;
+  return (
+    user.roles.some((role) => ROLE_MENU_DEFAULTS[role]?.includes(menu)) ||
+    (user.menuGrants ?? []).includes(menu)
+  );
+}
+
+export function menuKeyForPath(path: string): MenuKey | null {
+  const detailMenus: [string, MenuKey][] = [
+    ["/customers_", "customers"],
+    ["/receipt/", "sales"],
+    ["/purchase-print/", "purchases"],
+    ["/kisti-receipt/", "installments"],
+  ];
+  const detail = detailMenus.find(([prefix]) => path.startsWith(prefix));
+  if (detail) return detail[1];
+
+  const direct = MENU_ACCESS_OPTIONS.find(
+    ({ key }) => path === `/${key}` || path.startsWith(`/${key}/`),
+  );
+  if (direct) return direct.key;
+  const adminRoute = (["branches", "users", "audit", "settings"] as const).find(
+    (key) => path === `/${key}` || path.startsWith(`/${key}/`),
+  );
+  if (adminRoute) return adminRoute;
+  return null;
+}
+
 export function isHqUser(roles: string[], branchId: string | null) {
   return (
     roles.some((role) => HQ_WRITE.includes(role)) ||
@@ -20,6 +129,7 @@ export type Me = {
   full_name: string | null;
   branch_id: string | null;
   roles: string[];
+  menuGrants: string[];
   isHq: boolean;
   canWriteHq: boolean;
 };
@@ -33,7 +143,7 @@ export function useMe() {
       const id = u.user.id;
       const [{ data: p }, { data: r }] = await Promise.all([
         supabase.from("profiles").select("*").eq("id", id).maybeSingle(),
-        supabase.from("user_roles").select("role").eq("user_id", id),
+        supabase.from("user_roles").select("role,extra_menus").eq("user_id", id),
       ]);
       const roles = (r ?? []).map((x) => x.role as string);
       return {
@@ -42,6 +152,7 @@ export function useMe() {
         full_name: p?.full_name ?? null,
         branch_id: p?.branch_id ?? null,
         roles,
+        menuGrants: (r ?? []).flatMap((role) => role.extra_menus ?? []),
         isHq: isHqUser(roles, p?.branch_id ?? null),
         canWriteHq: roles.some((x) => HQ_WRITE.includes(x)),
       };

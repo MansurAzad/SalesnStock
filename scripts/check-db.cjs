@@ -46,6 +46,7 @@ const EXPECTED_COLUMNS = [
   ["sales", "down_payment_discount"],
   ["products", "min_stock"],
   ["products", "branch_id"],
+  ["user_roles", "extra_menus"],
   ["customers", "notes"],
   ["app_settings", "default_print_lang"],
   ["app_settings", "allow_staff_product_creation"],
@@ -142,6 +143,7 @@ const EXPECTED_FUNCTIONS = [
   "receive_transfer",
   "pay_installment",
   "admin_set_user",
+  "admin_set_user_menu_access",
   "admin_revoke_user_access",
   "apply_offline_op",
   "handle_new_user",
@@ -246,6 +248,23 @@ const EXPECTED_FUNCTIONS = [
       permissionIssues.push(`authenticated cannot execute ${fn.signature}`);
     }
   }
+  const [userRoleGrants] = await sql`
+    select has_table_privilege('authenticated', 'public.user_roles', 'INSERT') as can_insert,
+           has_table_privilege('authenticated', 'public.user_roles', 'UPDATE') as can_update,
+           has_table_privilege('authenticated', 'public.user_roles', 'DELETE') as can_delete,
+           has_any_column_privilege('authenticated', 'public.user_roles', 'INSERT') as column_insert,
+           has_any_column_privilege('authenticated', 'public.user_roles', 'UPDATE') as column_update`;
+  if (
+    userRoleGrants.can_insert ||
+    userRoleGrants.can_update ||
+    userRoleGrants.can_delete ||
+    userRoleGrants.column_insert ||
+    userRoleGrants.column_update
+  ) {
+    permissionIssues.push(
+      "authenticated users must change roles and menu grants only through admin RPCs",
+    );
+  }
   const triggerFunctions = fns.filter((fn) => fn.is_trigger);
   if (triggerFunctions.length !== 8) {
     permissionIssues.push(`expected 8 trigger functions, found ${triggerFunctions.length}`);
@@ -335,6 +354,25 @@ const EXPECTED_FUNCTIONS = [
     }`,
   );
   if (purchaseProductIsolation.length) bad++;
+
+  const [menuAccess] = await sql`
+    select pg_get_functiondef(p.oid) as body from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = 'admin_set_user_menu_access' and p.pronargs = 3`;
+  const menuAccessBody = (menuAccess?.body ?? "").toLowerCase();
+  const missingMenuAccessGuards = [
+    "if not public.can_write_hq(auth.uid()) then",
+    "if _menu_key is null or not (_menu_key = any(allowed_menus)) then",
+    "update public.user_roles",
+  ].filter((needle) => !menuAccessBody.includes(needle));
+  console.log(
+    `menu assignment guards: ${
+      missingMenuAccessGuards.length
+        ? "MISSING " + missingMenuAccessGuards.join(" | ")
+        : "3/3 in place"
+    }`,
+  );
+  if (missingMenuAccessGuards.length) bad++;
 
   const noRls = await sql`
     select c.relname from pg_class c

@@ -77,6 +77,18 @@ const dict: Record<string, string> = {
   "Choose a branch before adding a product": "পণ্য যোগ করার আগে একটি শাখা নির্বাচন করুন",
   "Choose a branch above to add a product for that branch.":
     "নির্দিষ্ট শাখার জন্য পণ্য যোগ করতে উপরে সেই শাখা নির্বাচন করুন।",
+  "Menu access required": "মেনু ব্যবহারের অনুমতি প্রয়োজন",
+  "Your role does not include this menu. Ask an admin to grant access if needed.":
+    "আপনার রোলে এই মেনুর অনুমতি নেই। প্রয়োজন হলে এডমিনের কাছে অনুমতি চান।",
+  "Go to dashboard": "ড্যাশবোর্ডে যান",
+  "Additional menus": "অতিরিক্ত মেনু",
+  "All menus": "সব মেনু",
+  "extra menus": "অতিরিক্ত মেনু",
+  "Assign a role first": "আগে একটি রোল দিন",
+  "Menu access granted": "মেনু ব্যবহারের অনুমতি দেওয়া হয়েছে",
+  "Menu access removed": "মেনু ব্যবহারের অনুমতি সরানো হয়েছে",
+  "Role determines default menus. Grant extra branch-level menus below when needed; admin menus stay restricted. Changing a role or branch clears extra menus.":
+    "রোল অনুযায়ী প্রাথমিক মেনু নির্ধারিত হয়। প্রয়োজন হলে নিচে অতিরিক্ত শাখাভিত্তিক মেনু দিন; এডমিন মেনু সীমাবদ্ধ থাকবে। রোল বা শাখা বদলালে অতিরিক্ত মেনুর অনুমতি মুছে যাবে।",
   "Audit log": "অডিট লগ",
   Finance: "ফাইন্যান্স পার্টনার",
   Employees: "কর্মচারী ও হাজিরা",
