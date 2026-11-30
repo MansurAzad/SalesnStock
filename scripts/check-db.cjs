@@ -8,6 +8,7 @@ const postgres = require("postgres").default;
 const sql = postgres(process.env.DB_URL, { max: 1 });
 
 const EXPECTED_TABLES = [
+  "admin_backups",
   "app_settings",
   "attendance",
   "audit_logs",
@@ -124,6 +125,10 @@ const MANAGED_TABLES = [
 ];
 
 const EXPECTED_FUNCTIONS = [
+  "create_admin_backup",
+  "restore_admin_payload",
+  "restore_admin_backup",
+  "reset_admin_data",
   "create_sale",
   "create_partner_financed_sale",
   "create_transfer",

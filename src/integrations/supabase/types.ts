@@ -8,6 +8,36 @@ export type Database = {
   };
   public: {
     Tables: {
+      admin_backups: {
+        Row: {
+          checksum: string;
+          created_at: string;
+          created_by: string | null;
+          id: string;
+          label: string;
+          payload: Json;
+          row_count: number;
+        };
+        Insert: {
+          checksum: string;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          label: string;
+          payload: Json;
+          row_count?: number;
+        };
+        Update: {
+          checksum?: string;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          label?: string;
+          payload?: Json;
+          row_count?: number;
+        };
+        Relationships: [];
+      };
       app_settings: {
         Row: {
           address: string | null;
@@ -1347,6 +1377,22 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      create_admin_backup: {
+        Args: { _label?: string };
+        Returns: string;
+      };
+      restore_admin_backup: {
+        Args: { _backup_id: string; _confirmation: string };
+        Returns: Json;
+      };
+      restore_admin_payload: {
+        Args: { _payload: Json; _confirmation: string };
+        Returns: Json;
+      };
+      reset_admin_data: {
+        Args: { _scope: string; _confirmation: string };
+        Returns: Json;
+      };
       add_manual_income: {
         Args: {
           _amount: number;

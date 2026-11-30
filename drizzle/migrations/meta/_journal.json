@@ -218,6 +218,13 @@
       "when": 1794441600000,
       "tag": "0030_third_party_partner_financing",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1794528000000,
+      "tag": "0031_admin_backup_restore_reset",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,9 @@
 import { logoSrc } from "@/lib/brand";
 import { createFileRoute } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { DatabaseBackup, Download, RotateCcw, Trash2, Upload } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/BranchPicker";
 import { useMe, useSettings } from "@/lib/erp";
@@ -13,6 +14,32 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 export const Route = createFileRoute("/_authenticated/settings")({
   head: () => ({
@@ -77,9 +104,160 @@ function SettingsPage() {
   }
 
   const canEdit = !!me?.canWriteHq;
+  const [backupLabel, setBackupLabel] = useState("Full backup");
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const [pendingUpload, setPendingUpload] = useState<Record<string, unknown> | null>(null);
+  const [restoreText, setRestoreText] = useState("");
+  const [historyRestoreId, setHistoryRestoreId] = useState("");
+  const [historyRestoreText, setHistoryRestoreText] = useState("");
+  const [resetScope, setResetScope] = useState("operational");
+  const [resetText, setResetText] = useState("");
+  const [resetting, setResetting] = useState(false);
+
+  const { data: backups = [], isLoading: backupsLoading } = useQuery({
+    queryKey: ["admin-backups"],
+    enabled: canEdit,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("admin_backups")
+        .select("id,label,row_count,checksum,created_by,created_at")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  function downloadPayload(payload: unknown, label: string) {
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `salesnstock-backup-${new Date().toISOString().replace(/[:.]/g, "-")}-${label
+      .replace(/[^a-z0-9]+/gi, "-")
+      .toLowerCase()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+
+  async function createBackup(download = true) {
+    setCreatingBackup(true);
+    try {
+      const { data: backupId, error } = await supabase.rpc("create_admin_backup", {
+        _label: backupLabel.trim() || "Full backup",
+      });
+      if (error) throw error;
+      if (!backupId) throw new Error("Backup was not created");
+
+      const { data: backup, error: readError } = await supabase
+        .from("admin_backups")
+        .select("payload,label")
+        .eq("id", backupId)
+        .single();
+      if (readError) throw readError;
+      if (download && backup) downloadPayload(backup.payload, backup.label);
+
+      toast.success(`Backup created — ${backup?.label ?? backupLabel}`);
+      qc.invalidateQueries({ queryKey: ["admin-backups"] });
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setCreatingBackup(false);
+    }
+  }
+
+  async function readUpload(file: File | undefined) {
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown;
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        (parsed as { format?: unknown }).format !== "salesnstock-full-backup-v1"
+      ) {
+        throw new Error("This is not a valid SalesnStock full backup");
+      }
+      setPendingUpload(parsed as Record<string, unknown>);
+      setRestoreText("");
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+
+  async function restoreUpload() {
+    if (!pendingUpload) return;
+    try {
+      const { error } = await supabase.rpc("restore_admin_payload", {
+        _payload: pendingUpload as never,
+        _confirmation: restoreText,
+      });
+      if (error) throw error;
+      toast.success("Backup restored successfully");
+      setPendingUpload(null);
+      setRestoreText("");
+      await qc.cancelQueries();
+      qc.clear();
+      window.location.reload();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+
+  async function restoreHistory() {
+    if (!historyRestoreId) return;
+    try {
+      const { error } = await supabase.rpc("restore_admin_backup", {
+        _backup_id: historyRestoreId,
+        _confirmation: historyRestoreText,
+      });
+      if (error) throw error;
+      toast.success("Backup restored successfully");
+      setHistoryRestoreId("");
+      setHistoryRestoreText("");
+      await qc.cancelQueries();
+      qc.clear();
+      window.location.reload();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+
+  async function deleteBackup(id: string) {
+    if (!window.confirm("Delete this backup record? A downloaded copy is not removed.")) return;
+    const { error } = await supabase.from("admin_backups").delete().eq("id", id);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Backup record deleted");
+    qc.invalidateQueries({ queryKey: ["admin-backups"] });
+  }
+
+  async function resetData() {
+    setResetting(true);
+    try {
+      const { error } = await supabase.rpc("reset_admin_data", {
+        _scope: resetScope,
+        _confirmation: resetText,
+      });
+      if (error) throw error;
+      toast.success("Data reset completed");
+      setResetText("");
+      await qc.cancelQueries();
+      qc.clear();
+      window.location.reload();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setResetting(false);
+    }
+  }
   return (
     <HqOnly>
-      <div className="max-w-2xl">
+      <div className="max-w-5xl space-y-6">
         <PageHeader title={t("Settings")} />
         <Card className="space-y-4 p-6">
           {fields.map(([k, l]) => (
@@ -109,6 +287,280 @@ function SettingsPage() {
           </div>
           {canEdit && <Button onClick={save}>{t("Save")}</Button>}
         </Card>
+
+        {canEdit && (
+          <>
+            <Card className="space-y-5 p-6">
+              <div className="flex items-start gap-3">
+                <DatabaseBackup className="mt-0.5 h-5 w-5 text-primary" />
+                <div>
+                  <h2 className="font-semibold">360° Backup & Restore</h2>
+                  <p className="text-sm text-muted-foreground">
+                    Creates a complete JSON snapshot of settings, branches, users, inventory, sales,
+                    purchases, transfers, finance, payroll, accounts and audit history. Keep the
+                    downloaded file in a secure location.
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto]">
+                <div className="space-y-1">
+                  <Label htmlFor="backup-label">Backup name</Label>
+                  <Input
+                    id="backup-label"
+                    value={backupLabel}
+                    onChange={(e) => setBackupLabel(e.target.value)}
+                  />
+                </div>
+                <Button
+                  className="sm:mt-6"
+                  onClick={() => void createBackup(true)}
+                  disabled={creatingBackup}
+                >
+                  <Download className="mr-2 h-4 w-4" />
+                  {creatingBackup ? "Creating…" : "Create & download"}
+                </Button>
+                <Button
+                  className="sm:mt-6"
+                  variant="outline"
+                  onClick={() => void createBackup(false)}
+                  disabled={creatingBackup}
+                >
+                  Save only
+                </Button>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="backup-upload">Restore from a downloaded JSON backup</Label>
+                <Input
+                  id="backup-upload"
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => void readUpload(e.target.files?.[0])}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Restore replaces public application data after checksum and format validation.
+                  Authentication accounts and password credentials are not deleted.
+                </p>
+              </div>
+
+              <AlertDialog
+                open={!!pendingUpload}
+                onOpenChange={(open) => {
+                  if (!open) {
+                    setPendingUpload(null);
+                    setRestoreText("");
+                  }
+                }}
+              >
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Restore the complete backup?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This will replace branches, stock, sales, purchases, accounts, payroll,
+                      expenses and audit data with the uploaded snapshot. Download a fresh backup
+                      first. Type <strong>RESTORE</strong> to continue.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <Input
+                    value={restoreText}
+                    onChange={(e) => setRestoreText(e.target.value)}
+                    placeholder="RESTORE"
+                    aria-label="Restore confirmation"
+                  />
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      disabled={restoreText !== "RESTORE"}
+                      onClick={() => void restoreUpload()}
+                    >
+                      <Upload className="mr-2 h-4 w-4" />
+                      Restore backup
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </Card>
+
+            <Card>
+              <div className="border-b p-5">
+                <h2 className="font-semibold">Saved backup history</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Maximum 50 most recent server-side snapshots. Download important backups offline.
+                </p>
+              </div>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Created</TableHead>
+                    <TableHead>Name</TableHead>
+                    <TableHead className="text-right">Rows</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {backups.map((b) => (
+                    <TableRow key={b.id}>
+                      <TableCell className="whitespace-nowrap text-xs">
+                        {new Date(b.created_at).toLocaleString()}
+                      </TableCell>
+                      <TableCell>{b.label}</TableCell>
+                      <TableCell className="text-right tabular">{b.row_count}</TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setHistoryRestoreId(b.id)}
+                          >
+                            <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                            Restore
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Delete backup ${b.label}`}
+                            onClick={() => void deleteBackup(b.id)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {backupsLoading && (
+                    <TableRow>
+                      <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
+                        Loading backups…
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {!backupsLoading && backups.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
+                        No server-side backup history.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </Card>
+
+            <AlertDialog
+              open={!!historyRestoreId}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setHistoryRestoreId("");
+                  setHistoryRestoreText("");
+                }
+              }}
+            >
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Restore this saved snapshot?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    The full application database data will be replaced by this snapshot. Type{" "}
+                    <strong>RESTORE</strong> to confirm.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <Input
+                  value={historyRestoreText}
+                  onChange={(e) => setHistoryRestoreText(e.target.value)}
+                  placeholder="RESTORE"
+                  aria-label="Saved backup restore confirmation"
+                />
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction
+                    disabled={historyRestoreText !== "RESTORE"}
+                    onClick={() => void restoreHistory()}
+                  >
+                    Restore snapshot
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+
+            <Card className="border-destructive/40 space-y-4 p-6">
+              <div>
+                <h2 className="font-semibold text-destructive">Permanent Data Reset</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Choose the reset scope carefully. Reset actions are audited and cannot be undone
+                  unless a backup is restored.
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label>Reset scope</Label>
+                  <Select value={resetScope} onValueChange={setResetScope}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="operational">Operational reset</SelectItem>
+                      <SelectItem value="master">Master + operational reset</SelectItem>
+                      <SelectItem value="factory">Factory reset</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="rounded-md border p-3 text-sm">
+                {resetScope === "operational" && (
+                  <>
+                    Clears sales, purchases, stock, transfers, expenses, finance, payroll,
+                    transactions and customer records. Preserves users, branches, products,
+                    suppliers and finance partners.
+                  </>
+                )}
+                {resetScope === "master" && (
+                  <>
+                    Clears all operational data plus branches, products, suppliers, partners,
+                    employees and customers. Preserves app settings and administrator accounts.
+                  </>
+                )}
+                {resetScope === "factory" && (
+                  <>
+                    Clears all application data, removes other public profiles and roles, resets
+                    branding to defaults and keeps only the current administrator as Super Admin.
+                    Authentication accounts themselves are not deleted.
+                  </>
+                )}
+              </div>
+
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="destructive" disabled={resetting}>
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    Reset {resetScope} data
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Permanently reset {resetScope} data?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Create and download a backup before continuing. Type{" "}
+                      <strong>{resetScope.toUpperCase()}</strong> to confirm.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <Input
+                    value={resetText}
+                    onChange={(e) => setResetText(e.target.value)}
+                    placeholder={resetScope.toUpperCase()}
+                    aria-label="Reset confirmation"
+                  />
+                  <AlertDialogFooter>
+                    <AlertDialogCancel onClick={() => setResetText("")}>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      disabled={resetText !== resetScope.toUpperCase() || resetting}
+                      onClick={() => void resetData()}
+                    >
+                      Reset permanently
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </Card>
+          </>
+        )}
       </div>
     </HqOnly>
   );
