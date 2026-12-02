@@ -281,6 +281,13 @@
       "when": 1796035300000,
       "tag": "0039_fix_due_reminder_claim",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796228970285,
+      "tag": "0042_staff_product_brand_restriction",
+      "breakpoints": true
     }
   ]
 }

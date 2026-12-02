@@ -307,6 +307,8 @@ function Inventory() {
               me.roles.some((role) => ["branch_manager", "sales", "accountant"].includes(role))
             }
             staffProductCreationEnabled={settings?.allow_staff_product_creation}
+            isHq={!!me?.isHq}
+            branchBrand={branches.find((b) => b.id === branch)?.brand ?? null}
           />
         </TabsContent>
       </Tabs>
@@ -321,6 +323,8 @@ function ProductsTab({
   canManage,
   canRequestStaffProductCreation,
   staffProductCreationEnabled,
+  isHq,
+  branchBrand,
 }: {
   branchId: string;
   branches: { id: string; name: string }[];
@@ -328,11 +332,17 @@ function ProductsTab({
   canManage: boolean;
   canRequestStaffProductCreation: boolean;
   staffProductCreationEnabled: boolean | undefined;
+  isHq: boolean;
+  branchBrand: string | null;
 }) {
   const { t } = useT();
   const { data: products = [] } = useProducts();
   const qc = useQueryClient();
   const canCreateForBranch = !!branchId && branchId !== "all";
+  // Non-HQ users are locked to their own branch (BranchPicker) and may only add
+  // products of that branch's brand. HQ keeps free choice of brand.
+  const brandLocked = !isHq && canCreateForBranch && !!branchBrand;
+  const brandMissing = !isHq && canCreateForBranch && !branchBrand;
   const [adding, setAdding] = useState(false);
   const [f, setF] = useState({
     brand: "",
@@ -344,6 +354,8 @@ function ProductsTab({
     min_stock: "",
     warranty_months: "0",
   });
+  // Brand actually submitted: the branch's own brand when locked, else the typed value.
+  const effectiveBrand = brandLocked ? (branchBrand ?? "") : f.brand.trim();
   const [editing, setEditing] = useState<{
     id: string;
     brand: string;
@@ -360,7 +372,11 @@ function ProductsTab({
       toast.error(t("Choose a branch before adding a product"));
       return;
     }
-    const brand = f.brand.trim();
+    if (brandMissing) {
+      toast.error(t("Your branch has no brand assigned. Ask an admin to set it."));
+      return;
+    }
+    const brand = effectiveBrand;
     const model = f.model.trim();
     if (!brand || !model) {
       toast.error("Brand and model are required");
@@ -514,6 +530,16 @@ function ProductsTab({
               {t("Choose a branch above to add a product for that branch.")}
             </p>
           )}
+          {brandLocked && (
+            <p className="w-full text-sm text-muted-foreground">
+              {t("Brand is fixed to your branch's brand.")}
+            </p>
+          )}
+          {brandMissing && (
+            <p className="w-full text-sm text-muted-foreground">
+              {t("Your branch has no brand assigned. Ask an admin to set it.")}
+            </p>
+          )}
           {(
             ["brand", "model", "variant", "purchase_price", "sale_price", "min_stock"] as const
           ).map((k) => (
@@ -527,7 +553,8 @@ function ProductsTab({
                 type={k.includes("price") || k === "min_stock" ? "number" : "text"}
                 min={k.includes("price") || k === "min_stock" ? 0 : undefined}
                 step={k.includes("price") ? "0.01" : k === "min_stock" ? "1" : undefined}
-                value={f[k]}
+                value={k === "brand" && brandLocked ? (branchBrand ?? "") : f[k]}
+                disabled={k === "brand" && brandLocked}
                 onChange={(e) => setF({ ...f, [k]: e.target.value })}
               />
             </div>
@@ -563,9 +590,10 @@ function ProductsTab({
             onClick={add}
             disabled={
               adding ||
-              !f.brand.trim() ||
+              !effectiveBrand ||
               !f.model.trim() ||
               !canCreateForBranch ||
+              brandMissing ||
               !f.purchase_price.trim() ||
               !f.sale_price.trim() ||
               !Number.isFinite(Number(f.purchase_price)) ||
