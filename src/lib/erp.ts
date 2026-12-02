@@ -133,6 +133,23 @@ export function isHqUser(roles: string[], branchId: string | null) {
   );
 }
 
+/**
+ * A branch manager whose own branch is the dealer house. Dealer-house
+ * managers handle every brand, so they are not locked to one branch or brand
+ * the way showroom managers are (see migration 0043).
+ */
+export function isDealerHouseManager(
+  roles: string[],
+  branchId: string | null,
+  branches: { id: string; is_dealer_house?: boolean | null }[],
+): boolean {
+  return (
+    roles.includes("branch_manager") &&
+    !!branchId &&
+    branches.some((b) => b.id === branchId && !!b.is_dealer_house)
+  );
+}
+
 export type Me = {
   id: string;
   email: string | null;
