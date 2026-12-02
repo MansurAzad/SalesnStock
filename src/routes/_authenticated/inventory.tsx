@@ -36,6 +36,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { parseWarrantyMonths } from "@/lib/service-workflow";
+import { findBranchForBrand, variantOptions } from "@/lib/productForm";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchAllPages } from "@/lib/paginated-query";
 
@@ -291,6 +292,7 @@ function Inventory() {
           <ProductsTab
             branchId={branch}
             branches={branches}
+            onSelectBranch={setBranch}
             canAdd={
               !!me &&
               (me.canWriteHq ||
@@ -319,6 +321,7 @@ function Inventory() {
 function ProductsTab({
   branchId,
   branches,
+  onSelectBranch,
   canAdd,
   canManage,
   canRequestStaffProductCreation,
@@ -327,7 +330,8 @@ function ProductsTab({
   branchBrand,
 }: {
   branchId: string;
-  branches: { id: string; name: string }[];
+  branches: { id: string; name: string; brand: string | null }[];
+  onSelectBranch: (id: string) => void;
   canAdd: boolean;
   canManage: boolean;
   canRequestStaffProductCreation: boolean;
@@ -344,6 +348,7 @@ function ProductsTab({
   const brandLocked = !isHq && canCreateForBranch && !!branchBrand;
   const brandMissing = !isHq && canCreateForBranch && !branchBrand;
   const [adding, setAdding] = useState(false);
+  const [variantOther, setVariantOther] = useState(false);
   const [f, setF] = useState({
     brand: "",
     model: "",
@@ -351,11 +356,18 @@ function ProductsTab({
     kind: "phone",
     purchase_price: "",
     sale_price: "",
-    min_stock: "",
+    min_stock: "3",
     warranty_months: "12",
   });
   // Brand actually submitted: the branch's own brand when locked, else the typed value.
   const effectiveBrand = brandLocked ? (branchBrand ?? "") : f.brand.trim();
+  // Typing a brand selects the branch that carries it. HQ only in practice —
+  // the brand field is locked for branch users and their branch is already forced.
+  function handleBrandChange(v: string) {
+    setF({ ...f, brand: v });
+    const match = findBranchForBrand(branches, v);
+    if (match && match.id !== branchId) onSelectBranch(match.id);
+  }
   const [editing, setEditing] = useState<{
     id: string;
     brand: string;
@@ -427,9 +439,10 @@ function ProductsTab({
         kind: "phone",
         purchase_price: "",
         sale_price: "",
-        min_stock: "",
+        min_stock: "3",
         warranty_months: "12",
       });
+      setVariantOther(false);
       qc.invalidateQueries({ queryKey: ["products"] });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -540,9 +553,7 @@ function ProductsTab({
               {t("Your branch has no brand assigned. Ask an admin to set it.")}
             </p>
           )}
-          {(
-            ["brand", "model", "variant", "purchase_price", "sale_price", "min_stock"] as const
-          ).map((k) => (
+          {(["brand", "model", "purchase_price", "sale_price", "min_stock"] as const).map((k) => (
             <div key={k} className="space-y-1">
               <Label className="text-xs capitalize">
                 {k === "min_stock" ? "Reorder at" : k.replace("_", " ")}
@@ -555,10 +566,49 @@ function ProductsTab({
                 step={k.includes("price") ? "0.01" : k === "min_stock" ? "1" : undefined}
                 value={k === "brand" && brandLocked ? (branchBrand ?? "") : f[k]}
                 disabled={k === "brand" && brandLocked}
-                onChange={(e) => setF({ ...f, [k]: e.target.value })}
+                onChange={(e) =>
+                  k === "brand"
+                    ? handleBrandChange(e.target.value)
+                    : setF({ ...f, [k]: e.target.value })
+                }
               />
             </div>
           ))}
+          <div className="space-y-1">
+            <Label className="text-xs">{t("Variant")}</Label>
+            <Select
+              value={variantOther ? "__other__" : f.variant}
+              onValueChange={(v) => {
+                if (v === "__other__") {
+                  setVariantOther(true);
+                  setF({ ...f, variant: "" });
+                } else {
+                  setVariantOther(false);
+                  setF({ ...f, variant: v });
+                }
+              }}
+            >
+              <SelectTrigger className="w-36">
+                <SelectValue placeholder={t("Select variant")} />
+              </SelectTrigger>
+              <SelectContent>
+                {variantOptions(products.map((p) => p.variant)).map((v) => (
+                  <SelectItem key={v} value={v}>
+                    {v}
+                  </SelectItem>
+                ))}
+                <SelectItem value="__other__">{t("Other…")}</SelectItem>
+              </SelectContent>
+            </Select>
+            {variantOther && (
+              <Input
+                className="w-36"
+                placeholder={t("Type variant")}
+                value={f.variant}
+                onChange={(e) => setF({ ...f, variant: e.target.value })}
+              />
+            )}
+          </div>
           <div className="space-y-1">
             <Label className="text-xs">{t("Warranty months")}</Label>
             <Input
