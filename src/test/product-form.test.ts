@@ -1,5 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { findBranchForBrand, PRODUCT_VARIANTS, variantOptions } from "@/lib/productForm";
+import {
+  findBranchForBrand,
+  PRODUCT_VARIANTS,
+  toEnglishDigits,
+  variantOptions,
+} from "@/lib/productForm";
+
+describe("toEnglishDigits", () => {
+  it("converts Bengali digits to English digits", () => {
+    expect(toEnglishDigits("১৫০০০")).toBe("15000");
+    expect(toEnglishDigits("১২")).toBe("12");
+    expect(toEnglishDigits("৩")).toBe("3");
+  });
+
+  it("leaves English digits and other text unchanged", () => {
+    expect(toEnglishDigits("15000")).toBe("15000");
+    expect(toEnglishDigits("")).toBe("");
+    expect(toEnglishDigits("8/128")).toBe("8/128");
+  });
+
+  it("converts mixed Bengali and English digits", () => {
+    expect(toEnglishDigits("১2৩")).toBe("123");
+  });
+});
 
 const branches = [
   { id: "hq", brand: null },

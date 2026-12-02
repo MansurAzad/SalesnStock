@@ -26,7 +26,9 @@ export function nextServiceStatuses(status: string): readonly ServiceStatus[] {
     : [];
 }
 
+import { toEnglishDigits } from "@/lib/productForm";
+
 export function parseWarrantyMonths(value: string): number | null {
-  const months = Number(value);
+  const months = Number(toEnglishDigits(value));
   return Number.isInteger(months) && months >= 0 && months <= 120 ? months : null;
 }
