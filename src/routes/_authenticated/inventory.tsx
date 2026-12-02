@@ -352,7 +352,7 @@ function ProductsTab({
     purchase_price: "",
     sale_price: "",
     min_stock: "",
-    warranty_months: "0",
+    warranty_months: "12",
   });
   // Brand actually submitted: the branch's own brand when locked, else the typed value.
   const effectiveBrand = brandLocked ? (branchBrand ?? "") : f.brand.trim();
@@ -428,7 +428,7 @@ function ProductsTab({
         purchase_price: "",
         sale_price: "",
         min_stock: "",
-        warranty_months: "0",
+        warranty_months: "12",
       });
       qc.invalidateQueries({ queryKey: ["products"] });
     } catch (error) {
