@@ -5,11 +5,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useBranches, useMe } from "@/lib/erp";
+import { isDealerHouseManager, useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { useEffect, useRef, type ReactNode } from "react";
 
-/** Branch selector. HQ users can choose any branch (or all); branch users are locked to theirs. */
+/** Branch selector. HQ users can choose any branch (or all); branch users are locked to theirs. Dealer-house managers can choose any branch too, defaulting to their own. */
 export function BranchPicker({
   value,
   onChange,
@@ -22,6 +22,7 @@ export function BranchPicker({
   const { data: me } = useMe();
   const { data: branches = [] } = useBranches();
   const { t } = useT();
+  const dealerHouseManager = isDealerHouseManager(me?.roles ?? [], me?.branch_id ?? null, branches);
 
   // Keep the latest callback in a ref: callers often pass an inline arrow, and putting it in
   // the effect deps would re-run the effect on every render (wiping page-level state).
@@ -36,11 +37,17 @@ export function BranchPicker({
       if (!value) onChangeRef.current(allowAll ? "all" : (branches[0]?.id ?? ""));
       return;
     }
+    if (dealerHouseManager) {
+      // Dealer-house managers visit every branch: default to their own branch,
+      // but the picker stays enabled so they can switch.
+      if (!value && me.branch_id) onChangeRef.current(me.branch_id);
+      return;
+    }
     if (me.branch_id && value !== me.branch_id) onChangeRef.current(me.branch_id);
-  }, [me, branches, value, allowAll]);
+  }, [me, branches, value, allowAll, dealerHouseManager]);
 
   const noBranch = !!me && !me.isHq && !me.branch_id;
-  const disabled = !!me && !me.isHq;
+  const disabled = !!me && !me.isHq && !dealerHouseManager;
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger className="w-64 bg-card">

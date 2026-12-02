@@ -302,6 +302,13 @@
       "when": 1796228970285,
       "tag": "0042_staff_product_brand_restriction",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796240215377,
+      "tag": "0043_dealer_house_manager_all_branches",
+      "breakpoints": true
     }
   ]
 }

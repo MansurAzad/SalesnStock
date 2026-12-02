@@ -5,7 +5,15 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ScanButton } from "@/components/BarcodeScanner";
-import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
+import {
+  isDealerHouseManager,
+  productLabel,
+  taka,
+  useBranches,
+  useMe,
+  useProducts,
+  useSettings,
+} from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -82,6 +90,7 @@ function Inventory() {
   const [status, setStatus] = useState<InventoryStatusFilter>(search.status ?? "in_stock");
   const [q, setQ] = useState(search.q ?? "");
   const { data: branches = [] } = useBranches();
+  const dealerHouseManager = isDealerHouseManager(me?.roles ?? [], me?.branch_id ?? null, branches);
   useEffect(() => {
     setBranch(search.branch ?? "");
     setStatus(search.status ?? "in_stock");
@@ -310,6 +319,7 @@ function Inventory() {
             }
             staffProductCreationEnabled={settings?.allow_staff_product_creation}
             isHq={!!me?.isHq}
+            dealerHouseManager={dealerHouseManager}
             branchBrand={branches.find((b) => b.id === branch)?.brand ?? null}
           />
         </TabsContent>
@@ -327,6 +337,7 @@ function ProductsTab({
   canRequestStaffProductCreation,
   staffProductCreationEnabled,
   isHq,
+  dealerHouseManager,
   branchBrand,
 }: {
   branchId: string;
@@ -337,6 +348,7 @@ function ProductsTab({
   canRequestStaffProductCreation: boolean;
   staffProductCreationEnabled: boolean | undefined;
   isHq: boolean;
+  dealerHouseManager: boolean;
   branchBrand: string | null;
 }) {
   const { t } = useT();
@@ -345,8 +357,10 @@ function ProductsTab({
   const canCreateForBranch = !!branchId && branchId !== "all";
   // Non-HQ users are locked to their own branch (BranchPicker) and may only add
   // products of that branch's brand. HQ keeps free choice of brand.
-  const brandLocked = !isHq && canCreateForBranch && !!branchBrand;
-  const brandMissing = !isHq && canCreateForBranch && !branchBrand;
+  // Dealer-house managers handle every brand, so the brand is never locked
+  // or missing for them — their home branch legitimately has no brand.
+  const brandLocked = !isHq && !dealerHouseManager && canCreateForBranch && !!branchBrand;
+  const brandMissing = !isHq && !dealerHouseManager && canCreateForBranch && !branchBrand;
   const [adding, setAdding] = useState(false);
   const [variantOther, setVariantOther] = useState(false);
   const [f, setF] = useState({
@@ -361,10 +375,12 @@ function ProductsTab({
   });
   // Brand actually submitted: the branch's own brand when locked, else the typed value.
   const effectiveBrand = brandLocked ? (branchBrand ?? "") : f.brand.trim();
-  // Typing a brand selects the branch that carries it. HQ only in practice —
-  // the brand field is locked for branch users and their branch is already forced.
+  // Typing a brand selects the branch that carries it. HQ only — the brand
+  // field is locked for showroom users, and dealer-house managers pick their
+  // branch explicitly (their home branch carries every brand).
   function handleBrandChange(v: string) {
     setF({ ...f, brand: v });
+    if (!isHq) return;
     const match = findBranchForBrand(branches, v);
     if (match && match.id !== branchId) onSelectBranch(match.id);
   }
@@ -546,6 +562,11 @@ function ProductsTab({
           {brandLocked && (
             <p className="w-full text-sm text-muted-foreground">
               {t("Brand is fixed to your branch's brand.")}
+            </p>
+          )}
+          {dealerHouseManager && (
+            <p className="w-full text-sm text-muted-foreground">
+              {t("You manage the dealer house — you can add products for any brand.")}
             </p>
           )}
           {brandMissing && (
