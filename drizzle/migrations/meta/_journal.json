@@ -281,6 +281,20 @@
       "when": 1796035300000,
       "tag": "0039_fix_due_reminder_claim",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796225938724,
+      "tag": "0040_partner_sale_return_finance_reversal",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796225939724,
+      "tag": "0041_warranty_default_12",
+      "breakpoints": true
     }
   ]
 }

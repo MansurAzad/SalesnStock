@@ -342,7 +342,7 @@ function ProductsTab({
     purchase_price: "",
     sale_price: "",
     min_stock: "",
-    warranty_months: "0",
+    warranty_months: "12",
   });
   const [editing, setEditing] = useState<{
     id: string;
@@ -412,7 +412,7 @@ function ProductsTab({
         purchase_price: "",
         sale_price: "",
         min_stock: "",
-        warranty_months: "0",
+        warranty_months: "12",
       });
       qc.invalidateQueries({ queryKey: ["products"] });
     } catch (error) {

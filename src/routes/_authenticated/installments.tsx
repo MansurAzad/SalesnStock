@@ -25,7 +25,7 @@ function PartnerFinancingNotice() {
         </p>
         <p className="text-sm text-muted-foreground">
           {t(
-            "Older in-house installment schedules remain on customer profiles. Collect them only when they belong to an active legacy showroom-financed agreement. Use Finance to review and settle partner receivables.",
+            "Older in-house installment schedules remain visible on customer profiles for reference only. Showroom collection is disabled — installments are collected directly by the finance partner. Use Finance to review and settle partner receivables.",
           )}
         </p>
         <div className="flex flex-wrap gap-2">

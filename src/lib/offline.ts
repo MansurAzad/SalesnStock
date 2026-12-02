@@ -4,10 +4,16 @@ import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 
 /**
- * Offline outbox: sales, kisti collections and expenses made without internet are
- * stored on this device and sent to the server (apply_offline_op) when online.
+ * Offline outbox: sales and expenses made without internet are stored on this
+ * device and sent to the server (apply_offline_op) when online.
  * The server applies each op once (client_ref) and records clashes as "conflict"
  * — first sync wins.
+ *
+ * Kisti collections are no longer queued: showroom collection is disabled and
+ * installments are collected directly by the finance partner. The "kisti" kind
+ * is kept only so ops queued before that change still load, restore and replay
+ * — the server rejects them (pay_installment raises), so they land as conflicts
+ * instead of being silently dropped.
  *
  * Every entry carries the id of the user who made it, so a shared showroom device
  * never books one cashier's sale under another cashier's name, and signing out
