@@ -21,8 +21,6 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { localToday } from "@/lib/date";
-import { COLLECTION_METHODS, methodLabel } from "@/lib/payment-methods";
-import { enqueue, isNetworkError } from "@/lib/offline";
 
 export const Route = createFileRoute("/_authenticated/customers_/$customerId")({
   head: () => ({ meta: [{ title: "Customer — Dealer ERP" }] }),
@@ -37,11 +35,6 @@ function CustomerDetail() {
   const { data: branches = [] } = useBranches();
   const [notes, setNotes] = useState<string | null>(null);
   const [savingNotes, setSavingNotes] = useState(false);
-  const [collectAmounts, setCollectAmounts] = useState<Record<string, string>>({});
-  // The day book splits the drawer from the wallet, so a collection has to say
-  // which one the money arrived in.
-  const [collectMethods, setCollectMethods] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
   const [reminderChannel, setReminderChannel] = useState<string | null>(null);
   const [smsConsent, setSmsConsent] = useState<boolean | null>(null);
   const [telegramConsent, setTelegramConsent] = useState<boolean | null>(null);
@@ -189,49 +182,6 @@ function CustomerDetail() {
     (me.canWriteHq ||
       (me.branch_id === customer.branch_id &&
         me.roles.some((r) => ["branch_manager", "sales", "accountant"].includes(r))));
-
-  async function collect(installmentId: string, amount: number, method: string) {
-    if (!(amount > 0)) {
-      toast.error("Enter an amount greater than zero");
-      return;
-    }
-    if (busy) return;
-    setBusy(true);
-    const offline = async () => {
-      await enqueue(
-        "kisti",
-        { inst: installmentId, amount, method },
-        `Kisti ${taka(amount)}`,
-        me?.id,
-      );
-      toast.success("Offline — collection saved and will sync when internet returns");
-    };
-    try {
-      if (!navigator.onLine) {
-        await offline();
-        return;
-      }
-      const { error: e } = await supabase.rpc("pay_installment", {
-        _inst: installmentId,
-        _amount: amount,
-        _method: method,
-      });
-      if (e && isNetworkError(e)) {
-        await offline();
-        return;
-      }
-      if (e) {
-        toast.error(e.message);
-        return;
-      }
-      toast.success(`${taka(amount)} collected`);
-      setCollectAmounts((prev) => ({ ...prev, [installmentId]: "" }));
-      qc.invalidateQueries({ queryKey: ["customer", customerId] });
-      qc.invalidateQueries({ queryKey: ["installments"] });
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function saveNotes() {
     if (!customer) return;
@@ -451,7 +401,13 @@ function CustomerDetail() {
       </Card>
 
       <Card>
-        <div className="border-b p-4 font-semibold">Kisti schedule</div>
+        <div className="border-b p-4">
+          <div className="font-semibold">Kisti schedule</div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Showroom collection is disabled — installments are collected directly by the finance
+            partner. This schedule is shown for reference only.
+          </p>
+        </div>
         <Table>
           <TableHeader>
             <TableRow>
@@ -497,60 +453,6 @@ function CustomerDetail() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-2">
-                        {due > 0 && !i.cancelled && canEdit && (
-                          <>
-                            <select
-                              aria-label={`How kisti ${i.seq} was paid`}
-                              className="h-8 w-24 rounded-md border bg-background px-1 text-sm"
-                              value={collectMethods[i.id] ?? "cash"}
-                              onChange={(e) =>
-                                setCollectMethods((prev) => ({ ...prev, [i.id]: e.target.value }))
-                              }
-                            >
-                              {COLLECTION_METHODS.map((m) => (
-                                <option key={m} value={m}>
-                                  {methodLabel(m)}
-                                </option>
-                              ))}
-                            </select>
-                            <Input
-                              type="number"
-                              className="h-8 w-24"
-                              aria-label={`Amount to collect for kisti ${i.seq}`}
-                              placeholder={String(due)}
-                              value={collectAmounts[i.id] ?? ""}
-                              onChange={(e) =>
-                                setCollectAmounts((prev) => ({
-                                  ...prev,
-                                  [i.id]: e.target.value,
-                                }))
-                              }
-                            />
-                            <Button
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => {
-                                const raw = collectAmounts[i.id];
-                                // An empty box means "collect the full due"; a typed
-                                // value has to be a real amount, so 0 can never become
-                                // a full collection.
-                                const typed =
-                                  raw === undefined || raw.trim() === "" ? due : Number(raw);
-                                if (!Number.isFinite(typed) || typed <= 0) {
-                                  toast.error("Enter an amount greater than zero");
-                                  return;
-                                }
-                                void collect(
-                                  i.id,
-                                  Math.min(typed, due),
-                                  collectMethods[i.id] ?? "cash",
-                                );
-                              }}
-                            >
-                              {t("Pay")}
-                            </Button>
-                          </>
-                        )}
                         <Link
                           to="/kisti-receipt/$installmentId"
                           params={{ installmentId: i.id }}
