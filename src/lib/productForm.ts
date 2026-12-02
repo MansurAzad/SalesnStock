@@ -44,6 +44,13 @@ export function variantOptions(known: (string | null | undefined)[]): string[] {
  * carries that brand. Returns null when there is no match, or when several
  * branches share the brand (ambiguous — the user must pick).
  */
+/** Bengali digits (০-৯) typed into a numeric field parse as NaN with Number(),
+ * so convert them to 0-9 before parsing. The typed value stays as the user
+ * wrote it; only the parse is normalised. */
+export function toEnglishDigits(value: string): string {
+  return value.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)));
+}
+
 export function findBranchForBrand(
   branches: { id: string; brand?: string | null }[],
   brand: string,

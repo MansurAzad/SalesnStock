@@ -44,7 +44,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { parseWarrantyMonths } from "@/lib/service-workflow";
-import { findBranchForBrand, variantOptions } from "@/lib/productForm";
+import { findBranchForBrand, toEnglishDigits, variantOptions } from "@/lib/productForm";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchAllPages } from "@/lib/paginated-query";
 
@@ -410,8 +410,9 @@ function ProductsTab({
       toast.error("Brand and model are required");
       return;
     }
-    const purchase_price = f.purchase_price.trim() === "" ? NaN : Number(f.purchase_price);
-    const sale_price = f.sale_price.trim() === "" ? NaN : Number(f.sale_price);
+    const purchase_price =
+      f.purchase_price.trim() === "" ? NaN : Number(toEnglishDigits(f.purchase_price));
+    const sale_price = f.sale_price.trim() === "" ? NaN : Number(toEnglishDigits(f.sale_price));
     const warranty_months = parseWarrantyMonths(f.warranty_months);
     if (!Number.isFinite(purchase_price) || purchase_price < 0) {
       toast.error("Enter a valid purchase price");
@@ -425,7 +426,7 @@ function ProductsTab({
       toast.error(t("Warranty months must be a whole number from 0 to 120"));
       return;
     }
-    const min_stock = f.min_stock.trim() === "" ? 0 : Number(f.min_stock);
+    const min_stock = f.min_stock.trim() === "" ? 0 : Number(toEnglishDigits(f.min_stock));
     if (!Number.isFinite(min_stock) || min_stock < 0) {
       toast.error("Reorder level must be zero or more");
       return;
@@ -470,9 +471,10 @@ function ProductsTab({
     if (!editing) return;
     const { id, ...fields } = editing;
     const purchase_price =
-      fields.purchase_price.trim() === "" ? NaN : Number(fields.purchase_price);
-    const sale_price = fields.sale_price.trim() === "" ? NaN : Number(fields.sale_price);
-    const min_stock = Number(fields.min_stock) || 0;
+      fields.purchase_price.trim() === "" ? NaN : Number(toEnglishDigits(fields.purchase_price));
+    const sale_price =
+      fields.sale_price.trim() === "" ? NaN : Number(toEnglishDigits(fields.sale_price));
+    const min_stock = Number(toEnglishDigits(fields.min_stock)) || 0;
     const warranty_months = parseWarrantyMonths(fields.warranty_months);
     if (!fields.brand.trim() || !fields.model.trim()) {
       toast.error("Brand and model are required");
