@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDealerHouseManager } from "@/lib/erp";
+import { defaultPickerBranch, isDealerHouseManager } from "@/lib/erp";
 
 const branches = [
   { id: "house", is_dealer_house: true },
@@ -38,5 +38,90 @@ describe("isDealerHouseManager", () => {
 
   it("is false when the branch id is unknown", () => {
     expect(isDealerHouseManager(["branch_manager"], "missing", branches)).toBe(false);
+  });
+});
+
+describe("defaultPickerBranch", () => {
+  const allBranches = [{ id: "house" }, { id: "vivo" }, { id: "oppo" }];
+
+  it("HQ with defaultOwnBranch lands on their own branch", () => {
+    expect(
+      defaultPickerBranch({
+        isHq: true,
+        ownBranchId: "house",
+        branches: allBranches,
+        allowAll: true,
+        defaultOwnBranch: true,
+      }),
+    ).toBe("house");
+  });
+
+  it("HQ with defaultOwnBranch and no own branch lands on the first branch", () => {
+    expect(
+      defaultPickerBranch({
+        isHq: true,
+        ownBranchId: null,
+        branches: allBranches,
+        allowAll: true,
+        defaultOwnBranch: true,
+      }),
+    ).toBe("house");
+  });
+
+  it("HQ with defaultOwnBranch and no branches lands on empty", () => {
+    expect(
+      defaultPickerBranch({
+        isHq: true,
+        ownBranchId: null,
+        branches: [],
+        allowAll: true,
+        defaultOwnBranch: true,
+      }),
+    ).toBe("");
+  });
+
+  it("HQ without defaultOwnBranch still lands on all when allowed", () => {
+    expect(
+      defaultPickerBranch({
+        isHq: true,
+        ownBranchId: "house",
+        branches: allBranches,
+        allowAll: true,
+        defaultOwnBranch: false,
+      }),
+    ).toBe("all");
+  });
+
+  it("HQ without allowAll lands on the first branch", () => {
+    expect(
+      defaultPickerBranch({
+        isHq: true,
+        ownBranchId: "house",
+        branches: allBranches,
+        allowAll: false,
+        defaultOwnBranch: false,
+      }),
+    ).toBe("house");
+  });
+
+  it("non-HQ always lands on their own branch", () => {
+    expect(
+      defaultPickerBranch({
+        isHq: false,
+        ownBranchId: "vivo",
+        branches: allBranches,
+        allowAll: true,
+        defaultOwnBranch: false,
+      }),
+    ).toBe("vivo");
+    expect(
+      defaultPickerBranch({
+        isHq: false,
+        ownBranchId: null,
+        branches: allBranches,
+        allowAll: true,
+        defaultOwnBranch: false,
+      }),
+    ).toBe("");
   });
 });

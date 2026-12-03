@@ -1,10 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
+  brandAfterBranchChange,
   findBranchForBrand,
   PRODUCT_VARIANTS,
   toEnglishDigits,
   variantOptions,
 } from "@/lib/productForm";
+
+describe("brandAfterBranchChange", () => {
+  it("follows the picked branch's brand", () => {
+    expect(brandAfterBranchChange("", "Vivo")).toBe("Vivo");
+    expect(brandAfterBranchChange("Samsung", "OPPO")).toBe("OPPO");
+  });
+
+  it("leaves the typed brand alone when the branch has no brand", () => {
+    expect(brandAfterBranchChange("Samsung", null)).toBe("Samsung");
+    expect(brandAfterBranchChange("Samsung", "")).toBe("Samsung");
+    expect(brandAfterBranchChange("", null)).toBe("");
+  });
+});
 
 describe("toEnglishDigits", () => {
   it("converts Bengali digits to English digits", () => {

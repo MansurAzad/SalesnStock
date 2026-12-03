@@ -44,6 +44,15 @@ export function variantOptions(known: (string | null | undefined)[]): string[] {
  * carries that brand. Returns null when there is no match, or when several
  * branches share the brand (ambiguous — the user must pick).
  */
+/**
+ * When the picked branch changes, Brand follows the branch's brand so the
+ * user never retypes it. A branch without a brand (the dealer house) leaves
+ * the typed brand alone.
+ */
+export function brandAfterBranchChange(prevBrand: string, branchBrand: string | null): string {
+  return branchBrand?.trim() ? branchBrand : prevBrand;
+}
+
 /** Bengali digits (০-৯) typed into a numeric field parse as NaN with Number(),
  * so convert them to 0-9 before parsing. The typed value stays as the user
  * wrote it; only the parse is normalised. */

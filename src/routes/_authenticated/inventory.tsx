@@ -44,7 +44,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { parseWarrantyMonths } from "@/lib/service-workflow";
-import { findBranchForBrand, toEnglishDigits, variantOptions } from "@/lib/productForm";
+import {
+  brandAfterBranchChange,
+  findBranchForBrand,
+  toEnglishDigits,
+  variantOptions,
+} from "@/lib/productForm";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchAllPages } from "@/lib/paginated-query";
 
@@ -162,7 +167,7 @@ function Inventory() {
   return (
     <div>
       <PageHeader title={t("Inventory")}>
-        <BranchPicker value={branch} onChange={setBranch} allowAll />
+        <BranchPicker value={branch} onChange={setBranch} allowAll defaultOwnBranch />
         {me && (me.canWriteHq || (!!me.branch_id && me.roles.includes("branch_manager"))) && (
           <AddStock />
         )}
@@ -384,6 +389,13 @@ function ProductsTab({
     const match = findBranchForBrand(branches, v);
     if (match && match.id !== branchId) onSelectBranch(match.id);
   }
+  // Picking a branch fills Brand with that branch's brand, so nobody has
+  // to type the brand name for every product. The dealer house has no
+  // brand, so Brand stays as typed there; "all" leaves it alone too.
+  useEffect(() => {
+    if (branchId === "all") return;
+    setF((prev) => ({ ...prev, brand: brandAfterBranchChange(prev.brand, branchBrand) }));
+  }, [branchId, branchBrand]);
   const [editing, setEditing] = useState<{
     id: string;
     brand: string;
@@ -584,9 +596,10 @@ function ProductsTab({
               </Label>
               <Input
                 className="w-36"
-                type={k.includes("price") || k === "min_stock" ? "number" : "text"}
-                min={k.includes("price") || k === "min_stock" ? 0 : undefined}
-                step={k.includes("price") ? "0.01" : k === "min_stock" ? "1" : undefined}
+                type="text"
+                inputMode={
+                  k.includes("price") ? "decimal" : k === "min_stock" ? "numeric" : undefined
+                }
                 value={k === "brand" && brandLocked ? (branchBrand ?? "") : f[k]}
                 disabled={k === "brand" && brandLocked}
                 onChange={(e) =>
@@ -636,10 +649,8 @@ function ProductsTab({
             <Label className="text-xs">{t("Warranty months")}</Label>
             <Input
               className="w-36"
-              type="number"
-              min={0}
-              max={120}
-              step={1}
+              type="text"
+              inputMode="numeric"
               value={f.warranty_months}
               onChange={(e) => setF({ ...f, warranty_months: e.target.value })}
             />
@@ -669,12 +680,13 @@ function ProductsTab({
               brandMissing ||
               !f.purchase_price.trim() ||
               !f.sale_price.trim() ||
-              !Number.isFinite(Number(f.purchase_price)) ||
-              !Number.isFinite(Number(f.sale_price)) ||
-              Number(f.purchase_price) < 0 ||
-              Number(f.sale_price) <= 0 ||
+              !Number.isFinite(Number(toEnglishDigits(f.purchase_price))) ||
+              !Number.isFinite(Number(toEnglishDigits(f.sale_price))) ||
+              Number(toEnglishDigits(f.purchase_price)) < 0 ||
+              Number(toEnglishDigits(f.sale_price)) <= 0 ||
               (f.min_stock.trim() !== "" &&
-                (!Number.isFinite(Number(f.min_stock)) || Number(f.min_stock) < 0)) ||
+                (!Number.isFinite(Number(toEnglishDigits(f.min_stock))) ||
+                  Number(toEnglishDigits(f.min_stock)) < 0)) ||
               parseWarrantyMonths(f.warranty_months) === null
             }
           >
@@ -789,9 +801,14 @@ function ProductsTab({
                   {field === "min_stock" ? "Reorder at" : field.replace("_", " ")}
                 </Label>
                 <Input
-                  type={field.includes("price") || field === "min_stock" ? "number" : "text"}
-                  min={field.includes("price") || field === "min_stock" ? 0 : undefined}
-                  step={field.includes("price") ? "0.01" : undefined}
+                  type="text"
+                  inputMode={
+                    field.includes("price")
+                      ? "decimal"
+                      : field === "min_stock"
+                        ? "numeric"
+                        : undefined
+                  }
                   value={editing?.[field] ?? ""}
                   onChange={(e) =>
                     setEditing((current) =>
@@ -804,10 +821,8 @@ function ProductsTab({
             <div className="space-y-1">
               <Label className="text-xs">{t("Warranty months")}</Label>
               <Input
-                type="number"
-                min={0}
-                max={120}
-                step={1}
+                type="text"
+                inputMode="numeric"
                 value={editing?.warranty_months ?? ""}
                 onChange={(e) =>
                   setEditing((current) =>
@@ -841,8 +856,8 @@ function ProductsTab({
               disabled={
                 !editing?.brand.trim() ||
                 !editing.model.trim() ||
-                Number(editing.purchase_price) < 0 ||
-                Number(editing.sale_price) <= 0 ||
+                Number(toEnglishDigits(editing.purchase_price)) < 0 ||
+                Number(toEnglishDigits(editing.sale_price)) <= 0 ||
                 parseWarrantyMonths(editing.warranty_months) === null
               }
               onClick={saveProduct}

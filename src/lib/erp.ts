@@ -150,6 +150,30 @@ export function isDealerHouseManager(
   );
 }
 
+/**
+ * Which branch a picker selects when nothing is picked yet. HQ users used
+ * to land on "all" wherever allowAll was on, which left the product form
+ * unusable until a branch was picked by hand. With defaultOwnBranch, HQ
+ * lands on their own branch (or the first branch when they have none), so
+ * a branch name is selected and the form works immediately. Non-HQ users
+ * always land on their own branch.
+ */
+export function defaultPickerBranch(opts: {
+  isHq: boolean;
+  ownBranchId: string | null;
+  branches: { id: string }[];
+  allowAll: boolean;
+  defaultOwnBranch: boolean;
+}): string {
+  if (opts.isHq && opts.defaultOwnBranch) {
+    return opts.ownBranchId ?? opts.branches[0]?.id ?? "";
+  }
+  if (opts.isHq) {
+    return opts.allowAll ? "all" : (opts.branches[0]?.id ?? "");
+  }
+  return opts.ownBranchId ?? "";
+}
+
 export type Me = {
   id: string;
   email: string | null;
