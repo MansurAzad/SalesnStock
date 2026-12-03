@@ -5,19 +5,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { isDealerHouseManager, useBranches, useMe } from "@/lib/erp";
+import { defaultPickerBranch, isDealerHouseManager, useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { useEffect, useRef, type ReactNode } from "react";
 
-/** Branch selector. HQ users can choose any branch (or all); branch users are locked to theirs. Dealer-house managers can choose any branch too, defaulting to their own. */
+/** Branch selector. HQ users can choose any branch (or all); branch users are locked to theirs. Dealer-house managers can choose any branch too, defaulting to their own. With defaultOwnBranch, HQ users also land on their own branch (or the first branch) instead of "all", so a form that needs a branch works immediately. */
 export function BranchPicker({
   value,
   onChange,
   allowAll = false,
+  defaultOwnBranch = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   allowAll?: boolean;
+  defaultOwnBranch?: boolean;
 }) {
   const { data: me } = useMe();
   const { data: branches = [] } = useBranches();
@@ -34,7 +36,16 @@ export function BranchPicker({
   useEffect(() => {
     if (!me) return;
     if (me.isHq) {
-      if (!value) onChangeRef.current(allowAll ? "all" : (branches[0]?.id ?? ""));
+      if (!value)
+        onChangeRef.current(
+          defaultPickerBranch({
+            isHq: true,
+            ownBranchId: me.branch_id ?? null,
+            branches,
+            allowAll,
+            defaultOwnBranch,
+          }),
+        );
       return;
     }
     if (dealerHouseManager) {
@@ -44,7 +55,7 @@ export function BranchPicker({
       return;
     }
     if (me.branch_id && value !== me.branch_id) onChangeRef.current(me.branch_id);
-  }, [me, branches, value, allowAll, dealerHouseManager]);
+  }, [me, branches, value, allowAll, dealerHouseManager, defaultOwnBranch]);
 
   const noBranch = !!me && !me.isHq && !me.branch_id;
   const disabled = !!me && !me.isHq && !dealerHouseManager;
