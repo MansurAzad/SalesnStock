@@ -6,7 +6,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ScanButton } from "@/components/BarcodeScanner";
 import {
+  canAddProduct,
   isDealerHouseManager,
+  isDealerHouseUser,
   productLabel,
   taka,
   useBranches,
@@ -73,6 +75,7 @@ export const Route = createFileRoute("/_authenticated/inventory")({
     q: typeof search["q"] === "string" ? search["q"] : undefined,
     branch: typeof search["branch"] === "string" ? search["branch"] : undefined,
     status: isInventoryStatusFilter(search["status"]) ? search["status"] : undefined,
+    tab: search["tab"] === "products" ? "products" : undefined,
   }),
   component: Inventory,
 });
@@ -96,6 +99,7 @@ function Inventory() {
   const [q, setQ] = useState(search.q ?? "");
   const { data: branches = [] } = useBranches();
   const dealerHouseManager = isDealerHouseManager(me?.roles ?? [], me?.branch_id ?? null, branches);
+  const dealerHouseUser = isDealerHouseUser(me?.branch_id ?? null, branches);
   useEffect(() => {
     setBranch(search.branch ?? "");
     setStatus(search.status ?? "in_stock");
@@ -172,7 +176,7 @@ function Inventory() {
           <AddStock />
         )}
       </PageHeader>
-      <Tabs defaultValue="items">
+      <Tabs key={search.tab ?? "items"} defaultValue={search.tab ?? "items"}>
         <TabsList>
           <TabsTrigger value="items">IMEI</TabsTrigger>
           <TabsTrigger value="products">{t("Products")}</TabsTrigger>
@@ -309,22 +313,18 @@ function Inventory() {
             onSelectBranch={setBranch}
             canAdd={
               !!me &&
-              (me.canWriteHq ||
-                (!!settings?.allow_staff_product_creation &&
-                  !!me.branch_id &&
-                  me.roles.some((role) =>
-                    ["branch_manager", "sales", "accountant"].includes(role),
-                  )))
+              canAddProduct({
+                canWriteHq: me.canWriteHq,
+                staffProductCreationEnabled: settings?.allow_staff_product_creation,
+                branchId: me.branch_id,
+              })
             }
             canManage={!!me?.canWriteHq}
-            canRequestStaffProductCreation={
-              !!me &&
-              !me.canWriteHq &&
-              me.roles.some((role) => ["branch_manager", "sales", "accountant"].includes(role))
-            }
+            canRequestStaffProductCreation={!!me && !me.canWriteHq && !!me.branch_id}
             staffProductCreationEnabled={settings?.allow_staff_product_creation}
             isHq={!!me?.isHq}
             dealerHouseManager={dealerHouseManager}
+            dealerHouseUser={dealerHouseUser}
             branchBrand={branches.find((b) => b.id === branch)?.brand ?? null}
           />
         </TabsContent>
@@ -343,6 +343,7 @@ function ProductsTab({
   staffProductCreationEnabled,
   isHq,
   dealerHouseManager,
+  dealerHouseUser,
   branchBrand,
 }: {
   branchId: string;
@@ -354,6 +355,7 @@ function ProductsTab({
   staffProductCreationEnabled: boolean | undefined;
   isHq: boolean;
   dealerHouseManager: boolean;
+  dealerHouseUser: boolean;
   branchBrand: string | null;
 }) {
   const { t } = useT();
@@ -364,8 +366,12 @@ function ProductsTab({
   // products of that branch's brand. HQ keeps free choice of brand.
   // Dealer-house managers handle every brand, so the brand is never locked
   // or missing for them — their home branch legitimately has no brand.
-  const brandLocked = !isHq && !dealerHouseManager && canCreateForBranch && !!branchBrand;
-  const brandMissing = !isHq && !dealerHouseManager && canCreateForBranch && !branchBrand;
+  // Dealer-house staff of any role handle every brand, so their brand is
+  // never locked and never "missing" (migration 0044). Showroom staff are
+  // locked to their branch's brand; a showroom branch with no brand blocks
+  // adding until an admin sets it.
+  const brandLocked = !isHq && !dealerHouseUser && canCreateForBranch && !!branchBrand;
+  const brandMissing = !isHq && !dealerHouseUser && canCreateForBranch && !branchBrand;
   const [adding, setAdding] = useState(false);
   const [variantOther, setVariantOther] = useState(false);
   const [f, setF] = useState({

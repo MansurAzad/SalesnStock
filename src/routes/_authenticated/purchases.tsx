@@ -526,6 +526,7 @@ function History({ branch }: { branch: string }) {
                             q: it.inventory_items.imei,
                             branch: p.branch_id,
                             status: "any",
+                            tab: undefined,
                           }}
                           className="text-primary hover:underline"
                         >
