@@ -8,6 +8,7 @@ import { canAccessMenu, menuKeyForPath, taka, useBranches, useMe } from "@/lib/e
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -199,6 +200,21 @@ function Dashboard() {
     <div>
       <PageHeader title={t("Dashboard")}>
         <BranchPicker value={branch} onChange={setBranch} allowAll />
+        <Button asChild>
+          <Link
+            to="/inventory"
+            search={{
+              q: undefined,
+              // "all" (or nothing yet) means: let Inventory pick the user's
+              // own branch, the way the product form does.
+              branch: branch === "all" || branch === "" ? undefined : branch,
+              status: undefined,
+              tab: "products",
+            }}
+          >
+            {t("Add product")}
+          </Link>
+        </Button>
       </PageHeader>
       {error && (
         <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
@@ -351,6 +367,7 @@ function Dashboard() {
                           q: `${p.brand} ${p.model}${p.variant ? ` ${p.variant}` : ""}`,
                           branch,
                           status: "any",
+                          tab: undefined,
                         }}
                         className="text-primary hover:underline"
                       >

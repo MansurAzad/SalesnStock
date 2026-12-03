@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { defaultPickerBranch, isDealerHouseManager } from "@/lib/erp";
+import {
+  canAddProduct,
+  defaultPickerBranch,
+  isDealerHouseManager,
+  isDealerHouseUser,
+} from "@/lib/erp";
 
 const branches = [
   { id: "house", is_dealer_house: true },
@@ -123,5 +128,55 @@ describe("defaultPickerBranch", () => {
         defaultOwnBranch: false,
       }),
     ).toBe("");
+  });
+});
+
+describe("isDealerHouseUser", () => {
+  it("is true for any role on the dealer house", () => {
+    expect(isDealerHouseUser("house", branches)).toBe(true);
+  });
+
+  it("is false on a showroom branch", () => {
+    expect(isDealerHouseUser("vivo", branches)).toBe(false);
+  });
+
+  it("is false when the user has no branch", () => {
+    expect(isDealerHouseUser(null, branches)).toBe(false);
+  });
+});
+
+describe("canAddProduct", () => {
+  it("is true for HQ regardless of the setting", () => {
+    expect(
+      canAddProduct({ canWriteHq: true, staffProductCreationEnabled: false, branchId: null }),
+    ).toBe(true);
+  });
+
+  it("is true for any staff role with a branch while the setting is on", () => {
+    expect(
+      canAddProduct({ canWriteHq: false, staffProductCreationEnabled: true, branchId: "vivo" }),
+    ).toBe(true);
+  });
+
+  it("is false while the setting is off", () => {
+    expect(
+      canAddProduct({ canWriteHq: false, staffProductCreationEnabled: false, branchId: "vivo" }),
+    ).toBe(false);
+  });
+
+  it("is false when the setting has not loaded", () => {
+    expect(
+      canAddProduct({
+        canWriteHq: false,
+        staffProductCreationEnabled: undefined,
+        branchId: "vivo",
+      }),
+    ).toBe(false);
+  });
+
+  it("is false without a branch", () => {
+    expect(
+      canAddProduct({ canWriteHq: false, staffProductCreationEnabled: true, branchId: null }),
+    ).toBe(false);
   });
 });

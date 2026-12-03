@@ -309,6 +309,13 @@
       "when": 1796240215377,
       "tag": "0043_dealer_house_manager_all_branches",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796275014569,
+      "tag": "0044_all_users_can_add_products",
+      "breakpoints": true
     }
   ]
 }

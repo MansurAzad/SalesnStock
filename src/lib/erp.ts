@@ -151,6 +151,33 @@ export function isDealerHouseManager(
 }
 
 /**
+ * Any user whose own branch is the dealer house, whatever their role.
+ * Unlike isDealerHouseManager, this says nothing about read access — it only
+ * marks the staff who handle every brand at the house, so the product form
+ * never blocks them for a missing brand (see migration 0044).
+ */
+export function isDealerHouseUser(
+  branchId: string | null,
+  branches: { id: string; is_dealer_house?: boolean | null }[],
+): boolean {
+  return !!branchId && branches.some((b) => b.id === branchId && !!b.is_dealer_house);
+}
+
+/**
+ * Who may add a product: HQ, or any user with a branch while the
+ * "Allow staff to add products" setting is on. No role list — auditors and
+ * every other user type are included; the setting is the on/off control
+ * (see migration 0044).
+ */
+export function canAddProduct(opts: {
+  canWriteHq: boolean;
+  staffProductCreationEnabled: boolean | undefined;
+  branchId: string | null;
+}): boolean {
+  return opts.canWriteHq || (!!opts.staffProductCreationEnabled && !!opts.branchId);
+}
+
+/**
  * Which branch a picker selects when nothing is picked yet. HQ users used
  * to land on "all" wherever allowAll was on, which left the product form
  * unusable until a branch was picked by hand. With defaultOwnBranch, HQ
