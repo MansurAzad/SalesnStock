@@ -101,7 +101,14 @@ function Inventory() {
   const dealerHouseManager = isDealerHouseManager(me?.roles ?? [], me?.branch_id ?? null, branches);
   const dealerHouseUser = isDealerHouseUser(me?.branch_id ?? null, branches);
   useEffect(() => {
-    setBranch(search.branch ?? "");
+    // Only a branch actually carried by the URL overrides the picker. When
+    // the URL carries none, setBranch("") would wipe the picker's default
+    // (own branch, or first branch) on mount — and the picker effect never
+    // re-runs, because the value ends up identical to its initial "". The
+    // picker then stays stuck on "Branch", the product form has no branch,
+    // and Brand never prefills. (The dashboard has no such sync effect,
+    // which is why the same user's branch shows there but not here.)
+    if (search.branch !== undefined) setBranch(search.branch);
     setStatus(search.status ?? "in_stock");
     setQ(search.q ?? "");
   }, [search.branch, search.q, search.status]);
