@@ -4,10 +4,18 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
-import { canAccessMenu, productLabel, taka, useBranches, useMe } from "@/lib/erp";
+import {
+  canAccessMenu,
+  canDeleteBranchRecord,
+  productLabel,
+  taka,
+  useBranches,
+  useMe,
+} from "@/lib/erp";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useT } from "@/lib/i18n";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -69,6 +77,31 @@ function Sales() {
   const canReturn = (s: { branch_id: string }) =>
     !!me &&
     (me.canWriteHq || (me.branch_id === s.branch_id && me.roles.includes("branch_manager")));
+  const canDelete = (s: { branch_id: string }) => canDeleteBranchRecord(me, s.branch_id);
+  async function deleteSale(s: { id: string; invoice_no: string; status: string }) {
+    if (
+      !window.confirm(
+        `Delete sale ${s.invoice_no}? ${
+          s.status !== "returned"
+            ? "The sale is reversed first — stock goes back and a refund is recorded — and then "
+            : ""
+        }the sale and its money records are permanently deleted.`,
+      )
+    )
+      return;
+    const reason = window.prompt(`Reason for deleting sale ${s.invoice_no}?`);
+    if (!reason?.trim()) return;
+    const { error } = await supabase.rpc("delete_sale", {
+      _sale: s.id,
+      _reason: reason.trim(),
+    });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Sale deleted");
+    qc.invalidateQueries();
+  }
   async function doReturn(id: string, inv: string, saleMethod: string) {
     const reason = window.prompt(
       `${t("Return the entire invoice")} ${inv} (${t("all items")})? ${t("Stock goes back and a refund is recorded. Reason:")}`,
@@ -271,6 +304,16 @@ function Sales() {
                     >
                       {t("Return all")}
                     </button>
+                  )}
+                  {canDelete(s) && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="ml-3 text-destructive"
+                      onClick={() => deleteSale(s)}
+                    >
+                      Delete
+                    </Button>
                   )}
                 </TableCell>
               </TableRow>

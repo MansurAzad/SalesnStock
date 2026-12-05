@@ -2403,6 +2403,22 @@ export type Database = {
         Args: { _approve: boolean; _expense: string };
         Returns: undefined;
       };
+      delete_inventory_item: {
+        Args: { _item: string; _reason: string };
+        Returns: undefined;
+      };
+      delete_product: {
+        Args: { _product: string; _reason: string };
+        Returns: undefined;
+      };
+      delete_purchase: {
+        Args: { _purchase: string; _reason: string };
+        Returns: undefined;
+      };
+      delete_sale: {
+        Args: { _reason: string; _sale: string };
+        Returns: undefined;
+      };
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"];

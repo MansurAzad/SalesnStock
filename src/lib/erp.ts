@@ -178,6 +178,21 @@ export function canAddProduct(opts: {
 }
 
 /**
+ * Who may permanently delete a branch record (product, sale, purchase,
+ * inventory item): HQ writers, or a branch manager for records of their
+ * own branch. Auditors and other non-HQ roles never qualify, and a record
+ * with no branch never qualifies for a non-HQ user.
+ */
+export function canDeleteBranchRecord(
+  me: { canWriteHq: boolean; roles: string[]; branch_id: string | null } | null | undefined,
+  branchId: string | null | undefined,
+): boolean {
+  if (!me) return false;
+  if (me.canWriteHq) return true;
+  return me.roles.includes("branch_manager") && me.branch_id !== null && me.branch_id === branchId;
+}
+
+/**
  * Which branch a picker selects when nothing is picked yet. HQ users used
  * to land on "all" wherever allowAll was on, which left the product form
  * unusable until a branch was picked by hand. With defaultOwnBranch, HQ
