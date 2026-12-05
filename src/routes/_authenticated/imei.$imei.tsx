@@ -87,8 +87,11 @@ function ImeiDetailPage() {
         return;
       }
       const actorIds = [
-        ...raw.sales.map((s) => s.sale?.created_by),
-        ...raw.transfers.flatMap((x) => [x.transfer?.created_by, x.transfer?.received_by]),
+        ...raw.sales.map((s) => s.sales?.created_by),
+        ...raw.transfers.flatMap((x) => [
+          x.stock_transfers?.created_by,
+          x.stock_transfers?.received_by,
+        ]),
         ...raw.serviceCases.map((c) => c.created_by),
         ...raw.serviceEvents.map((e) => e.created_by),
       ];
@@ -261,7 +264,7 @@ function ImeiDetailBody({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="text-xs uppercase text-muted-foreground">{t("Product")}</div>
-            <div className="text-xl font-semibold">{productLabel(item.product)}</div>
+            <div className="text-xl font-semibold">{productLabel(item.products)}</div>
             <div className="mt-1 font-mono text-sm break-all">{item.imei}</div>
             {item.imei2 && (
               <div className="font-mono text-sm text-muted-foreground break-all">
@@ -284,12 +287,12 @@ function ImeiDetailBody({
           </div>
           <div>
             <div className="text-xs uppercase text-muted-foreground">{t("Sale price")}</div>
-            <div className="font-medium tabular">{taka(item.product?.sale_price ?? 0)}</div>
+            <div className="font-medium tabular">{taka(item.products?.sale_price ?? 0)}</div>
           </div>
           <div>
             <div className="text-xs uppercase text-muted-foreground">{t("Supplier")}</div>
             <div className="font-medium">
-              {purchase?.purchase?.supplier?.name ?? item.supplier ?? "—"}
+              {purchase?.purchases?.suppliers?.name ?? item.supplier ?? "—"}
             </div>
           </div>
         </div>
@@ -321,19 +324,19 @@ function ImeiDetailBody({
 
       <Card className="mb-4 p-5">
         <div className="mb-3 font-semibold">{t("Purchase")}</div>
-        {purchase?.purchase ? (
+        {purchase?.purchases ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <div className="text-xs uppercase text-muted-foreground">{t("Supplier")}</div>
-              <div className="font-medium">{purchase.purchase.supplier?.name ?? "—"}</div>
+              <div className="font-medium">{purchase.purchases.suppliers?.name ?? "—"}</div>
             </div>
             <div>
               <div className="text-xs uppercase text-muted-foreground">{t("Supplier invoice")}</div>
-              <div className="font-medium">{purchase.purchase.supplier_invoice ?? "—"}</div>
+              <div className="font-medium">{purchase.purchases.supplier_invoice ?? "—"}</div>
             </div>
             <div>
               <div className="text-xs uppercase text-muted-foreground">{t("Date")}</div>
-              <div className="font-medium">{dt(purchase.purchase.created_at)}</div>
+              <div className="font-medium">{dt(purchase.purchases.created_at)}</div>
             </div>
             <div>
               <div className="text-xs uppercase text-muted-foreground">{t("Cost")}</div>
@@ -364,13 +367,13 @@ function ImeiDetailBody({
             </TableHeader>
             <TableBody>
               {sales.map((s) => {
-                const sale = s.sale;
+                const sale = s.sales;
                 if (!sale) return null;
                 return (
                   <TableRow key={s.id}>
                     <TableCell>{dt(sale.created_at)}</TableCell>
                     <TableCell className="font-mono text-xs">{sale.invoice_no}</TableCell>
-                    <TableCell>{sale.customer?.name ?? t("Walk-in")}</TableCell>
+                    <TableCell>{sale.customers?.name ?? t("Walk-in")}</TableCell>
                     <TableCell className="text-right tabular">{taka(s.price)}</TableCell>
                     <TableCell className="capitalize">
                       {sale.sale_type === "installment"
@@ -408,7 +411,7 @@ function ImeiDetailBody({
 
       <Card className="mb-4">
         <div className="border-b p-4 font-semibold">{t("Transfers")}</div>
-        {transfers.filter((x) => x.transfer).length ? (
+        {transfers.filter((x) => x.stock_transfers).length ? (
           <Table>
             <TableHeader>
               <TableRow>
@@ -422,7 +425,7 @@ function ImeiDetailBody({
             </TableHeader>
             <TableBody>
               {transfers.map((x) => {
-                const tr = x.transfer;
+                const tr = x.stock_transfers;
                 if (!tr) return null;
                 return (
                   <TableRow key={x.id}>
@@ -557,12 +560,12 @@ function LabelCard({ detail }: { detail: ImeiDetail }) {
   const { item } = detail;
   return (
     <Card className="mx-auto mt-6 w-fit p-4 print:m-0 print:border-0 print:shadow-none">
-      <div className="text-center text-sm font-semibold">{productLabel(item.product)}</div>
+      <div className="text-center text-sm font-semibold">{productLabel(item.products)}</div>
       <div className="mt-2 flex justify-center">
         <Bar value={item.imei} height={40} />
       </div>
       <div className="mt-1 text-center font-mono text-xs">{item.imei}</div>
-      <div className="mt-1 text-center text-sm tabular">{taka(item.product?.sale_price ?? 0)}</div>
+      <div className="mt-1 text-center text-sm tabular">{taka(item.products?.sale_price ?? 0)}</div>
       <p className="mt-2 text-center text-xs text-muted-foreground print:hidden">
         {t("Use the Print barcode label button above to print this label.")}
       </p>

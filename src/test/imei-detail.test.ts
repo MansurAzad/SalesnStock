@@ -6,6 +6,7 @@ import {
   warrantyDaysLeft,
   type ImeiDetailRaw,
 } from "@/lib/imei-detail";
+import { productLabel } from "@/lib/erp";
 
 const ctx = {
   staffName: (id: string | null | undefined) =>
@@ -25,7 +26,7 @@ function baseRaw(): ImeiDetailRaw {
       purchase_price: 10000,
       supplier: "ABC Mobile",
       created_at: "2026-11-01T10:00:00Z",
-      product: {
+      products: {
         brand: "Vivo",
         model: "Y05",
         variant: "64GB",
@@ -38,12 +39,12 @@ function baseRaw(): ImeiDetailRaw {
         id: "pi1",
         cost: 10000,
         returned: false,
-        purchase: {
+        purchases: {
           id: "p1",
           created_at: "2026-11-01T09:00:00Z",
           supplier_invoice: "SUP-101",
           seq_no: 7,
-          supplier: { name: "ABC Mobile" },
+          suppliers: { name: "ABC Mobile" },
         },
       },
     ],
@@ -51,7 +52,7 @@ function baseRaw(): ImeiDetailRaw {
       {
         id: "si1",
         price: 11500,
-        sale: {
+        sales: {
           id: "s1",
           invoice_no: "INV-261101-abc",
           created_at: "2026-11-10T08:00:00Z",
@@ -64,14 +65,14 @@ function baseRaw(): ImeiDetailRaw {
           returned_at: null,
           return_reason: null,
           created_by: "u1",
-          customer: { name: "Jamal", phone: "01700000000" },
+          customers: { name: "Jamal", phone: "01700000000" },
         },
       },
     ],
     transfers: [
       {
         id: "ti1",
-        transfer: {
+        stock_transfers: {
           id: "tr1",
           transfer_no: "TR-261102-xyz",
           from_branch_id: "b1",
@@ -175,10 +176,10 @@ describe("assembleImeiDetail", () => {
 
   it("adds a return event after the sale when the sale was returned", () => {
     const raw = baseRaw();
-    const sale = raw.sales[0]!.sale!;
+    const sale = raw.sales[0]!.sales!;
     raw.sales[0] = {
       ...raw.sales[0]!,
-      sale: {
+      sales: {
         ...sale,
         status: "returned",
         returned_at: "2026-11-15T10:00:00Z",
@@ -196,7 +197,11 @@ describe("assembleImeiDetail", () => {
     const raw = baseRaw();
     raw.transfers[0] = {
       ...raw.transfers[0]!,
-      transfer: { ...raw.transfers[0]!.transfer!, status: "cancelled", received_at: null },
+      stock_transfers: {
+        ...raw.transfers[0]!.stock_transfers!,
+        status: "cancelled",
+        received_at: null,
+      },
     };
     const detail = assembleImeiDetail(raw, ctx);
     expect(detail.timeline.map((e) => e.kind)).not.toContain("transfer_sent");
@@ -230,7 +235,74 @@ describe("assembleImeiDetail", () => {
     ];
     const detail = assembleImeiDetail(raw, ctx);
     expect(detail.warranty?.id).toBe("w2");
-    expect(detail.sales[0]?.sale?.invoice_no).toBe("INV-261101-abc");
+    expect(detail.sales[0]?.sales?.invoice_no).toBe("INV-261101-abc");
+  });
+});
+
+describe("live bug: detail page showed product — / sale price ৳0 for an item added without a purchase", () => {
+  /**
+   * The live item (IMEI 862795088544749, 2026-12-05): in stock at Xiaomi
+   * Showroom Konabari, cost ৳29,560.94, supplier FIROZA ENTERPRISE,
+   * received 2026-12-05, no purchase record — while Inventory showed
+   * "Xiaomi Mi N15 (8+256)" / ৳30,000 for the same IMEI. PostgREST nests
+   * the products embed under the plural table name, so the raw row carries
+   * `products`, never a singular `product` key.
+   */
+  function liveRaw(): ImeiDetailRaw {
+    return {
+      item: {
+        id: "item-live",
+        imei: "862795088544749",
+        imei2: null,
+        status: "in_stock",
+        branch_id: "b-xiaomi",
+        purchase_price: 29560.94,
+        supplier: "FIROZA ENTERPRISE",
+        created_at: "2026-12-05T09:29:55Z",
+        products: {
+          brand: "Xiaomi",
+          model: "Mi N15",
+          variant: "(8+256)",
+          sale_price: 30000,
+          warranty_months: 12,
+        },
+      },
+      purchases: [],
+      sales: [],
+      transfers: [],
+      warranties: [],
+      serviceCases: [],
+      serviceEvents: [],
+    };
+  }
+
+  it("resolves product name and sale price for an in-stock item with no purchase", () => {
+    const raw = liveRaw();
+    // The regression: the raw Supabase row has no singular `product` key.
+    expect((raw.item as unknown as Record<string, unknown>)["product"]).toBeUndefined();
+    expect(raw.item.products).not.toBeNull();
+
+    const detail = assembleImeiDetail(raw, ctx);
+    expect(detail.purchase).toBeNull();
+    expect(productLabel(detail.item.products)).toBe("Xiaomi Mi N15 (8+256)");
+    expect(detail.item.products?.sale_price).toBe(30000);
+    // Same values the Inventory row shows for this IMEI.
+    expect(detail.item.purchase_price).toBe(29560.94);
+    expect(detail.timeline[0]?.kind).toBe("received");
+    expect(detail.timeline[0]?.detail).toContain("FIROZA ENTERPRISE");
+  });
+
+  it("resolves the nested purchase supplier, sale customer and transfer through the plural keys", () => {
+    const detail = assembleImeiDetail(baseRaw(), ctx);
+    expect(productLabel(detail.item.products)).toBe("Vivo Y05 64GB");
+    expect(detail.item.products?.sale_price).toBe(12000);
+    expect(detail.purchase?.purchases?.suppliers?.name).toBe("ABC Mobile");
+    expect(detail.purchase?.purchases?.supplier_invoice).toBe("SUP-101");
+    expect(detail.sales[0]?.sales?.customers?.name).toBe("Jamal");
+    expect(detail.sales[0]?.sales?.invoice_no).toBe("INV-261101-abc");
+    expect(detail.transfers[0]?.stock_transfers?.transfer_no).toBe("TR-261102-xyz");
+    expect(detail.timeline[0]?.detail).toContain("ABC Mobile");
+    expect(detail.timeline[0]?.detail).toContain("SUP-101");
   });
 });
 
