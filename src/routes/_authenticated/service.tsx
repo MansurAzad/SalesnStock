@@ -356,7 +356,13 @@ function ServiceHistory() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold">{lookup.product_label}</h2>
-                <p className="font-mono text-sm text-muted-foreground">{lookup.imei}</p>
+                <Link
+                  to="/imei/$imei"
+                  params={{ imei: lookup.imei }}
+                  className="font-mono text-sm text-primary hover:underline"
+                >
+                  {lookup.imei}
+                </Link>
               </div>
               <Badge variant={lookup.warranty_status === "active" ? "default" : "outline"}>
                 {t(warrantyStatusLabel(lookup.warranty_status))}

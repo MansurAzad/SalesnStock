@@ -45,6 +45,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { GlobalSearch } from "@/components/GlobalSearch";
 import { useEffect, useState } from "react";
 import { logoSrc } from "@/lib/brand";
 import { syncNow, useOnline, useOutbox } from "@/lib/offline";
@@ -220,6 +221,9 @@ function Layout() {
         </div>
       </aside>
       <main className="min-w-0 flex-1 p-3 pb-24 sm:p-5 sm:pb-24 md:p-8 print:p-0">
+        <header className="print:hidden mb-4 flex items-center gap-2">
+          <GlobalSearch />
+        </header>
         {(!online || box.pending > 0 || box.conflicts > 0) && (
           <Link
             to="/sync"

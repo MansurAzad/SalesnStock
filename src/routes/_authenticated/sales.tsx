@@ -1,7 +1,7 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { Printer } from "lucide-react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { ChevronDown, ChevronRight, Download, Filter, Printer, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import {
@@ -19,7 +19,10 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ScanButton } from "@/components/BarcodeScanner";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Select,
   SelectContent,
@@ -36,23 +39,240 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
-import { PAYMENT_METHODS } from "@/lib/payment-methods";
+import { PAYMENT_METHODS, methodLabel } from "@/lib/payment-methods";
+import { downloadCsv } from "@/lib/csv";
+import { localDate, localDayEndIso, localDayStartIso } from "@/lib/date";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
+import { FilterChips, type FilterChip } from "@/components/FilterChips";
+import { Highlight } from "@/components/Highlight";
+import {
+  deleteSavedFilter,
+  listSavedFilters,
+  saveFilter,
+  type SavedFilter,
+} from "@/lib/saved-filters";
+import { useSearchShortcuts } from "@/lib/search-shortcuts";
+
+const DATE_PRESETS = ["today", "yesterday", "week", "month", "30", "custom", "all"] as const;
+type DatePreset = (typeof DATE_PRESETS)[number];
+
+/** The Sales page filter state, as stored by a saved filter set. */
+type SalesFilters = {
+  search: string;
+  type: string;
+  status: string;
+  method: string;
+  partner: string;
+  preset: DatePreset;
+  from: string;
+  to: string;
+  phone: string;
+  min: string;
+  max: string;
+};
+
+const PRESET_LABELS: Record<DatePreset, string> = {
+  today: "Today",
+  yesterday: "Yesterday",
+  week: "This week",
+  month: "This month",
+  "30": "Last 30 days",
+  custom: "Custom range",
+  all: "All time",
+};
+
+function isDatePreset(value: unknown): value is DatePreset {
+  return typeof value === "string" && (DATE_PRESETS as readonly string[]).includes(value);
+}
+
+/** Resolve a date preset to a created_at range (ISO instants, local days). */
+function presetRange(
+  preset: DatePreset,
+  from: string,
+  to: string,
+): { from: string | null; to: string | null } {
+  const today = localDate();
+  switch (preset) {
+    case "today":
+      return { from: localDayStartIso(today), to: localDayEndIso(today) };
+    case "yesterday": {
+      const y = localDate(new Date(Date.now() - 86400000));
+      return { from: localDayStartIso(y), to: localDayEndIso(y) };
+    }
+    case "week": {
+      const d = new Date();
+      const dow = (d.getDay() + 6) % 7; // Monday = 0
+      const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow);
+      return { from: localDayStartIso(localDate(monday)), to: localDayEndIso(today) };
+    }
+    case "month": {
+      const d = new Date();
+      return {
+        from: localDayStartIso(localDate(new Date(d.getFullYear(), d.getMonth(), 1))),
+        to: localDayEndIso(today),
+      };
+    }
+    case "30":
+      return { from: new Date(Date.now() - 30 * 86400000).toISOString(), to: null };
+    case "custom":
+      return {
+        from: from ? localDayStartIso(from) : null,
+        to: to ? localDayEndIso(to) : null,
+      };
+    case "all":
+      return { from: null, to: null };
+  }
+}
 
 export const Route = createFileRoute("/_authenticated/sales")({
   head: () => ({ meta: [{ title: "Sales — Dealer ERP" }] }),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    q?: string | undefined;
+    type?: string | undefined;
+    status?: string | undefined;
+    method?: string | undefined;
+    partner?: string | undefined;
+    preset?: DatePreset | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+    phone?: string | undefined;
+    min?: string | undefined;
+    max?: string | undefined;
+  } => ({
+    q: typeof search["q"] === "string" ? search["q"] : undefined,
+    type: typeof search["type"] === "string" ? search["type"] : undefined,
+    status: typeof search["status"] === "string" ? search["status"] : undefined,
+    method: typeof search["method"] === "string" ? search["method"] : undefined,
+    partner: typeof search["partner"] === "string" ? search["partner"] : undefined,
+    preset: isDatePreset(search["preset"]) ? search["preset"] : undefined,
+    from: typeof search["from"] === "string" ? search["from"] : undefined,
+    to: typeof search["to"] === "string" ? search["to"] : undefined,
+    phone: typeof search["phone"] === "string" ? search["phone"] : undefined,
+    min: typeof search["min"] === "string" ? search["min"] : undefined,
+    max: typeof search["max"] === "string" ? search["max"] : undefined,
+  }),
   component: Sales,
 });
 
 function Sales() {
+  const urlSearch = Route.useSearch();
+  const navigate = useNavigate();
   const { t } = useT();
   const [branch, setBranch] = useState("");
-  const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState("any");
-  const [statusFilter, setStatusFilter] = useState("any");
-  const [period, setPeriod] = useState("30");
+  const [search, setSearch] = useState(urlSearch.q ?? "");
+  const [typeFilter, setTypeFilter] = useState(urlSearch.type ?? "any");
+  const [statusFilter, setStatusFilter] = useState(urlSearch.status ?? "any");
+  const [methodFilter, setMethodFilter] = useState(urlSearch.method ?? "any");
+  const [partnerFilter, setPartnerFilter] = useState(urlSearch.partner ?? "any");
+  const [preset, setPreset] = useState<DatePreset>(urlSearch.preset ?? "30");
+  const [from, setFrom] = useState(urlSearch.from ?? "");
+  const [to, setTo] = useState(urlSearch.to ?? "");
+  const [phone, setPhone] = useState(urlSearch.phone ?? "");
+  const [minAmt, setMinAmt] = useState(urlSearch.min ?? "");
+  const [maxAmt, setMaxAmt] = useState(urlSearch.max ?? "");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // "/" focuses the search box (shared shortcut helper); typing is debounced
+  // so the list filters 300ms after the last keystroke.
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  useSearchShortcuts({ inputRef: searchInputRef });
+  const debouncedSearch = useDebouncedValue(search, 300);
+  // Saved filter sets (localStorage, loaded after mount to avoid SSR mismatch).
+  const [savedName, setSavedName] = useState("");
+  const [savedTick, setSavedTick] = useState(0);
+  const [savedFilters, setSavedFilters] = useState<SavedFilter<SalesFilters>[]>([]);
+  useEffect(() => {
+    setSavedFilters(listSavedFilters<SalesFilters>("sales"));
+  }, [savedTick]);
+  const [filtersOpen, setFiltersOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 768,
+  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const { data: branches = [] } = useBranches();
+
+  // Shared link reopens the same filters: URL -> local state.
+  useEffect(() => {
+    setSearch(urlSearch.q ?? "");
+    setTypeFilter(urlSearch.type ?? "any");
+    setStatusFilter(urlSearch.status ?? "any");
+    setMethodFilter(urlSearch.method ?? "any");
+    setPartnerFilter(urlSearch.partner ?? "any");
+    setPreset(urlSearch.preset ?? "30");
+    setFrom(urlSearch.from ?? "");
+    setTo(urlSearch.to ?? "");
+    setPhone(urlSearch.phone ?? "");
+    setMinAmt(urlSearch.min ?? "");
+    setMaxAmt(urlSearch.max ?? "");
+  }, [
+    urlSearch.q,
+    urlSearch.type,
+    urlSearch.status,
+    urlSearch.method,
+    urlSearch.partner,
+    urlSearch.preset,
+    urlSearch.from,
+    urlSearch.to,
+    urlSearch.phone,
+    urlSearch.min,
+    urlSearch.max,
+  ]);
+
+  // Local state -> URL, so a copied link reopens the same filters. The
+  // JSON guard keeps this from navigating when nothing changed.
+  const searchOut = useMemo(
+    () => ({
+      q: search || undefined,
+      type: typeFilter === "any" ? undefined : typeFilter,
+      status: statusFilter === "any" ? undefined : statusFilter,
+      method: methodFilter === "any" ? undefined : methodFilter,
+      partner: partnerFilter === "any" ? undefined : partnerFilter,
+      preset: preset === "30" ? undefined : preset,
+      from: from || undefined,
+      to: to || undefined,
+      phone: phone || undefined,
+      min: minAmt || undefined,
+      max: maxAmt || undefined,
+    }),
+    [
+      search,
+      typeFilter,
+      statusFilter,
+      methodFilter,
+      partnerFilter,
+      preset,
+      from,
+      to,
+      phone,
+      minAmt,
+      maxAmt,
+    ],
+  );
+  const searchOutJson = JSON.stringify(searchOut);
+  const urlJson = JSON.stringify({
+    q: urlSearch.q,
+    type: urlSearch.type,
+    status: urlSearch.status,
+    method: urlSearch.method,
+    partner: urlSearch.partner,
+    preset: urlSearch.preset,
+    from: urlSearch.from,
+    to: urlSearch.to,
+    phone: urlSearch.phone,
+    min: urlSearch.min,
+    max: urlSearch.max,
+  });
+  useEffect(() => {
+    if (searchOutJson !== urlJson) {
+      navigate({ to: "/sales", search: searchOut, replace: true });
+    }
+  }, [searchOutJson, urlJson, navigate, searchOut]);
+
+  const range = presetRange(preset, from, to);
   const { data = [], error } = useQuery({
-    queryKey: ["sales", branch, period],
+    // The date range / method live in the key, so changing a filter
+    // refetches the filtered set instead of filtering stale cached rows.
+    queryKey: ["sales", branch, preset, from, to, methodFilter],
     enabled: !!branch,
     queryFn: async () => {
       let q = supabase
@@ -62,15 +282,32 @@ function Sales() {
         )
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
-      if (period !== "all") {
-        const days = Number(period);
-        if (Number.isFinite(days) && days > 0) {
-          q = q.gte("created_at", new Date(Date.now() - days * 86400000).toISOString());
-        }
-      }
+      if (range.from) q = q.gte("created_at", range.from);
+      if (range.to) q = q.lte("created_at", range.to);
+      if (methodFilter !== "any") q = q.eq("payment_method", methodFilter);
       return fetchAllPages(q);
     },
   });
+  // Partner is recorded on finance_cases (sale_id -> partner_id), not on the
+  // sale row itself, so the partner map is fetched alongside and applied here.
+  const { data: salePartners = [] } = useQuery({
+    queryKey: ["sales-partner-map", branch],
+    enabled: !!branch,
+    queryFn: async () => {
+      let q = supabase.from("finance_cases").select("sale_id,partner_id");
+      if (branch !== "all") q = q.eq("branch_id", branch);
+      return fetchAllPages(q);
+    },
+  });
+  const { data: partners = [] } = useQuery({
+    queryKey: ["partners"],
+    queryFn: async () =>
+      fetchAllPages(supabase.from("finance_partners").select("id,name").order("name")),
+  });
+  const partnerOfSale = useMemo(
+    () => new Map(salePartners.map((c) => [c.sale_id, c.partner_id])),
+    [salePartners],
+  );
   const { data: me } = useMe();
   const canViewService = !!me && canAccessMenu("inventory", me);
   const qc = useQueryClient();
@@ -140,33 +377,190 @@ function Sales() {
     ]
       .join(" ")
       .toLowerCase();
+    const min = minAmt === "" ? null : Number(minAmt);
+    const max = maxAmt === "" ? null : Number(maxAmt);
     return (
-      (!search || text.includes(search.toLowerCase())) &&
+      (!debouncedSearch || text.includes(debouncedSearch.toLowerCase())) &&
       (typeFilter === "any" || s.sale_type === typeFilter) &&
-      (statusFilter === "any" || s.status === statusFilter)
+      (statusFilter === "any" || s.status === statusFilter) &&
+      (partnerFilter === "any" ||
+        (partnerFilter === "direct"
+          ? !partnerOfSale.has(s.id)
+          : partnerOfSale.get(s.id) === partnerFilter)) &&
+      (!phone || (s.customers?.phone ?? "").includes(phone)) &&
+      (min === null || !Number.isFinite(min) || Number(s.total) >= min) &&
+      (max === null || !Number.isFinite(max) || Number(s.total) <= max)
     );
   });
-  return (
-    <div>
-      <PageHeader title={t("Sales")}>
-        <BranchPicker value={branch} onChange={setBranch} allowAll />
-      </PageHeader>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+  const filtersActive = [
+    search,
+    typeFilter !== "any",
+    statusFilter !== "any",
+    methodFilter !== "any",
+    partnerFilter !== "any",
+    preset !== "30",
+    from,
+    to,
+    phone,
+    minAmt,
+    maxAmt,
+  ].filter(Boolean).length;
+  function clearAll() {
+    setSearch("");
+    setTypeFilter("any");
+    setStatusFilter("any");
+    setMethodFilter("any");
+    setPartnerFilter("any");
+    setPreset("30");
+    setFrom("");
+    setTo("");
+    setPhone("");
+    setMinAmt("");
+    setMaxAmt("");
+  }
+  // Removable chips for every active filter (rendered under the toolbar).
+  const chips: FilterChip[] = [
+    ...(search ? [{ key: "q", label: `Search: ${search}`, onRemove: () => setSearch("") }] : []),
+    ...(typeFilter !== "any"
+      ? [{ key: "type", label: `Type: ${typeFilter}`, onRemove: () => setTypeFilter("any") }]
+      : []),
+    ...(statusFilter !== "any"
+      ? [
+          {
+            key: "status",
+            label: `Status: ${statusFilter}`,
+            onRemove: () => setStatusFilter("any"),
+          },
+        ]
+      : []),
+    ...(methodFilter !== "any"
+      ? [
+          {
+            key: "method",
+            label: `Method: ${methodLabel(methodFilter)}`,
+            onRemove: () => setMethodFilter("any"),
+          },
+        ]
+      : []),
+    ...(partnerFilter !== "any"
+      ? [
+          {
+            key: "partner",
+            label: `Partner: ${
+              partnerFilter === "direct"
+                ? "Direct"
+                : (partners.find((p) => p.id === partnerFilter)?.name ?? partnerFilter)
+            }`,
+            onRemove: () => setPartnerFilter("any"),
+          },
+        ]
+      : []),
+    ...(preset !== "30"
+      ? [
+          {
+            key: "preset",
+            label: `Period: ${PRESET_LABELS[preset]}`,
+            onRemove: () => setPreset("30"),
+          },
+        ]
+      : []),
+    ...(from ? [{ key: "from", label: `From: ${from}`, onRemove: () => setFrom("") }] : []),
+    ...(to ? [{ key: "to", label: `To: ${to}`, onRemove: () => setTo("") }] : []),
+    ...(phone ? [{ key: "phone", label: `Phone: ${phone}`, onRemove: () => setPhone("") }] : []),
+    ...(minAmt ? [{ key: "min", label: `Min: ${minAmt}`, onRemove: () => setMinAmt("") }] : []),
+    ...(maxAmt ? [{ key: "max", label: `Max: ${maxAmt}`, onRemove: () => setMaxAmt("") }] : []),
+  ];
+  function currentFilters(): SalesFilters {
+    return {
+      search,
+      type: typeFilter,
+      status: statusFilter,
+      method: methodFilter,
+      partner: partnerFilter,
+      preset,
+      from,
+      to,
+      phone,
+      min: minAmt,
+      max: maxAmt,
+    };
+  }
+  function applyFilters(f: SalesFilters) {
+    setSearch(f.search ?? "");
+    setTypeFilter(f.type ?? "any");
+    setStatusFilter(f.status ?? "any");
+    setMethodFilter(f.method ?? "any");
+    setPartnerFilter(f.partner ?? "any");
+    setPreset(isDatePreset(f.preset) ? f.preset : "30");
+    setFrom(f.from ?? "");
+    setTo(f.to ?? "");
+    setPhone(f.phone ?? "");
+    setMinAmt(f.min ?? "");
+    setMaxAmt(f.max ?? "");
+  }
+  function saveCurrentFilter() {
+    const name = savedName.trim();
+    if (!name) return;
+    saveFilter("sales", name, currentFilters());
+    setSavedName("");
+    setSavedTick((n) => n + 1);
+  }
+  function exportCsv() {
+    downloadCsv(
+      shown.map((s) => ({
+        Invoice: s.invoice_no,
+        Date: new Date(s.created_at).toLocaleString(),
+        Branch: bname(s.branch_id),
+        Customer: s.customers?.name ?? "Walk-in",
+        Phone: s.customers?.phone ?? "",
+        Items: s.sale_items
+          .map(
+            (i) => `${productLabel(i.inventory_items?.products)} ${i.inventory_items?.imei ?? ""}`,
+          )
+          .join("; "),
+        Type: s.sale_type,
+        Method: methodLabel(s.payment_method),
+        Total: Number(s.total),
+        Paid: Number(s.paid),
+        Discount: Number(s.discount),
+        Status: s.status,
+      })),
+      `sales-${preset}${from ? `-${from}` : ""}-to-${to || "all"}.csv`,
+    );
+  }
+  const toggleExpand = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Search</Label>
         <Input
-          className="max-w-sm bg-card"
+          className="w-64 bg-card"
           placeholder="Search invoice, customer, phone, model or IMEI"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          ref={searchInputRef}
         />
-        <ScanButton
-          label={t("Scan IMEI")}
-          onScan={(code) => {
-            setSearch(code);
-            setPeriod("all");
-            setTypeFilter("any");
-            setStatusFilter("any");
-          }}
-        />
+      </div>
+      <ScanButton
+        label={t("Scan IMEI")}
+        onScan={(code) => {
+          setSearch(code);
+          setPreset("all");
+          setTypeFilter("any");
+          setStatusFilter("any");
+        }}
+      />
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Sale type</Label>
         <Select value={typeFilter} onValueChange={setTypeFilter}>
           <SelectTrigger className="w-40 bg-card">
             <SelectValue />
@@ -177,6 +571,9 @@ function Sales() {
             <SelectItem value="installment">Installment</SelectItem>
           </SelectContent>
         </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Status</Label>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
           <SelectTrigger className="w-40 bg-card">
             <SelectValue />
@@ -187,18 +584,222 @@ function Sales() {
             <SelectItem value="returned">Returned</SelectItem>
           </SelectContent>
         </Select>
-        <Select value={period} onValueChange={setPeriod}>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Payment method</Label>
+        <Select value={methodFilter} onValueChange={setMethodFilter}>
           <SelectTrigger className="w-40 bg-card">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="7">Last 7 days</SelectItem>
+            <SelectItem value="any">All methods</SelectItem>
+            {PAYMENT_METHODS.map((m) => (
+              <SelectItem key={m} value={m} className="capitalize">
+                {methodLabel(m)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Partner</Label>
+        <Select value={partnerFilter} onValueChange={setPartnerFilter}>
+          <SelectTrigger className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All partners</SelectItem>
+            <SelectItem value="direct">Direct (no partner)</SelectItem>
+            {partners.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Date range</Label>
+        <Select
+          value={preset}
+          onValueChange={(v) => {
+            if (isDatePreset(v)) setPreset(v);
+          }}
+        >
+          <SelectTrigger className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="today">Today</SelectItem>
+            <SelectItem value="yesterday">Yesterday</SelectItem>
+            <SelectItem value="week">This week</SelectItem>
+            <SelectItem value="month">This month</SelectItem>
             <SelectItem value="30">Last 30 days</SelectItem>
-            <SelectItem value="90">Last 90 days</SelectItem>
+            <SelectItem value="custom">Custom range</SelectItem>
             <SelectItem value="all">All time</SelectItem>
           </SelectContent>
         </Select>
       </div>
+      {preset === "custom" && (
+        <>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">From</Label>
+            <Input
+              type="date"
+              className="w-40 bg-card"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">To</Label>
+            <Input
+              type="date"
+              className="w-40 bg-card"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </div>
+        </>
+      )}
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Customer phone</Label>
+        <Input
+          className="w-40 bg-card"
+          placeholder="01XXXXXXXXX"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Min total ৳</Label>
+        <Input
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={minAmt}
+          onChange={(e) => setMinAmt(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Max total ৳</Label>
+        <Input
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={maxAmt}
+          onChange={(e) => setMaxAmt(e.target.value)}
+        />
+      </div>
+      <div className="w-full space-y-1 border-t pt-3">
+        <Label className="text-xs text-muted-foreground">Saved filters</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            className="w-48 bg-card"
+            placeholder="Name this filter set"
+            value={savedName}
+            onChange={(e) => setSavedName(e.target.value)}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={saveCurrentFilter}
+            disabled={!savedName.trim()}
+          >
+            Save
+          </Button>
+          {savedFilters.map((sf) => (
+            <span
+              key={sf.id}
+              className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs"
+            >
+              <button
+                type="button"
+                className="hover:underline"
+                onClick={() => applyFilters(sf.filters)}
+              >
+                {sf.name}
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete saved filter ${sf.name}`}
+                className="text-muted-foreground hover:text-destructive"
+                onClick={() => {
+                  deleteSavedFilter("sales", sf.id);
+                  setSavedTick((n) => n + 1);
+                }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div>
+      <PageHeader title={t("Sales")}>
+        <BranchPicker value={branch} onChange={setBranch} allowAll />
+      </PageHeader>
+      <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <CollapsibleTrigger asChild>
+            <Button variant="outline" size="sm" className="hidden md:inline-flex">
+              <Filter className="mr-1 h-4 w-4" />
+              {t("Filters")}
+              {filtersActive > 0 && (
+                <Badge variant="secondary" className="ml-1">
+                  {filtersActive}
+                </Badge>
+              )}
+              <ChevronDown
+                className={`ml-1 h-4 w-4 transition-transform ${filtersOpen ? "rotate-180" : ""}`}
+              />
+            </Button>
+          </CollapsibleTrigger>
+          <FilterDrawer
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            title={t("Filters")}
+            activeFilterCount={filtersActive}
+            onClearAll={clearAll}
+          >
+            {renderFilterControls()}
+          </FilterDrawer>
+          <span className="text-sm text-muted-foreground">
+            {shown.length} of {data.length} {t("sales")}
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setExpanded(new Set(shown.map((s) => s.id)))}
+              disabled={!shown.length}
+            >
+              Expand all
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setExpanded(new Set())}>
+              Collapse all
+            </Button>
+            <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
+              <Download className="mr-1 h-4 w-4" /> CSV
+            </Button>
+            {filtersActive > 0 && (
+              <Button variant="ghost" size="sm" onClick={clearAll}>
+                <X className="mr-1 h-4 w-4" /> Clear all
+              </Button>
+            )}
+          </div>
+        </div>
+        <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
+      </Collapsible>
+      {chips.length > 0 && (
+        <div className="mb-3">
+          <FilterChips chips={chips} />
+        </div>
+      )}
       {error && (
         <p
           role="alert"
@@ -211,6 +812,7 @@ function Sales() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-8" />
               <TableHead>Invoice</TableHead>
               <TableHead>{t("Date")}</TableHead>
               <TableHead>{t("Branch")}</TableHead>
@@ -224,103 +826,225 @@ function Sales() {
           </TableHeader>
           <TableBody>
             {shown.map((s) => (
-              <TableRow key={s.id}>
-                <TableCell className="font-mono text-xs">{s.invoice_no}</TableCell>
-                <TableCell>{new Date(s.created_at).toLocaleString()}</TableCell>
-                <TableCell>{bname(s.branch_id)}</TableCell>
-                <TableCell>
-                  {s.customers && s.customer_id ? (
-                    <>
-                      <Link
-                        to="/customers/$customerId"
-                        params={{ customerId: s.customer_id }}
-                        className="text-primary hover:underline"
-                      >
-                        {s.customers.name}
-                      </Link>{" "}
-                      <span className="tabular">{s.customers.phone}</span>
-                    </>
-                  ) : s.customers ? (
-                    <>
-                      {s.customers.name} <span className="tabular">{s.customers.phone}</span>
-                    </>
-                  ) : (
-                    "Walk-in"
-                  )}
-                </TableCell>
-                <TableCell className="text-xs">
-                  {s.sale_items.map((i, k) => (
-                    <div key={k}>
-                      {productLabel(i.inventory_items?.products)}{" "}
-                      <span className="font-mono text-muted-foreground">
-                        {i.inventory_items?.imei}
-                      </span>
-                      {i.inventory_items?.imei2 && (
-                        <div className="font-mono text-muted-foreground">
-                          IMEI 2: {i.inventory_items.imei2}
-                        </div>
-                      )}
-                      {canViewService && s.status !== "returned" && i.inventory_items?.imei && (
-                        <Link
-                          to="/service"
-                          search={{ imei: i.inventory_items.imei }}
-                          className="ml-2 text-primary hover:underline"
-                        >
-                          {t("Service history")}
-                        </Link>
-                      )}
-                    </div>
-                  ))}
-                </TableCell>
-                <TableCell>
-                  <Badge variant="outline" className="capitalize">
-                    {s.sale_type}
-                  </Badge>
-                  {s.status === "returned" && (
-                    <Badge variant="destructive" className="ml-1">
-                      Returned
-                    </Badge>
-                  )}
-                  {Number(s.discount) > 0 && (
-                    <div className="text-xs text-muted-foreground">
-                      −{taka(s.discount)} {s.discount_reason}
-                    </div>
-                  )}
-                </TableCell>
-                <TableCell className="text-right tabular">{taka(s.total)}</TableCell>
-                <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
-                <TableCell>
-                  <Link
-                    to="/receipt/$saleId"
-                    params={{ saleId: s.id }}
-                    className="inline-flex items-center gap-1 text-sm text-primary"
-                  >
-                    <Printer className="h-4 w-4" /> Print
-                  </Link>
-                  {canReturn(s) && s.status !== "returned" && (
+              <Fragment key={s.id}>
+                <TableRow>
+                  <TableCell>
                     <button
-                      className="ml-3 text-sm text-destructive"
-                      onClick={() => doReturn(s.id, s.invoice_no, s.payment_method)}
+                      type="button"
+                      aria-label={expanded.has(s.id) ? "Collapse sale" : "Expand sale"}
+                      onClick={() => toggleExpand(s.id)}
+                      className="rounded p-1 text-muted-foreground hover:bg-muted"
                     >
-                      {t("Return all")}
+                      <ChevronRight
+                        className={`h-4 w-4 transition-transform ${expanded.has(s.id) ? "rotate-90" : ""}`}
+                      />
                     </button>
-                  )}
-                  {canDelete(s) && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="ml-3 text-destructive"
-                      onClick={() => deleteSale(s)}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs">
+                    <Highlight text={s.invoice_no} query={debouncedSearch} />
+                  </TableCell>
+                  <TableCell>{new Date(s.created_at).toLocaleString()}</TableCell>
+                  <TableCell>{bname(s.branch_id)}</TableCell>
+                  <TableCell>
+                    {s.customers && s.customer_id ? (
+                      <>
+                        <Link
+                          to="/customers/$customerId"
+                          params={{ customerId: s.customer_id }}
+                          className="text-primary hover:underline"
+                        >
+                          <Highlight text={s.customers.name} query={debouncedSearch} />
+                        </Link>{" "}
+                        <span className="tabular">{s.customers.phone}</span>
+                      </>
+                    ) : s.customers ? (
+                      <>
+                        <Highlight text={s.customers.name} query={debouncedSearch} />{" "}
+                        <span className="tabular">{s.customers.phone}</span>
+                      </>
+                    ) : (
+                      "Walk-in"
+                    )}
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {s.sale_items.map((i, k) => (
+                      <div key={k}>
+                        {productLabel(i.inventory_items?.products)}{" "}
+                        {i.inventory_items?.imei ? (
+                          <Link
+                            to="/imei/$imei"
+                            params={{ imei: i.inventory_items!.imei }}
+                            className="font-mono text-primary hover:underline"
+                          >
+                            <Highlight text={i.inventory_items.imei} query={debouncedSearch} />
+                          </Link>
+                        ) : (
+                          <span className="font-mono text-muted-foreground">—</span>
+                        )}
+                        {i.inventory_items?.imei2 && (
+                          <div className="font-mono text-muted-foreground">
+                            IMEI 2:{" "}
+                            <Link
+                              to="/imei/$imei"
+                              params={{ imei: i.inventory_items!.imei2! }}
+                              className="font-mono text-primary hover:underline"
+                            >
+                              {i.inventory_items.imei2}
+                            </Link>
+                          </div>
+                        )}
+                        {canViewService && s.status !== "returned" && i.inventory_items?.imei && (
+                          <Link
+                            to="/service"
+                            search={{ imei: i.inventory_items.imei }}
+                            className="ml-2 text-primary hover:underline"
+                          >
+                            {t("Service history")}
+                          </Link>
+                        )}
+                      </div>
+                    ))}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="capitalize">
+                      {s.sale_type}
+                    </Badge>
+                    {s.status === "returned" && (
+                      <Badge variant="destructive" className="ml-1">
+                        Returned
+                      </Badge>
+                    )}
+                    {Number(s.discount) > 0 && (
+                      <div className="text-xs text-muted-foreground">
+                        −{taka(s.discount)} {s.discount_reason}
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular">{taka(s.total)}</TableCell>
+                  <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
+                  <TableCell>
+                    <Link
+                      to="/receipt/$saleId"
+                      params={{ saleId: s.id }}
+                      className="inline-flex items-center gap-1 text-sm text-primary"
                     >
-                      Delete
-                    </Button>
-                  )}
-                </TableCell>
-              </TableRow>
+                      <Printer className="h-4 w-4" /> Print
+                    </Link>
+                    {canReturn(s) && s.status !== "returned" && (
+                      <button
+                        className="ml-3 text-sm text-destructive"
+                        onClick={() => doReturn(s.id, s.invoice_no, s.payment_method)}
+                      >
+                        {t("Return all")}
+                      </button>
+                    )}
+                    {canDelete(s) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="ml-3 text-destructive"
+                        onClick={() => deleteSale(s)}
+                      >
+                        Delete
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+                {expanded.has(s.id) && (
+                  <TableRow key={`${s.id}-detail`} className="bg-muted/40">
+                    <TableCell />
+                    <TableCell colSpan={9} className="py-3">
+                      <div className="grid gap-4 text-sm sm:grid-cols-2">
+                        <div>
+                          <div className="mb-1 text-xs font-semibold text-muted-foreground">
+                            Items
+                          </div>
+                          <ul className="space-y-1">
+                            {s.sale_items.map((i, k) => (
+                              <li key={k} className="flex flex-wrap items-center gap-x-2 text-xs">
+                                <span>{productLabel(i.inventory_items?.products)}</span>
+                                {i.inventory_items?.imei && (
+                                  <Link
+                                    to="/imei/$imei"
+                                    params={{ imei: i.inventory_items!.imei }}
+                                    className="font-mono text-primary hover:underline"
+                                  >
+                                    <Highlight
+                                      text={i.inventory_items.imei}
+                                      query={debouncedSearch}
+                                    />
+                                  </Link>
+                                )}
+                                {i.inventory_items?.imei2 && (
+                                  <Link
+                                    to="/imei/$imei"
+                                    params={{ imei: i.inventory_items!.imei2! }}
+                                    className="font-mono text-primary hover:underline"
+                                  >
+                                    IMEI 2: {i.inventory_items.imei2}
+                                  </Link>
+                                )}
+                                <span className="tabular text-muted-foreground">
+                                  {taka(i.price)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div>
+                          <div className="mb-1 text-xs font-semibold text-muted-foreground">
+                            Payment
+                          </div>
+                          <dl className="space-y-1 text-xs">
+                            <div className="flex justify-between gap-4">
+                              <dt className="text-muted-foreground">Method</dt>
+                              <dd>{methodLabel(s.payment_method)}</dd>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                              <dt className="text-muted-foreground">Subtotal</dt>
+                              <dd className="tabular">{taka(s.subtotal)}</dd>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                              <dt className="text-muted-foreground">Discount</dt>
+                              <dd className="tabular">
+                                {taka(s.discount)}
+                                {s.discount_reason ? ` (${s.discount_reason})` : ""}
+                              </dd>
+                            </div>
+                            {Number(s.down_payment_discount) > 0 && (
+                              <div className="flex justify-between gap-4">
+                                <dt className="text-muted-foreground">Down-payment discount</dt>
+                                <dd className="tabular">{taka(s.down_payment_discount)}</dd>
+                              </div>
+                            )}
+                            <div className="flex justify-between gap-4">
+                              <dt className="text-muted-foreground">Total</dt>
+                              <dd className="tabular font-medium">{taka(s.total)}</dd>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                              <dt className="text-muted-foreground">Paid</dt>
+                              <dd className="tabular font-medium">{taka(s.paid)}</dd>
+                            </div>
+                            {partnerOfSale.has(s.id) && (
+                              <div className="flex justify-between gap-4">
+                                <dt className="text-muted-foreground">Finance partner</dt>
+                                <dd>
+                                  {partners.find((p) => p.id === partnerOfSale.get(s.id))?.name ??
+                                    ""}
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
+                        </div>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                )}
+              </Fragment>
             ))}
             {shown.length === 0 && (
               <TableRow>
-                <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
+                <TableCell colSpan={10} className="py-8 text-center text-muted-foreground">
                   {error
                     ? "Could not load sales."
                     : data.length

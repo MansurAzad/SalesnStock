@@ -99,6 +99,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
   const detailMenus: [string, MenuKey][] = [
     ["/service", "inventory"],
     ["/customers_", "customers"],
+    ["/imei/", "inventory"],
     ["/receipt/", "sales"],
     ["/purchase-print/", "purchases"],
     ["/kisti-receipt/", "installments"],
@@ -122,6 +123,7 @@ export function navPathForLocation(path: string) {
     ["/receipt/", "/sales"],
     ["/purchase-print/", "/purchases"],
     ["/kisti-receipt/", "/installments"],
+    ["/imei/", "/inventory"],
   ];
   return detailMenus.find(([prefix]) => path.startsWith(prefix))?.[1] ?? path;
 }

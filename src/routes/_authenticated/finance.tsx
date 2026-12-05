@@ -1,6 +1,7 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, Download, Filter, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
@@ -11,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Dialog,
   DialogContent,
@@ -37,6 +40,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { PAYMENT_METHODS } from "@/lib/payment-methods";
+import { downloadCsv } from "@/lib/csv";
+import { localDayEndIso, localDayStartIso } from "@/lib/date";
 
 export const Route = createFileRoute("/_authenticated/finance")({
   head: () => ({
@@ -44,6 +49,19 @@ export const Route = createFileRoute("/_authenticated/finance")({
       { title: "Finance partners — Dealer ERP" },
       { name: "description", content: "Third-party finance sales and settlements." },
     ],
+  }),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    q?: string | undefined;
+    partner?: string | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+  } => ({
+    q: typeof search["q"] === "string" ? search["q"] : undefined,
+    partner: typeof search["partner"] === "string" ? search["partner"] : undefined,
+    from: typeof search["from"] === "string" ? search["from"] : undefined,
+    to: typeof search["to"] === "string" ? search["to"] : undefined,
   }),
   component: Finance,
 });
@@ -72,24 +90,108 @@ type FinanceCaseRecord = {
 };
 
 function Finance() {
+  const urlSearch = Route.useSearch();
+  const navigate = useNavigate();
   const { t } = useT();
   const { data: me } = useMe();
   const [branch, setBranch] = useState("");
   const [status, setStatus] = useState("pending");
+  const [q, setQ] = useState(urlSearch.q ?? "");
+  const [partnerFilter, setPartnerFilter] = useState(urlSearch.partner ?? "any");
+  const [from, setFrom] = useState(urlSearch.from ?? "");
+  const [to, setTo] = useState(urlSearch.to ?? "");
+  const [filtersOpen, setFiltersOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 768,
+  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const { data: branches = [] } = useBranches();
   const { data: partners = [], error: partnersError } = usePartners();
   const [editingCase, setEditingCase] = useState<FinanceCaseRecord | null>(null);
   const qc = useQueryClient();
+
+  // Shared link reopens the same filters: URL -> local state.
+  useEffect(() => {
+    setQ(urlSearch.q ?? "");
+    setPartnerFilter(urlSearch.partner ?? "any");
+    setFrom(urlSearch.from ?? "");
+    setTo(urlSearch.to ?? "");
+  }, [urlSearch.q, urlSearch.partner, urlSearch.from, urlSearch.to]);
+
+  // Local state -> URL, so a copied link reopens the same filters.
+  const searchOut = useMemo(
+    () => ({
+      q: q || undefined,
+      partner: partnerFilter === "any" ? undefined : partnerFilter,
+      from: from || undefined,
+      to: to || undefined,
+    }),
+    [q, partnerFilter, from, to],
+  );
+  const searchOutJson = JSON.stringify(searchOut);
+  const urlJson = JSON.stringify({
+    q: urlSearch.q,
+    partner: urlSearch.partner,
+    from: urlSearch.from,
+    to: urlSearch.to,
+  });
+  useEffect(() => {
+    if (searchOutJson !== urlJson) {
+      navigate({ to: "/finance", search: searchOut, replace: true });
+    }
+  }, [searchOutJson, urlJson, navigate, searchOut]);
+
   const { data: cases = [], error: casesError } = useQuery({
-    queryKey: ["finance-cases", branch, status],
+    // Partner + dates live in the key, so changing a filter refetches the
+    // filtered set instead of filtering stale cached rows.
+    queryKey: ["finance-cases", branch, status, partnerFilter, from, to],
     enabled: !!branch,
     queryFn: async () => {
-      let q = supabase.from("finance_cases").select("*").order("created_at", { ascending: false });
+      let q = supabase
+        .from("finance_cases")
+        .select("*, sales(invoice_no)")
+        .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
       if (status !== "any") q = q.eq("status", status);
+      if (partnerFilter !== "any") q = q.eq("partner_id", partnerFilter);
+      if (from) q = q.gte("created_at", localDayStartIso(from));
+      if (to) q = q.lte("created_at", localDayEndIso(to));
       return fetchAllPages(q);
     },
   });
+  const shown = cases.filter(
+    (c) =>
+      !q ||
+      [c.customer_name, c.customer_phone, c.ref_no, c.payer_name, c.sales?.invoice_no]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.toLowerCase()),
+  );
+  const filtersActive = [q, partnerFilter !== "any", from, to].filter(Boolean).length;
+  function clearAll() {
+    setQ("");
+    setPartnerFilter("any");
+    setFrom("");
+    setTo("");
+  }
+  function exportCsv() {
+    downloadCsv(
+      shown.map((c) => ({
+        Date: new Date(c.created_at).toLocaleDateString(),
+        Branch: bname(c.branch_id),
+        Partner: pname(c.partner_id),
+        "Payment sender": c.payer_name ?? "",
+        Ref: c.ref_no ?? "",
+        Customer: c.customer_name,
+        Phone: c.customer_phone ?? "",
+        Invoice: c.sales?.invoice_no ?? "",
+        Amount: Number(c.amount),
+        Received: c.status === "settled" ? Number(c.amount) - Number(c.commission) : 0,
+        "Partner fee": Number(c.commission),
+        Status: c.status,
+      })),
+      `finance-cases-${from || "all"}-to-${to || "all"}.csv`,
+    );
+  }
   const pname = (id: string) => partners.find((p) => p.id === id)?.name ?? "";
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
   // The receivable must not change when the list filter changes, so it is
@@ -161,6 +263,72 @@ function Finance() {
     qc.invalidateQueries({ queryKey: ["finance-cases"] });
   }
 
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Search</Label>
+        <Input
+          className="w-64 bg-card"
+          placeholder="Search case, customer, invoice…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Status</Label>
+        <Select value={status} onValueChange={setStatus}>
+          <SelectTrigger className="w-40 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {["pending", "settled", "cancelled", "any"].map((s) => (
+              <SelectItem key={s} value={s} className="capitalize">
+                {s}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Partner</Label>
+        <Select value={partnerFilter} onValueChange={setPartnerFilter}>
+          <SelectTrigger className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All partners</SelectItem>
+            {partners.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">From</Label>
+        <Input
+          type="date"
+          className="w-40 bg-card"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">To</Label>
+        <Input
+          type="date"
+          className="w-40 bg-card"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+        />
+      </div>
+    </div>
+  );
+
   return (
     <div>
       <PageHeader title={t("Finance")}>
@@ -178,23 +346,50 @@ function Finance() {
           <TabsTrigger value="partners">Partners</TabsTrigger>
         </TabsList>
         <TabsContent value="cases">
-          <div className="mb-3 flex items-center gap-2">
-            <Select value={status} onValueChange={setStatus}>
-              <SelectTrigger className="w-40 bg-card">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {["pending", "settled", "cancelled", "any"].map((s) => (
-                  <SelectItem key={s} value={s} className="capitalize">
-                    {s}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <div className="ml-auto text-sm">
-              Receivable from partners: <b className="tabular">{taka(pendingTotal)}</b>
+          <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <CollapsibleTrigger asChild>
+                <Button variant="outline" size="sm" className="hidden md:inline-flex">
+                  <Filter className="mr-1 h-4 w-4" />
+                  Filters
+                  {filtersActive > 0 && (
+                    <Badge variant="secondary" className="ml-1">
+                      {filtersActive}
+                    </Badge>
+                  )}
+                  <ChevronDown
+                    className={`ml-1 h-4 w-4 transition-transform ${filtersOpen ? "rotate-180" : ""}`}
+                  />
+                </Button>
+              </CollapsibleTrigger>
+              <FilterDrawer
+                open={drawerOpen}
+                onOpenChange={setDrawerOpen}
+                title={t("Filters")}
+                activeFilterCount={filtersActive}
+                onClearAll={clearAll}
+              >
+                {renderFilterControls()}
+              </FilterDrawer>
+              <span className="text-sm text-muted-foreground">
+                {shown.length} of {cases.length} cases
+              </span>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
+                  <Download className="mr-1 h-4 w-4" /> CSV
+                </Button>
+                {filtersActive > 0 && (
+                  <Button variant="ghost" size="sm" onClick={clearAll}>
+                    <X className="mr-1 h-4 w-4" /> Clear all
+                  </Button>
+                )}
+                <div className="text-sm">
+                  Receivable from partners: <b className="tabular">{taka(pendingTotal)}</b>
+                </div>
+              </div>
             </div>
-          </div>
+            <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
+          </Collapsible>
           <Card>
             <Table>
               <TableHeader>
@@ -214,7 +409,7 @@ function Finance() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {cases.map((c) => (
+                {shown.map((c) => (
                   <TableRow key={c.id}>
                     <TableCell className="text-xs">
                       {new Date(c.created_at).toLocaleDateString()}
@@ -280,10 +475,10 @@ function Finance() {
                     </TableCell>
                   </TableRow>
                 ))}
-                {!cases.length && (
+                {!shown.length && (
                   <TableRow>
                     <TableCell colSpan={12} className="py-8 text-center text-muted-foreground">
-                      No finance sales.
+                      {cases.length ? "No finance cases match these filters." : "No finance sales."}
                     </TableCell>
                   </TableRow>
                 )}
