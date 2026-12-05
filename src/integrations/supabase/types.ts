@@ -2412,11 +2412,23 @@ export type Database = {
         Returns: undefined;
       };
       delete_purchase: {
-        Args: { _purchase: string; _reason: string };
+        Args: {
+          _purchase: string;
+          _reason: string;
+          // 0053 (M-4): force delete of a paid purchase. Optional so
+          // the existing 2-arg call shape stays valid.
+          _force_paid?: boolean;
+        };
         Returns: undefined;
       };
       delete_sale: {
-        Args: { _reason: string; _sale: string };
+        Args: {
+          _reason: string;
+          _sale: string;
+          // 0053 (M-4): force delete of a paid sale. Optional so the
+          // existing 2-arg call shape stays valid.
+          _force_paid?: boolean;
+        };
         Returns: undefined;
       };
       has_role: {
@@ -2548,6 +2560,11 @@ export type Database = {
           qty: number;
           cost_value: number;
           retail_value: number;
+          // 0050 (M-15): damaged + in-transit stock values (cost).
+          damaged_qty: number;
+          damaged_cost_value: number;
+          in_transit_qty: number;
+          in_transit_cost_value: number;
         }[];
       };
       stock_imei_ledger: {
@@ -2600,6 +2617,12 @@ export type Database = {
         Args: { _reason: string; _transaction: string };
         Returns: undefined;
       };
+      reverse_finance_settlement: {
+        // 0051 (M-18): unsettle a settled case — case back to pending
+        // with offsetting partner-ledger + cash-book rows.
+        Args: { _case: string; _reason: string };
+        Returns: undefined;
+      };
       record_hq_deposit: {
         Args: { _amount: number; _branch: string; _method: string; _note: string };
         Returns: string;
@@ -2611,6 +2634,11 @@ export type Database = {
           _day: string | null;
           _note: string | null;
           _opening: number | null;
+          // 0050 (M-6): 6-arg overload — true only after the user
+          // confirms a typed opening that differs from the computed
+          // carry-forward. Optional so the old 5-arg call shape stays
+          // valid; a single Args object cannot express two overloads.
+          _confirmed?: boolean;
         };
         Returns: undefined;
       };

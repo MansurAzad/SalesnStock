@@ -17,7 +17,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
-import { isValidImei, matchesImei } from "@/lib/imei";
+import { findBlockingImeiRow, isValidImei, matchesImei } from "@/lib/imei";
 import { parsePurchaseImeiRows } from "@/lib/purchase-imei";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
@@ -354,11 +354,11 @@ export function PurchaseOrders({ branch }: { branch: string }) {
     }
     setSavingReceipt(true);
     const uniqueImeis = [...new Set(parsedReceipt.map((row) => row.imei))];
-    let existingItems: { imei: string }[] = [];
+    let existingItems: { imei: string; status: string | null }[] = [];
     let existingError: Error | null = null;
     try {
       existingItems = await fetchAllPages(
-        supabase.from("inventory_items").select("imei").eq("branch_id", order.branch_id),
+        supabase.from("inventory_items").select("imei,status").eq("branch_id", order.branch_id),
       );
     } catch (error) {
       existingError = error instanceof Error ? error : new Error(String(error));
@@ -368,9 +368,12 @@ export function PurchaseOrders({ branch }: { branch: string }) {
       toast.error(existingError.message);
       return;
     }
-    const matchedExisting = (existingItems ?? []).find((item) =>
-      uniqueImeis.some((imei) => matchesImei(item.imei, imei)),
-    );
+    // A 'returned' or 'damaged' row frees its IMEI for re-purchase
+    // (0048 / 0055 reuse the row); any other live row blocks. The
+    // server is the final guard.
+    const matchedExisting = uniqueImeis
+      .map((imei) => findBlockingImeiRow(existingItems ?? [], imei))
+      .find((row) => row !== null);
     if (matchedExisting) {
       setSavingReceipt(false);
       toast.error(`IMEI ${matchedExisting.imei} is already in branch inventory`);

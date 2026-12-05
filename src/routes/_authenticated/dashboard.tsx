@@ -19,12 +19,18 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { netSalesBreakdown } from "@/lib/sales-breakdown";
-import { localDate } from "@/lib/date";
+import { dhakaDate, dhakaDayStartIso } from "@/lib/date";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({ meta: [{ title: "Dashboard — Dealer ERP" }] }),
   component: Dashboard,
 });
+
+// L-15: this used to sum every transaction ever (no date filter) under
+// "All-time net movement" — but with no opening balance and every method
+// mixed in, that number is not cash in hand. It is now this month's
+// income-minus-expense, labelled as a movement, never as a balance.
+export const NET_MOVEMENT_LABEL = "Net cash-book movement, this month (not a balance)";
 
 function Dashboard() {
   const { t } = useT();
@@ -35,17 +41,19 @@ function Dashboard() {
     queryKey: ["dashboard", branch],
     enabled: !!branch,
     queryFn: async () => {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const month = new Date(today.getFullYear(), today.getMonth(), 1);
-      const todayStr = localDate();
+      // "Today" and "this month" are Dhaka calendar days, not the device's
+      // local days: a device in another timezone must bucket the same sales
+      // as a Dhaka device (M-8). dhakaDayStartIso is timezone-independent.
+      const todayStr = dhakaDate();
+      const todayStart = new Date(dhakaDayStartIso(todayStr));
+      const monthStart = new Date(dhakaDayStartIso(`${todayStr.slice(0, 7)}-01`));
       const scoped = branch !== "all";
 
       const salesBase = supabase
         .from("sales")
         .select("id,invoice_no,total,paid,sale_type,status,created_at,branch_id,customer_id")
         .neq("status", "returned")
-        .gte("created_at", month.toISOString())
+        .gte("created_at", monthStart.toISOString())
         .order("created_at", { ascending: false });
       const stockBase = supabase
         .from("inventory_items")
@@ -55,7 +63,13 @@ function Dashboard() {
         .from("installments")
         .select("amount,paid_amount,due_date")
         .eq("cancelled", false);
-      const txBase = supabase.from("transactions").select("kind,amount");
+      const txBase = supabase
+        .from("transactions")
+        .select("kind,amount")
+        // L-15: month-scoped, like the sales cards — fetching the whole
+        // transaction history on every dashboard load for a number that
+        // is not a balance was the other half of the problem.
+        .gte("created_at", monthStart.toISOString());
       const finBase = supabase
         .from("finance_cases")
         .select("id,amount,status")
@@ -85,7 +99,7 @@ function Dashboard() {
       // returned, and the cards label the total as such. The query
       // already excludes returned sales.
       const todayBreakdown = netSalesBreakdown(
-        sales.filter((x) => new Date(x.created_at) >= today),
+        sales.filter((x) => new Date(x.created_at) >= todayStart),
       );
       const monthBreakdown = netSalesBreakdown(sales);
 
@@ -165,7 +179,7 @@ function Dashboard() {
       danger: (data?.overdue ?? 0) > 0,
     },
     {
-      label: "All-time net movement (all methods)",
+      label: NET_MOVEMENT_LABEL,
       value: taka(data?.ledgerNet),
       to: "/accounts",
     },

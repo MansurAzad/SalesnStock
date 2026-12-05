@@ -68,7 +68,7 @@ export function DailyCash({
     setSeeded(key);
   }, [s, branch, day, seeded]);
 
-  async function save() {
+  async function save(confirmed = false) {
     const n = (v: string) => (v.trim() === "" ? null : Number(v));
     const o = n(opening);
     const c = n(counted);
@@ -84,12 +84,24 @@ export function DailyCash({
       toast.error("Enter the opening cash, the counted cash, or both");
       return;
     }
+    // M-6: the day book shows the computed carry-forward as the opening.
+    // A typed opening that differs from it needs an explicit confirmation
+    // — a typo here silently moves every later day's closing. The server
+    // enforces the same check, so this warning is only the friendly path.
+    if (o !== null && !confirmed && s && o !== Number(s.opening_cash)) {
+      const ok = window.confirm(
+        `Opening cash ${taka(o)} differs from the computed carry-forward ${taka(Number(s.opening_cash))} for ${day}. Save it anyway?`,
+      );
+      if (!ok) return;
+      return save(true);
+    }
     const { error } = await supabase.rpc("save_daily_cash_opening", {
       _branch: branch,
       _day: day,
       _opening: o,
       _counted: c,
       _note: note.trim(),
+      _confirmed: confirmed,
     });
     if (error) {
       toast.error(error.message);
@@ -183,9 +195,18 @@ export function DailyCash({
               {line("Cash sales", Number(s.cash_sales), { cash: true })}
               {line("Bank / card sales", Number(s.bank_card_sales))}
               {line("MFS sales", Number(s.mfs_sales))}
-              {line("Sold on kisti today, still to collect", Number(s.credit_sales), {
-                memo: true,
-              })}
+              {/* L-14b: credit_sales sums Σ(total − paid) over
+                  sale_type='installment', which includes partner-financed
+                  sales — that balance is the partner's, not a customer's
+                  kisti. The figure is a memo either way; the label now
+                  says what it actually contains. */}
+              {line(
+                "Sold on credit today, still to collect (kisti + partner receivables)",
+                Number(s.credit_sales),
+                {
+                  memo: true,
+                },
+              )}
               {line("Kisti collected today", Number(s.collections))}
               {line("of which cash", Number(s.cash_collections), { cash: true })}
               {line("of which bKash / Nagad / Rocket", Number(s.mfs_collections), { memo: true })}
@@ -282,7 +303,7 @@ export function DailyCash({
                 />
               </div>
               <div className="flex items-end">
-                <Button className="w-full" onClick={save}>
+                <Button className="w-full" onClick={() => save()}>
                   {t("Save day book")}
                 </Button>
               </div>

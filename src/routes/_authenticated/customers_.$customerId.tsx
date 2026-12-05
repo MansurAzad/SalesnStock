@@ -21,7 +21,11 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { localToday } from "@/lib/date";
-import { customerOutstanding, partnerReceivable } from "@/lib/customer-outstanding";
+import {
+  customerOutstanding,
+  overdueKistiTotal,
+  partnerReceivable,
+} from "@/lib/customer-outstanding";
 
 export const Route = createFileRoute("/_authenticated/customers_/$customerId")({
   head: () => ({ meta: [{ title: "Customer — Dealer ERP" }] }),
@@ -180,14 +184,12 @@ function CustomerDetail() {
   const kistiPaid = installments
     .filter((i) => !i.cancelled)
     .reduce((a, i) => a + Number(i.paid_amount), 0);
-  const kistiDue = installments
-    .filter((i) => !i.cancelled)
-    .reduce((a, i) => a + Math.max(0, Number(i.amount) - Number(i.paid_amount)), 0);
-  const overdue = installments
-    .filter(
-      (i) => !i.cancelled && i.due_date < localToday() && Number(i.paid_amount) < Number(i.amount),
-    )
-    .reduce((a, i) => a + (Number(i.amount) - Number(i.paid_amount)), 0);
+  // L-17: `kistiDue` (the remaining total over ALL non-cancelled
+  // installments) used to be computed here but was never rendered — the page
+  // already shows that money inside `outstanding`, so it was removed rather
+  // than adding a third near-duplicate number. `overdue` is clamped per
+  // installment inside overdueKistiTotal, like the row-wise `due` below.
+  const overdue = overdueKistiTotal(installments, localToday());
   // H-9: the partner-financed share of a sale (total - paid) is the partner's
   // debt, not the customer's. It is excluded from outstanding — pending and
   // settled alike, since settle_finance never touches sales — and the part

@@ -46,3 +46,35 @@ export function matchesImei(stored: string | null | undefined, scanned: string):
   const c = extractImei(b);
   return !!c && (a === c || a.slice(0, 15) === c);
 }
+
+/**
+ * One inventory row as the purchase pre-checks see it: the IMEI plus the
+ * status that decides whether the phone is still live stock.
+ */
+export type ImeiInventoryRow = {
+  imei: string | null | undefined;
+  status: string | null | undefined;
+};
+
+/**
+ * Finds the inventory row that blocks buying `scanned` again, or null when
+ * the IMEI is free to re-add. Only a row with status 'returned' (written
+ * off, or returned to the supplier) or 'damaged' frees its IMEI — the
+ * server reuses that row on re-purchase (0048 for 'returned', 0055 for
+ * 'damaged'). Every other status blocks, and so does a row whose status
+ * is missing or unknown: fail-closed, because a phone we cannot prove is
+ * gone must be treated as still on the shelf. Mirrors the server dup
+ * check in create_purchase_unplanned, which ignores 'returned' and
+ * 'damaged' rows only.
+ */
+export function findBlockingImeiRow<T extends ImeiInventoryRow>(
+  items: readonly T[],
+  scanned: string,
+): T | null {
+  for (const item of items) {
+    if (!matchesImei(item.imei, scanned)) continue;
+    if (item.status === "returned" || item.status === "damaged") continue;
+    return item;
+  }
+  return null;
+}

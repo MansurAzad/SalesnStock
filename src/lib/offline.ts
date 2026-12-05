@@ -235,11 +235,36 @@ export async function syncNow(): Promise<{ applied: number; conflicts: number }>
       });
       if (error) {
         if (isNetworkError(error)) break;
-        // 23505 = this client_ref was already applied by another device/session:
-        // the server is the source of truth, so drop it instead of reporting a clash.
+        // 23505 = this client_ref was already recorded by another
+        // device/session — but that no longer means "applied". With
+        // claim-then-apply (0049) the replay may have lost the claim and
+        // recorded a conflict instead, and a 23505 can also come from
+        // inside the replay. The server row is the source of truth: only
+        // drop/count the op as applied when the row says 'applied';
+        // otherwise the op stays visible with the stored error.
         if (error.code === "23505" || /duplicate key|already exists/i.test(error.message)) {
-          ops = ops.filter((o) => o.client_ref !== op.client_ref);
-          applied++;
+          const { data: row } = await supabase
+            .from("offline_ops")
+            .select("status,error")
+            .eq("client_ref", op.client_ref)
+            .maybeSingle();
+          if (row?.status === "applied") {
+            ops = ops.filter((o) => o.client_ref !== op.client_ref);
+            applied++;
+          } else {
+            ops = ops.map((o) =>
+              o.client_ref === op.client_ref
+                ? {
+                    ...o,
+                    state: "conflict",
+                    error:
+                      row?.error ??
+                      "This entry was already synced by another device, but the result could not be read. Check the Sync page.",
+                  }
+                : o,
+            );
+            conflicts++;
+          }
           await save();
           continue;
         }

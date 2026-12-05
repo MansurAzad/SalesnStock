@@ -16,7 +16,8 @@ import {
   useProducts,
   useSettings,
 } from "@/lib/erp";
-import { isValidImei, matchesImei } from "@/lib/imei";
+import { findBlockingImeiRow, isValidImei, matchesImei } from "@/lib/imei";
+import { isPaidDeleteRefusal, paidAmountFromRefusal } from "@/lib/force-delete";
 import { useT } from "@/lib/i18n";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { Card } from "@/components/ui/card";
@@ -258,11 +259,11 @@ function Receive({ branch }: { branch: string }) {
     setBusy(true);
     try {
       const uniqueImeis = [...new Set(lines.map((line) => line.imei))];
-      let existingItems: { imei: string }[] = [];
+      let existingItems: { imei: string; status: string | null }[] = [];
       let existingError: Error | null = null;
       try {
         existingItems = await fetchAllPages(
-          supabase.from("inventory_items").select("imei").eq("branch_id", branch),
+          supabase.from("inventory_items").select("imei,status").eq("branch_id", branch),
         );
       } catch (error) {
         existingError = error instanceof Error ? error : new Error(String(error));
@@ -271,9 +272,12 @@ function Receive({ branch }: { branch: string }) {
         toast.error(existingError.message);
         return;
       }
-      const matchedExisting = (existingItems ?? []).find((item) =>
-        uniqueImeis.some((imei) => matchesImei(item.imei, imei)),
-      );
+      // A 'returned' or 'damaged' row frees its IMEI for re-purchase
+      // (0048 / 0055 reuse the row); any other live row blocks. The
+      // server is the final guard.
+      const matchedExisting = uniqueImeis
+        .map((imei) => findBlockingImeiRow(existingItems ?? [], imei))
+        .find((row) => row !== null);
       if (matchedExisting) {
         toast.error(`IMEI ${matchedExisting.imei} is already in branch inventory`);
         return;
@@ -473,6 +477,17 @@ function History({ branch }: { branch: string }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paying, setPaying] = useState<{ id: string; amount: string } | null>(null);
   const [payMethod, setPayMethod] = useState("cash");
+  // M-4 force-delete dialog (migration 0053): delete_purchase refuses a
+  // paid purchase unless _force_paid is passed. The refusal opens this
+  // in-app dialog (never window.confirm) showing the paid amount;
+  // confirming retries the same delete with _force_paid: true.
+  const [forceDeletePurchase, setForceDeletePurchase] = useState<{
+    id: string;
+    supplier_invoice: string | null;
+    paid: number;
+    reason: string;
+  } | null>(null);
+  const [forceDeleting, setForceDeleting] = useState(false);
 
   // Shared link reopens the same filters: URL -> local state.
   useEffect(() => {
@@ -690,7 +705,7 @@ function History({ branch }: { branch: string }) {
     toast.success("Returned to supplier");
     qc.invalidateQueries();
   }
-  async function deletePurchase(p: { id: string; supplier_invoice: string | null }) {
+  async function deletePurchase(p: { id: string; supplier_invoice: string | null; paid: number }) {
     if (
       !window.confirm(
         `Delete purchase ${p.supplier_invoice ?? ""}? The purchase, its items and its payment records will be permanently deleted.`,
@@ -704,12 +719,43 @@ function History({ branch }: { branch: string }) {
       _reason: reason.trim(),
     });
     if (error) {
+      // M-4 (0053): a paid purchase is refused unless the delete is
+      // forced. Open the in-app force dialog with the paid amount
+      // instead of a bare error toast; the amount comes from the RPC
+      // message when it names one, else from the row.
+      if (isPaidDeleteRefusal(error.message)) {
+        setForceDeletePurchase({
+          id: p.id,
+          supplier_invoice: p.supplier_invoice,
+          paid: paidAmountFromRefusal(error.message) ?? Number(p.paid),
+          reason: reason.trim(),
+        });
+        return;
+      }
       toast.error(error.message);
       return;
     }
     toast.success("Purchase deleted");
     // H-1: a deleted purchase also changes stock, supplier dues and report
     // aggregates, so every money list goes stale — not just ["purchases"].
+    void invalidateMoneyQueries(qc);
+  }
+  async function submitForceDeletePurchase() {
+    if (!forceDeletePurchase || forceDeleting) return;
+    setForceDeleting(true);
+    const { error } = await supabase.rpc("delete_purchase", {
+      _purchase: forceDeletePurchase.id,
+      _reason: forceDeletePurchase.reason,
+      _force_paid: true,
+    });
+    setForceDeleting(false);
+    if (error) {
+      toast.error(error.message);
+      setForceDeletePurchase(null);
+      return;
+    }
+    toast.success("Purchase deleted");
+    setForceDeletePurchase(null);
     void invalidateMoneyQueries(qc);
   }
 
@@ -1097,6 +1143,43 @@ function History({ branch }: { branch: string }) {
             >
               Save payment
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={!!forceDeletePurchase}
+        onOpenChange={(value) => {
+          if (!value) setForceDeletePurchase(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Delete paid purchase {forceDeletePurchase?.supplier_invoice ?? ""}?
+            </DialogTitle>
+            <DialogDescription>
+              This purchase already has {taka(forceDeletePurchase?.paid ?? 0)} paid to the supplier.
+              Deleting it permanently removes the purchase and its payment records for that money.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              The paid amount is recorded in the audit log with the delete, but the money records
+              themselves are gone. Only delete a paid purchase when the payment was a mistake or
+              test entry.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setForceDeletePurchase(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={forceDeleting}
+                onClick={() => void submitForceDeletePurchase()}
+              >
+                {forceDeleting ? "Deleting…" : "Delete anyway"}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>
