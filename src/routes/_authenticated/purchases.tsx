@@ -8,6 +8,7 @@ import { ScanButton } from "@/components/BarcodeScanner";
 import { PurchaseOrders } from "@/components/PurchaseOrders";
 import {
   canAccessMenu,
+  canDeleteBranchRecord,
   productLabel,
   taka,
   useBranches,
@@ -428,6 +429,26 @@ function History({ branch }: { branch: string }) {
     toast.success("Returned to supplier");
     qc.invalidateQueries();
   }
+  async function deletePurchase(p: { id: string; supplier_invoice: string | null }) {
+    if (
+      !window.confirm(
+        `Delete purchase ${p.supplier_invoice ?? ""}? The purchase, its items and its payment records will be permanently deleted.`,
+      )
+    )
+      return;
+    const reason = window.prompt(`Reason for deleting this purchase?`);
+    if (!reason?.trim()) return;
+    const { error } = await supabase.rpc("delete_purchase", {
+      _purchase: p.id,
+      _reason: reason.trim(),
+    });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Purchase deleted");
+    qc.invalidateQueries();
+  }
 
   return (
     <Card>
@@ -512,6 +533,16 @@ function History({ branch }: { branch: string }) {
                         Print
                       </Link>
                     </Button>
+                    {canDeleteBranchRecord(me, p.branch_id) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive"
+                        onClick={() => deletePurchase(p)}
+                      >
+                        Delete
+                      </Button>
+                    )}
                   </div>
                 </TableCell>
               </TableRow>

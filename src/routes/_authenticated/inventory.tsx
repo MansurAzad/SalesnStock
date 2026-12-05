@@ -7,6 +7,7 @@ import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ScanButton } from "@/components/BarcodeScanner";
 import {
   canAddProduct,
+  canDeleteBranchRecord,
   isDealerHouseManager,
   isDealerHouseUser,
   productLabel,
@@ -15,6 +16,7 @@ import {
   useMe,
   useProducts,
   useSettings,
+  type Me,
 } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
@@ -155,6 +157,59 @@ function Inventory() {
     qc.invalidateQueries({ queryKey: ["inventory"] });
   }
 
+  async function deleteInventoryItem(id: string, imei: string) {
+    const reason = window.prompt(
+      `Delete IMEI ${imei}? This permanently deletes the item and its history.`,
+    );
+    if (!reason?.trim()) return;
+    const { error } = await supabase.rpc("delete_inventory_item", {
+      _item: id,
+      _reason: reason.trim(),
+    });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Item deleted");
+    qc.invalidateQueries({ queryKey: ["inventory"] });
+  }
+
+  async function deleteAllDamaged() {
+    const productIds = [...new Set(filtered.map((i) => i.product_id))];
+    if (productIds.length > 1) {
+      toast.error(
+        "The damaged items span more than one product. Delete them one at a time instead.",
+      );
+      return;
+    }
+    const reason = window.prompt(
+      `Delete ${filtered.length} damaged item${filtered.length === 1 ? "" : "s"}? This permanently deletes them and their history.`,
+    );
+    if (!reason?.trim()) return;
+    let deleted = 0;
+    let firstRefusal: string | null = null;
+    for (const item of filtered) {
+      const { error } = await supabase.rpc("delete_inventory_item", {
+        _item: item.id,
+        _reason: reason.trim(),
+      });
+      if (error) {
+        if (!firstRefusal) firstRefusal = error.message;
+      } else {
+        deleted++;
+      }
+    }
+    const refused = filtered.length - deleted;
+    if (refused === 0) {
+      toast.success(`Deleted ${deleted} damaged item${deleted === 1 ? "" : "s"}`);
+    } else {
+      toast.error(
+        `Deleted ${deleted} of ${filtered.length} damaged items. ${refused} refused: ${firstRefusal}`,
+      );
+    }
+    qc.invalidateQueries({ queryKey: ["inventory"] });
+  }
+
   async function adjustStock(id: string, direction: "add" | "remove") {
     const reason = window.prompt(
       direction === "remove"
@@ -219,6 +274,16 @@ function Inventory() {
                 ))}
               </SelectContent>
             </Select>
+            {status === "damaged" && filtered.length > 0 && canManageAny && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-destructive"
+                onClick={deleteAllDamaged}
+              >
+                Delete all damaged
+              </Button>
+            )}
             <div className="ml-auto self-center text-sm text-muted-foreground">
               {filtered.length} pcs
             </div>
@@ -304,6 +369,16 @@ function Inventory() {
                               Add back to stock
                             </Button>
                           )}
+                          {(i.status === "in_stock" || i.status === "damaged") && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-destructive"
+                              onClick={() => deleteInventoryItem(i.id, i.imei)}
+                            >
+                              Delete
+                            </Button>
+                          )}
                         </div>
                       </TableCell>
                     )}
@@ -327,6 +402,7 @@ function Inventory() {
               })
             }
             canManage={!!me?.canWriteHq}
+            me={me}
             canRequestStaffProductCreation={!!me && !me.canWriteHq && !!me.branch_id}
             staffProductCreationEnabled={settings?.allow_staff_product_creation}
             isHq={!!me?.isHq}
@@ -346,6 +422,7 @@ function ProductsTab({
   onSelectBranch,
   canAdd,
   canManage,
+  me,
   canRequestStaffProductCreation,
   staffProductCreationEnabled,
   isHq,
@@ -358,6 +435,7 @@ function ProductsTab({
   onSelectBranch: (id: string) => void;
   canAdd: boolean;
   canManage: boolean;
+  me: Me | null | undefined;
   canRequestStaffProductCreation: boolean;
   staffProductCreationEnabled: boolean | undefined;
   isHq: boolean;
@@ -546,22 +624,28 @@ function ProductsTab({
   async function deleteProduct(product: (typeof products)[number]) {
     if (
       !window.confirm(
-        `Delete ${productLabel(product)}? Products used by inventory cannot be deleted.`,
+        `Delete ${productLabel(product)}? This permanently deletes the product, its stock and its purchase history.`,
       )
     )
       return;
-    const { error } = await supabase.from("products").delete().eq("id", product.id);
+    const reason = window.prompt(`Reason for deleting ${productLabel(product)}?`);
+    if (!reason?.trim()) return;
+    const { error } = await supabase.rpc("delete_product", {
+      _product: product.id,
+      _reason: reason.trim(),
+    });
     if (error) {
-      toast.error(
-        error.code === "23503"
-          ? "This product has stock or sales history and cannot be deleted."
-          : error.message,
-      );
+      toast.error(error.message);
       return;
     }
     toast.success("Product deleted");
     qc.invalidateQueries({ queryKey: ["products"] });
+    qc.invalidateQueries({ queryKey: ["inventory"] });
   }
+  // The actions column shows whenever any listed product can be deleted
+  // by this user (HQ can delete any product; a branch manager only their
+  // own branch's; auditors never).
+  const canDeleteAny = products.some((p) => canDeleteBranchRecord(me, p.branch_id));
   return (
     <div className="space-y-3">
       {canRequestStaffProductCreation && staffProductCreationEnabled === false && (
@@ -719,7 +803,7 @@ function ProductsTab({
               <TableHead className="text-right">MRP</TableHead>
               <TableHead className="text-right">{t("Warranty")}</TableHead>
               <TableHead className="text-right">Reorder at</TableHead>
-              {canManage && <TableHead />}
+              {canDeleteAny && <TableHead />}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -742,36 +826,40 @@ function ProductsTab({
                   {p.warranty_months > 0 ? `${p.warranty_months} ${t("months")}` : t("Not set")}
                 </TableCell>
                 <TableCell className="text-right tabular">{p.min_stock || "—"}</TableCell>
-                {canManage && (
+                {(canManage || canDeleteBranchRecord(me, p.branch_id)) && (
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          setEditing({
-                            id: p.id,
-                            brand: p.brand,
-                            model: p.model,
-                            variant: p.variant ?? "",
-                            kind: p.kind,
-                            purchase_price: String(p.purchase_price),
-                            sale_price: String(p.sale_price),
-                            min_stock: String(p.min_stock ?? 0),
-                            warranty_months: String(p.warranty_months ?? 0),
-                          })
-                        }
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-destructive"
-                        onClick={() => deleteProduct(p)}
-                      >
-                        Delete
-                      </Button>
+                      {canManage && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setEditing({
+                              id: p.id,
+                              brand: p.brand,
+                              model: p.model,
+                              variant: p.variant ?? "",
+                              kind: p.kind,
+                              purchase_price: String(p.purchase_price),
+                              sale_price: String(p.sale_price),
+                              min_stock: String(p.min_stock ?? 0),
+                              warranty_months: String(p.warranty_months ?? 0),
+                            })
+                          }
+                        >
+                          Edit
+                        </Button>
+                      )}
+                      {canDeleteBranchRecord(me, p.branch_id) && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive"
+                          onClick={() => deleteProduct(p)}
+                        >
+                          Delete
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 )}
@@ -780,7 +868,7 @@ function ProductsTab({
             {products.length === 0 && (
               <TableRow>
                 <TableCell
-                  colSpan={canManage ? 9 : 7}
+                  colSpan={7 + (canManage ? 1 : 0) + (canDeleteAny ? 1 : 0)}
                   className="py-8 text-center text-muted-foreground"
                 >
                   {t("No products are available for this selection yet.")}
