@@ -31,7 +31,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
-import { localDate } from "@/lib/date";
+import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
 import { methodLabel, isMfs } from "@/lib/payment-methods";
 import { EXPENSE_HEADS } from "@/lib/expense-heads";
 import { matchesImei } from "@/lib/imei";
@@ -59,20 +59,117 @@ export const Route = createFileRoute("/_authenticated/reports")({
 });
 
 type Row = Record<string, string | number>;
-const fromTs = (d: string) => new Date(d + "T00:00:00").toISOString();
-const toTs = (d: string) => new Date(d + "T23:59:59.999").toISOString();
+// Dhaka calendar-day bounds as ISO instants, independent of the device's
+// timezone (M-8): new Date("YYYY-MM-DDT00:00:00") parses as *local* time,
+// so a non-Dhaka device shifted every range by its UTC offset.
+const fromTs = (d: string) => dhakaDayStartIso(d);
+const toTs = (d: string) => dhakaDayEndIso(d);
 const dt = (s: string | null) => (s ? new Date(s).toLocaleString() : "");
+
+// L-12: the same rule as the accounts page (periodError there) — a
+// reversed range runs the queries and shows "No data", so the banner
+// says so first instead of letting every tab look empty.
+export function isReversedPeriod(from: string, to: string): boolean {
+  return !!from && !!to && from > to;
+}
+
+// L-11: the stock_imei_ledger (LIMIT 5000) and customer_dues (LIMIT 500)
+// RPCs used to cut silently. The server now returns a `truncated`
+// boolean on every row (true when the query hit its LIMIT); on an older
+// DB without that column the only signal is a full page, so hitting the
+// limit warns too. The RPCs return all columns, so no select change is
+// needed to receive the flag.
+export const STOCK_LEDGER_LIMIT = 5000;
+export const CUSTOMER_DUES_LIMIT = 500;
+export function rowsTruncated(rows: readonly unknown[], limit: number): boolean {
+  // The `truncated` column only exists on a DB with the L-11 server
+  // migration applied (and in the generated types once they are
+  // regenerated), so rows are inspected at runtime, not typed.
+  if (
+    rows.some(
+      (r) =>
+        typeof r === "object" && r !== null && (r as { truncated?: unknown }).truncated === true,
+    )
+  )
+    return true;
+  // Fallback for a DB without the `truncated` column (pre-L-11 server):
+  // a page filled exactly to the LIMIT is the only sign the cut happened.
+  return rows.length >= limit;
+}
+
+// L-14a: a partner-financed sale is stored as sale_type='installment'
+// (create_partner_financed_sale calls create_sale with 'installment',
+// then deletes the temporary plan and records a finance_case), so
+// sale_type alone cannot tell a kisti sale from a partner sale — the
+// finance_cases link is the authority.
+export type SaleKind = "cash" | "kisti" | "partner";
+export function saleKind(
+  sale: { id: string; sale_type: string },
+  partnerSaleIds: ReadonlySet<string>,
+): SaleKind {
+  if (partnerSaleIds.has(sale.id)) return "partner";
+  return sale.sale_type === "installment" ? "kisti" : "cash";
+}
+
+// L-14c: a cancelled transfer moved nothing — it must not count in
+// "Transfers" or "Units moved". It keeps its own bucket, and its rows
+// stay in the table below with their status, so nothing disappears.
+export function summarizeTransfers(transfers: readonly { status: string; units: number }[]): {
+  transfers: number;
+  unitsMoved: number;
+  inTransit: number;
+  received: number;
+  cancelled: number;
+} {
+  const active = transfers.filter((tr) => tr.status !== "cancelled");
+  return {
+    transfers: active.length,
+    unitsMoved: active.reduce((a, tr) => a + tr.units, 0),
+    inTransit: active.filter((tr) => tr.status === "in_transit").length,
+    received: active.filter((tr) => tr.status === "received").length,
+    cancelled: transfers.length - active.length,
+  };
+}
+
+// L-13: "Entries" used to mix every status, and the pending amount was
+// never shown — only the count. The summary now splits entries by status
+// and shows the pending money (the head-wise table stays approved-only,
+// which is correct: only approved expenses hit the cash book).
+export function summarizeExpenses(
+  expenses: readonly { status: string; amount: number | string }[],
+): {
+  approvedCount: number;
+  pendingCount: number;
+  rejectedCount: number;
+  approvedAmount: number;
+  pendingAmount: number;
+  rejectedAmount: number;
+} {
+  const pick = (status: string) => expenses.filter((e) => e.status === status);
+  const sum = (list: readonly { amount: number | string }[]) =>
+    list.reduce((a, e) => a + Number(e.amount), 0);
+  const approved = pick("approved");
+  const pending = pick("pending");
+  const rejected = pick("rejected");
+  return {
+    approvedCount: approved.length,
+    pendingCount: pending.length,
+    rejectedCount: rejected.length,
+    approvedAmount: sum(approved),
+    pendingAmount: sum(pending),
+    rejectedAmount: sum(rejected),
+  };
+}
 
 function Reports() {
   const urlSearch = Route.useSearch();
   const navigate = useNavigate();
   const { t } = useT();
   const [branch, setBranch] = useState("");
-  const today = new Date();
-  const [from, setFrom] = useState(
-    urlSearch.from ?? localDate(new Date(today.getFullYear(), today.getMonth(), 1)),
-  );
-  const [to, setTo] = useState(urlSearch.to ?? localDate(today));
+  // The default range is the current Dhaka month to Dhaka today (M-8).
+  const todayStr = dhakaDate();
+  const [from, setFrom] = useState(urlSearch.from ?? `${todayStr.slice(0, 7)}-01`);
+  const [to, setTo] = useState(urlSearch.to ?? todayStr);
   const [brand, setBrand] = useState(urlSearch.brand ?? "any");
   const [tab, setTab] = useState("sales");
   const { data: branches = [] } = useBranches();
@@ -84,6 +181,8 @@ function Reports() {
   );
   const bname = (id: string | null) => branches.find((b) => b.id === id)?.name ?? "";
   const f = { branch, from, to, brand };
+  // L-12: same periodError banner as the accounts page.
+  const periodError = isReversedPeriod(from, to);
 
   // Shared link reopens the same filters: URL -> local state.
   useEffect(() => {
@@ -160,6 +259,11 @@ function Reports() {
           <Printer className="mr-1 h-4 w-4" /> Print / PDF
         </Button>
       </PageHeader>
+      {periodError && (
+        <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          {t("The From date cannot be after the To date.")}
+        </p>
+      )}
       {brand !== "any" && (
         <p className="mb-3 text-xs text-muted-foreground">
           Brand filter “{brand}” applies to the Sales, Inventory, Stock ledger and Transfers tabs.
@@ -383,6 +487,27 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
     queryKey: ["rep-staff"],
     queryFn: async () => fetchAllPages(supabase.from("profiles").select("id,full_name")),
   });
+  // L-14a: the set of sales a finance case points at — the authority for
+  // "partner-financed" (see saleKind). The cases table is small, so the
+  // whole branch's case links are fetched, not just the period's.
+  const { data: partnerCases = [] } = useQuery({
+    queryKey: ["rep-partner-cases", branch],
+    enabled: !!branch,
+    queryFn: async () => {
+      let q = supabase.from("finance_cases").select("sale_id");
+      if (branch !== "all") q = q.eq("branch_id", branch);
+      return fetchAllPages(q);
+    },
+  });
+  const partnerSaleIds = useMemo(
+    () =>
+      new Set(
+        partnerCases
+          .map((c) => c.sale_id)
+          .filter((id): id is string => typeof id === "string" && id !== ""),
+      ),
+    [partnerCases],
+  );
   const activeSales = matchingSales.filter((s) => s.status !== "returned");
   const returnedSales = matchingSales.filter((s) => s.status === "returned");
   const rows: Row[] = activeSales.flatMap((s) =>
@@ -398,13 +523,17 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
         Model: productLabel(i.inventory_items?.products),
         IMEI: i.inventory_items?.imei ?? "",
         "IMEI 2": i.inventory_items?.imei2 ?? "",
-        Qty: s.sale_items.length,
+        // M-14: one row is one IMEI, so Qty is 1 — the whole invoice's
+        // phone count used to repeat on every row and summed wrong in CSV.
+        Qty: 1,
         "List price": list,
         Discount: Math.max(list - price, 0),
         "Sale price": price,
         Cost: Number(i.inventory_items?.purchase_price ?? 0),
         Profit: price - Number(i.inventory_items?.purchase_price ?? 0),
-        Type: s.sale_type,
+        // L-14a: a partner-financed sale is not a kisti sale — the balance
+        // is the partner's, not the customer's — so it gets its own type.
+        Type: saleKind(s, partnerSaleIds),
         Method: methodLabel(s.payment_method),
         "Sold by": staff.find((u) => u.id === s.created_by)?.full_name ?? "",
       };
@@ -446,8 +575,17 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
           [t("Cash / down payments collected"), taka(paid)],
           [t("Partner receivables"), taka(breakdown.receivable)],
           ["Discounts", taka(activeSales.reduce((a, s) => a + Number(s.discount), 0))],
-          ["Cash sales", activeSales.filter((s) => s.sale_type === "cash").length],
-          ["Kisti sales", activeSales.filter((s) => s.sale_type !== "cash").length],
+          ["Cash sales", activeSales.filter((s) => saleKind(s, partnerSaleIds) === "cash").length],
+          // L-14a: split, not relabelled — the owner needs both numbers:
+          // kisti the customer still owes, and partner receivables.
+          [
+            "Kisti sales",
+            activeSales.filter((s) => saleKind(s, partnerSaleIds) === "kisti").length,
+          ],
+          [
+            "Partner-financed sales",
+            activeSales.filter((s) => saleKind(s, partnerSaleIds) === "partner").length,
+          ],
           ["Returned invoices", returnedSales.length],
           ["Returned sale value", taka(returnedSales.reduce((a, s) => a + Number(s.total), 0))],
         ]}
@@ -489,9 +627,51 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
       return data ?? [];
     },
   });
+  // M-11: "sold in period" comes from the movement ledger, not from
+  // receipt-date + current status — a phone received last month and sold
+  // this month counts here, and it now agrees with the Stock ledger tab,
+  // which uses the same formula (-sum(qty) over movement_type='sale').
+  const { data: soldMovements = [] } = useQuery({
+    queryKey: ["rep-inv-sold", branch, from, to],
+    enabled: !!branch,
+    queryFn: async () => {
+      let q = supabase
+        .from("inventory_movements")
+        .select("qty, products(brand)")
+        .eq("movement_type", "sale")
+        .gte("moved_at", fromTs(from))
+        .lte("moved_at", toTs(to));
+      if (branch !== "all") q = q.eq("branch_id", branch);
+      return fetchAllPages(q);
+    },
+  });
+  // M-15: damaged and in-transit phones are owned stock too, but no stock
+  // value counts them — they are listed separately, right now (no dates).
+  const { data: nonSellable = [] } = useQuery({
+    queryKey: ["rep-stock-nonsellable", branch],
+    enabled: !!branch,
+    queryFn: async () => {
+      let q = supabase
+        .from("inventory_items")
+        .select("status, purchase_price, products(brand)")
+        .in("status", ["damaged", "in_transit"]);
+      if (branch !== "all") q = q.eq("branch_id", branch);
+      return fetchAllPages(q);
+    },
+  });
   // Model-wise summary
   const items = data.filter((i) => brand === "any" || i.products?.brand === brand);
   const onHandScoped = onHand.filter((s) => brand === "any" || s.brand === brand);
+  const soldInPeriod = soldMovements
+    .filter((m) => brand === "any" || m.products?.brand === brand)
+    .reduce((a, m) => a - Number(m.qty), 0);
+  const nonSellableScoped = nonSellable.filter(
+    (i) => brand === "any" || i.products?.brand === brand,
+  );
+  const damagedNow = nonSellableScoped.filter((i) => i.status === "damaged");
+  const inTransitNow = nonSellableScoped.filter((i) => i.status === "in_transit");
+  const damagedValueNow = damagedNow.reduce((a, i) => a + Number(i.purchase_price), 0);
+  const inTransitValueNow = inTransitNow.reduce((a, i) => a + Number(i.purchase_price), 0);
   const map = new Map<string, Row>();
   for (const i of items) {
     const key = `${i.branch_id}|${i.product_id}`;
@@ -500,16 +680,26 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
       Product: productLabel(i.products),
       "In stock": 0,
       "In transit": 0,
-      Sold: 0,
+      "Sold since receipt": 0,
+      Damaged: 0,
       Other: 0,
-      "Stock value": 0,
+      "Still-in-stock value (cost)": 0,
+      "Damaged value (cost)": 0,
+      "In-transit value (cost)": 0,
     };
     if (i.status === "in_stock") {
       r["In stock"] = Number(r["In stock"]) + 1;
-      r["Stock value"] = Number(r["Stock value"]) + Number(i.purchase_price);
-    } else if (i.status === "in_transit") r["In transit"] = Number(r["In transit"]) + 1;
-    else if (i.status === "sold") r["Sold"] = Number(r["Sold"]) + 1;
-    else r["Other"] = Number(r["Other"]) + 1;
+      r["Still-in-stock value (cost)"] =
+        Number(r["Still-in-stock value (cost)"]) + Number(i.purchase_price);
+    } else if (i.status === "in_transit") {
+      r["In transit"] = Number(r["In transit"]) + 1;
+      r["In-transit value (cost)"] =
+        Number(r["In-transit value (cost)"]) + Number(i.purchase_price);
+    } else if (i.status === "sold") r["Sold since receipt"] = Number(r["Sold since receipt"]) + 1;
+    else if (i.status === "damaged") {
+      r["Damaged"] = Number(r["Damaged"]) + 1;
+      r["Damaged value (cost)"] = Number(r["Damaged value (cost)"]) + Number(i.purchase_price);
+    } else r["Other"] = Number(r["Other"]) + 1;
     map.set(key, r);
   }
   const summary = [...map.values()];
@@ -536,17 +726,27 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
   const onHandRetail = onHandRows.reduce((a, r) => a + Number(r["Retail value"]), 0);
   return (
     <>
-      <p className="mb-2 text-xs text-muted-foreground">Items received in the selected dates.</p>
+      {/* M-11: this whole section is about items RECEIVED in the range —
+          "still in stock" and "sold since receipt" are both counted among
+          those received items. The only headline stock value on the page
+          is the stock-on-hand one below; the range section carries no
+          stock-value headline of its own any more. */}
+      <p className="mb-2 text-xs text-muted-foreground">
+        Items received in the selected dates — still in stock / sold since receipt.
+      </p>
       <Summary
         items={[
           ["Items received", items.length],
           ["Still in stock", inStock.length],
-          ["Stock value (cost)", taka(inStock.reduce((a, i) => a + Number(i.purchase_price), 0))],
-          ["Sold", items.filter((i) => i.status === "sold").length],
+          ["Sold in period", soldInPeriod],
         ]}
       />
       <ReportSection title="Model-wise summary (received in range)">
-        <DataTable rows={summary} name={`stock_summary_${from}_${to}`} money={["Stock value"]} />
+        <DataTable
+          rows={summary}
+          name={`stock_summary_${from}_${to}`}
+          money={["Still-in-stock value (cost)", "Damaged value (cost)", "In-transit value (cost)"]}
+        />
       </ReportSection>
       <ReportSection title="Stock on hand right now">
         <p className="mb-2 text-xs text-muted-foreground">
@@ -558,6 +758,10 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
             ["Units on hand", onHandRows.reduce((a, r) => a + Number(r["In stock"]), 0)],
             ["Stock value (cost)", taka(onHandCost)],
             ["Stock value (retail)", taka(onHandRetail)],
+            // M-15: damaged and in-transit phones are owned stock, valued
+            // at cost — count × Σ purchase_price.
+            ["Damaged value (cost)", `${damagedNow.length} pcs — ${taka(damagedValueNow)}`],
+            ["In-transit value (cost)", `${inTransitNow.length} pcs — ${taka(inTransitValueNow)}`],
           ]}
         />
         <DataTable
@@ -608,16 +812,33 @@ function TransferReport({ branch, from, to, brand, bname }: P) {
         Note: tr.note ?? "",
       })),
   );
+  // L-14c: cancelled transfers moved nothing — they are excluded from
+  // "Transfers" and "Units moved" and counted in their own bucket. Their
+  // rows stay in the table below with their status, so nothing disappears.
+  const transferSummary = summarizeTransfers(
+    matching.map((tr) => ({
+      status: tr.status,
+      units: tr.transfer_items.filter(
+        (i) => brand === "any" || i.inventory_items?.products?.brand === brand,
+      ).length,
+    })),
+  );
   return (
     <>
       <Summary
         items={[
-          ["Transfers", matching.length],
-          ["Units moved", rows.length],
-          ["In transit", matching.filter((x) => x.status === "in_transit").length],
-          ["Received", matching.filter((x) => x.status === "received").length],
+          ["Transfers", transferSummary.transfers],
+          ["Units moved", transferSummary.unitsMoved],
+          ["In transit", transferSummary.inTransit],
+          ["Received", transferSummary.received],
+          ["Cancelled", transferSummary.cancelled],
         ]}
       />
+      {transferSummary.cancelled > 0 && (
+        <p className="mb-2 text-xs text-muted-foreground">
+          Cancelled transfers are listed below with their status but excluded from the counts above.
+        </p>
+      )}
       <DataTable rows={rows} name={`transfers_${from}_${to}`} />
     </>
   );
@@ -649,7 +870,7 @@ function KistiReport({ branch, from, to, bname }: P) {
         .from("installments")
         .select("*, installment_plans(months, sales(invoice_no), customers(name,phone))")
         .eq("cancelled", false)
-        .lt("due_date", localDate())
+        .lt("due_date", dhakaDate())
         .order("due_date");
       if (branch !== "all") q = q.eq("branch_id", branch);
       return fetchAllPages(q);
@@ -666,7 +887,7 @@ function KistiReport({ branch, from, to, bname }: P) {
       return data ?? [];
     },
   });
-  const todayStr = localDate();
+  const todayStr = dhakaDate();
   const rows: Row[] = data.map((i) => {
     const due = Number(i.amount) - Number(i.paid_amount);
     const status =
@@ -738,6 +959,15 @@ function KistiReport({ branch, from, to, bname }: P) {
         <p className="mb-2 text-xs text-muted-foreground">
           Every customer with an unpaid kisti, heaviest debt first.
         </p>
+        {rowsTruncated(dues, CUSTOMER_DUES_LIMIT) && (
+          <p
+            role="alert"
+            className="mb-3 rounded-md border border-warning/50 bg-warning/10 p-3 text-sm"
+          >
+            Showing only the first {CUSTOMER_DUES_LIMIT} customers with unpaid kisti — pick a single
+            branch to see the rest.
+          </p>
+        )}
         <Card>
           <Table>
             <TableHeader>
@@ -747,6 +977,9 @@ function KistiReport({ branch, from, to, bname }: P) {
                 <TableHead>Branch</TableHead>
                 <TableHead className="text-right">Open kistis</TableHead>
                 <TableHead className="text-right">Overdue</TableHead>
+                {/* M-12 (render only): the customer_dues RPC already returns
+                    overdue_amount — show the money, not just the count. */}
+                <TableHead className="text-right">Overdue amount</TableHead>
                 <TableHead className="text-right">Due</TableHead>
                 <TableHead>Oldest due</TableHead>
               </TableRow>
@@ -773,13 +1006,20 @@ function KistiReport({ branch, from, to, bname }: P) {
                       0
                     )}
                   </TableCell>
+                  <TableCell className="text-right tabular">
+                    {Number(d.overdue_amount ?? 0) > 0 ? (
+                      <span className="text-destructive">{taka(d.overdue_amount)}</span>
+                    ) : (
+                      taka(0)
+                    )}
+                  </TableCell>
                   <TableCell className="text-right tabular">{taka(d.due_amount)}</TableCell>
                   <TableCell>{d.oldest_due_date}</TableCell>
                 </TableRow>
               ))}
               {dues.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
+                  <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
                     No outstanding kisti.
                   </TableCell>
                 </TableRow>
@@ -900,6 +1140,16 @@ function StockLedgerReport({ branch, from, to, brand, bname }: P) {
       )}
       <DataTable rows={rows} name={`stock_ledger_${from}_${to}`} />
       <ReportSection title="Every IMEI movement in the period">
+        {rowsTruncated(trail, STOCK_LEDGER_LIMIT) && (
+          <p
+            role="alert"
+            className="mb-3 rounded-md border border-warning/50 bg-warning/10 p-3 text-sm"
+          >
+            Showing only the first {STOCK_LEDGER_LIMIT.toLocaleString()} IMEI movements for this
+            range — narrow the dates or pick a single branch to see the rest. The totals above are
+            unaffected.
+          </p>
+        )}
         <DataTable rows={trailRows} name={`stock_imei_ledger_${from}_${to}`} />
       </ReportSection>
     </>
@@ -955,15 +1205,19 @@ function ExpenseReport({ branch, from, to, bname }: P) {
       Total: inHead.reduce((a, e) => a + Number(e.amount), 0),
     };
   });
-  const pending = data.filter((e) => e.status === "pending");
+  // L-13: entries are split by status and the pending amount is shown,
+  // not just the count.
+  const expenseSummary = summarizeExpenses(data);
   const unproved = approved.filter((e) => !e.bill_no && !e.attachment_url);
   return (
     <>
       <Summary
         items={[
-          ["Entries", data.length],
-          ["Approved", taka(approved.reduce((a, e) => a + Number(e.amount), 0))],
-          ["Waiting for approval", pending.length],
+          ["Entries (approved)", expenseSummary.approvedCount],
+          ["Entries (pending)", expenseSummary.pendingCount],
+          ["Entries (rejected)", expenseSummary.rejectedCount],
+          ["Approved", taka(expenseSummary.approvedAmount)],
+          ["Pending amount", taka(expenseSummary.pendingAmount)],
           ["No bill or receipt", unproved.length],
         ]}
       />

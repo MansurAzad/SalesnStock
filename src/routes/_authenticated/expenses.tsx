@@ -295,6 +295,11 @@ function Expenses() {
       await offline();
       return;
     }
+    // L-2: submit_expense keeps the user's expense_date on the expense row,
+    // but the cash-book (transactions) row is booked on approval day by
+    // decide_expense, never backdated to expense_date. That is the rule by
+    // design — the note on the form says the same — so an expense dated last
+    // week still lands in today's cash book and day book.
     const { data: voucher, error } = await supabase.rpc("submit_expense", {
       _branch: branch,
       _category: categoryValue,
@@ -660,6 +665,16 @@ function Expenses() {
               </span>
             )}
           </div>
+          {/* L-2: the date above is the expense date kept on the record, but
+              the money itself is booked in the cash book on the day the
+              expense is approved — a backdated expense still lands in the
+              cash book (and the day book) on approval day, not on the
+              expense date. The transactions row is never backdated. */}
+          <p className="text-xs text-muted-foreground md:col-span-4">
+            The date is the expense date on the record. The money is booked in the cash book on the
+            day the expense is approved — so a backdated expense still appears in the cash book on
+            approval day, not on the expense date.
+          </p>
         </Card>
       )}
       <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>

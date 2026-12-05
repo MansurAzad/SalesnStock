@@ -25,6 +25,7 @@ import { SALE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { calculatePartnerFinancing } from "@/lib/partner-financing";
+import { belowCostMessage, posDiscountNeedsApproval } from "@/lib/pos-discount";
 
 export const Route = createFileRoute("/_authenticated/pos")({
   head: () => ({ meta: [{ title: "POS — Dealer ERP" }] }),
@@ -141,11 +142,20 @@ function POS() {
   // below what the shop paid for the handsets.
   const belowCost = cart.length > 0 && total < cartCost;
   const needsReason = discountAmount > 0 || effectiveDiscount > 0 || belowCost;
-  // …and above the branch limit the sale has to be approved by a manager.
-  const discountLimit =
-    Math.round((saleType === "installment" ? baseDownPayment : listSubtotal) * maxDiscountPct) /
-    100;
-  const needsApproval = effectiveDiscount > discountLimit || belowCost;
+  // L-5: mirrors the server's own limit check (see src/lib/pos-discount.ts)
+  // — effective discount vs the catalogue subtotal for cash sales, and for
+  // partner sales the down-payment discount vs the down payment as well.
+  // The server stays the final authority at checkout; this only stops the
+  // POS demanding (or skipping) a manager approval the server would not.
+  const needsApproval = posDiscountNeedsApproval({
+    saleType,
+    discountAmount,
+    effectiveDiscount,
+    listSubtotal,
+    baseDownPayment,
+    maxDiscountPct,
+    belowCost,
+  });
   const canApprove =
     !!me && (me.canWriteHq || (me.branch_id === branch && me.roles.includes("branch_manager")));
   const downPayment =
@@ -441,8 +451,9 @@ function POS() {
                 />
                 {belowCost && (
                   <p className="mt-1 text-xs text-destructive">
-                    This price is below what the shop paid ({taka(cartCost)}) — a reason is
-                    required.
+                    {/* L-21: the amount the shop paid is HQ-only — non-HQ
+                        roles get the generic wording with no ৳ figure. */}
+                    {belowCostMessage(!!me?.isHq, taka(cartCost))}
                   </p>
                 )}
               </div>

@@ -89,6 +89,34 @@ type FinanceCaseRecord = {
   payer_name: string | null;
 };
 
+export function financeCaseReceived(c: {
+  status: string;
+  amount: number;
+  commission: number;
+}): number | null {
+  // M-16: a reversed case was settled first, so the Received column (and
+  // the CSV export) still shows the amount that arrived — amount minus
+  // the commission the settlement booked (0 for current 0030
+  // settlements). Pending/cancelled cases received nothing.
+  if (c.status !== "settled" && c.status !== "reversed") return null;
+  return Number(c.amount) - Number(c.commission);
+}
+
+// M-18: reversing a settlement is an HQ / branch-manager correction on
+// the case's own branch — the same gate as reverse_finance_settlement's
+// can_approve_branch (0017; can_write_hq is included in it). The server
+// enforces it; this only hides the button.
+export function canReverseSettlement(
+  me: { canWriteHq: boolean; roles: string[]; branch_id: string | null } | null | undefined,
+  c: { branch_id: string },
+): boolean {
+  if (!me) return false;
+  if (me.canWriteHq) return true;
+  return (
+    me.roles.includes("branch_manager") && me.branch_id !== null && me.branch_id === c.branch_id
+  );
+}
+
 function Finance() {
   const urlSearch = Route.useSearch();
   const navigate = useNavigate();
@@ -185,7 +213,7 @@ function Finance() {
         Phone: c.customer_phone ?? "",
         Invoice: c.sales?.invoice_no ?? "",
         Amount: Number(c.amount),
-        Received: c.status === "settled" ? Number(c.amount) - Number(c.commission) : 0,
+        Received: financeCaseReceived(c) ?? 0,
         "Partner fee": Number(c.commission),
         Status: c.status,
       })),
@@ -238,6 +266,29 @@ function Finance() {
     toast.success("Settled and added to accounts");
     qc.invalidateQueries();
   }
+  async function reverseCase(id: string, amount: number) {
+    // M-18: unsettle a wrong settlement without returning the sale. The
+    // RPC (0051) flips the case back to pending and posts the offsetting
+    // partner-ledger + cash-book rows; the reason is required server-side.
+    if (
+      !window.confirm(
+        `Reverse this settlement of ${taka(amount)}? The case will go back to pending and the received amount will be posted back as a partner refund in Accounts.`,
+      )
+    )
+      return;
+    const reason = window.prompt("Why is this settlement being reversed?");
+    if (!reason?.trim()) return;
+    const { error } = await supabase.rpc("reverse_finance_settlement", {
+      _case: id,
+      _reason: reason.trim(),
+    });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Settlement reversed — case is pending again");
+    qc.invalidateQueries();
+  }
   const canOperateCase = (c: FinanceCaseRecord) =>
     !!me &&
     (me.canWriteHq ||
@@ -284,7 +335,7 @@ function Finance() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {["pending", "settled", "cancelled", "any"].map((s) => (
+            {["pending", "settled", "cancelled", "reversed", "any"].map((s) => (
               <SelectItem key={s} value={s} className="capitalize">
                 {s}
               </SelectItem>
@@ -437,7 +488,10 @@ function Finance() {
                     </TableCell>
                     <TableCell className="text-right tabular">{taka(c.amount)}</TableCell>
                     <TableCell className="text-right tabular">
-                      {c.status === "settled" ? taka(Number(c.amount) - Number(c.commission)) : "—"}
+                      {(() => {
+                        const received = financeCaseReceived(c);
+                        return received === null ? "—" : taka(received);
+                      })()}
                     </TableCell>
                     <TableCell className="tabular">
                       {partners.find((p) => p.id === c.partner_id)?.commission_pct != null
@@ -469,6 +523,15 @@ function Finance() {
                         {c.status === "pending" && canOperateCase(c) && (
                           <Button size="sm" onClick={() => settle(c.id, Number(c.amount))}>
                             Settle
+                          </Button>
+                        )}
+                        {c.status === "settled" && canReverseSettlement(me, c) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => reverseCase(c.id, Number(c.amount))}
+                          >
+                            Reverse settlement
                           </Button>
                         )}
                       </div>

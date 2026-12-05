@@ -108,8 +108,12 @@ function sentHeaders() {
   return new Headers(mocks.fetch.mock.calls[0]?.[1]?.headers);
 }
 
-function insightsQueryBuilder(count: number, error: { message: string } | null = null) {
-  const result = { data: [], error, count };
+function insightsQueryBuilder(
+  count: number,
+  error: { message: string } | null = null,
+  data: unknown[] = [],
+) {
+  const result = { data, error, count };
   const selectedColumns: string[] = [];
   const builder = {
     selectedColumns,
@@ -288,7 +292,12 @@ describe("canonical Supabase backend", () => {
   it("does not produce AI insights from an incomplete set of failed queries", async () => {
     mocks.client.auth.getUser.mockResolvedValue({ data: { user: { id: "test-user" } } });
     const builder = insightsQueryBuilder(0, { message: "query failed" });
-    mocks.client.from.mockReturnValue(builder);
+    // L-21 role gate: the user_roles query must return an insights-allowed
+    // role, otherwise the route fails closed with 403 before the data reads.
+    const roleBuilder = insightsQueryBuilder(1, null, [{ role: "accountant", extra_menus: [] }]);
+    mocks.client.from.mockImplementation((table: string) =>
+      table === "user_roles" ? roleBuilder : builder,
+    );
     const { Route } = await import("@/routes/api/insights");
     const response = await (Route as unknown as InsightsOptions).server.handlers.POST({
       request: new Request("https://app.test/api/insights", {
@@ -306,7 +315,12 @@ describe("canonical Supabase backend", () => {
   it("keeps customer and supplier identities out of AI facts and flags capped data", async () => {
     mocks.client.auth.getUser.mockResolvedValue({ data: { user: { id: "test-user" } } });
     const builder = insightsQueryBuilder(5001);
-    mocks.client.from.mockReturnValue(builder);
+    // L-21 role gate (see the test above): user_roles must return an
+    // insights-allowed role for the data reads to run at all.
+    const roleBuilder = insightsQueryBuilder(1, null, [{ role: "accountant", extra_menus: [] }]);
+    mocks.client.from.mockImplementation((table: string) =>
+      table === "user_roles" ? roleBuilder : builder,
+    );
     mocks.createOpenAI.mockReturnValue({ responses: vi.fn() });
     mocks.streamText.mockReturnValue({
       toTextStreamResponse: () => new Response("answer"),
@@ -326,6 +340,51 @@ describe("canonical Supabase backend", () => {
     expect(selectedColumns).not.toMatch(/customer|supplier/i);
     expect(mocks.aiOptions?.system).toContain("data_limits_reached");
     expect(mocks.aiOptions?.messages[0]?.content).toContain('"sales"');
+  });
+
+  it("refuses insights to a user without the insights role (L-21)", async () => {
+    mocks.client.auth.getUser.mockResolvedValue({ data: { user: { id: "test-user" } } });
+    const roleBuilder = insightsQueryBuilder(1, null, [{ role: "sales", extra_menus: [] }]);
+    mocks.client.from.mockImplementation((table: string) =>
+      table === "user_roles" ? roleBuilder : insightsQueryBuilder(0),
+    );
+    const { Route } = await import("@/routes/api/insights");
+    const response = await (Route as unknown as InsightsOptions).server.handlers.POST({
+      request: new Request("https://app.test/api/insights", {
+        method: "POST",
+        headers: { authorization: `Bearer ${USER_JWT}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ question: "Summarize sales" }),
+      }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe("Insights access required");
+    expect(mocks.streamText).not.toHaveBeenCalled();
+  });
+
+  it("refuses insights for another branch (L-10)", async () => {
+    mocks.client.auth.getUser.mockResolvedValue({ data: { user: { id: "test-user" } } });
+    const roleBuilder = insightsQueryBuilder(1, null, [{ role: "accountant", extra_menus: [] }]);
+    mocks.client.from.mockImplementation((table: string) =>
+      table === "user_roles" ? roleBuilder : insightsQueryBuilder(0),
+    );
+    mocks.client.rpc.mockResolvedValue({ data: false, error: null });
+    const { Route } = await import("@/routes/api/insights");
+    const response = await (Route as unknown as InsightsOptions).server.handlers.POST({
+      request: new Request("https://app.test/api/insights", {
+        method: "POST",
+        headers: { authorization: `Bearer ${USER_JWT}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ question: "Summarize sales", branchId: "other-branch" }),
+      }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe("Branch access denied");
+    expect(mocks.client.rpc).toHaveBeenCalledWith(
+      "can_access_branch",
+      expect.objectContaining({ _uid: "test-user", _branch: "other-branch" }),
+    );
+    expect(mocks.streamText).not.toHaveBeenCalled();
   });
 });
 

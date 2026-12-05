@@ -159,7 +159,19 @@ export function PartnerAccounts({ branch }: { branch: string }) {
                                   ? "Received"
                                   : entry.case_id
                                     ? t("Returned to partner")
-                                    : "Legacy outgoing entry"}
+                                    : // M-16: a 'paid' row WITHOUT case_id is
+                                      // genuinely legacy, not a current
+                                      // reversal — the pre-0030 partner_payment
+                                      // (0019) wrote ledger rows with case_id
+                                      // NULL, and its 0030 version always
+                                      // raises. No current writer produces a
+                                      // case-less 'paid' row (return_sale
+                                      // 0047 and reverse_finance_settlement
+                                      // 0051 both set case_id), so labelling
+                                      // these "Returned to partner" would
+                                      // mislabel old outgoing payments as
+                                      // today's reversals.
+                                      "Legacy outgoing entry"}
                                 {entry.note ? ` — ${entry.note}` : ""}
                               </span>
                               <span className="tabular">

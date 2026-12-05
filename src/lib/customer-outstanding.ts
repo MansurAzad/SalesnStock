@@ -72,3 +72,28 @@ export function customerOutstanding(
 ): number {
   return Math.max(0, totalBought - totalPaid - kistiPaid - partnerFinanced);
 }
+
+export type CustomerInstallmentLike = {
+  amount: number;
+  paid_amount: number;
+  due_date: string;
+  cancelled?: boolean | null;
+};
+
+/**
+ * Overdue kisti total for the customer page (L-17).
+ *
+ * Each installment contributes `max(0, amount - paid_amount)` — the same
+ * per-row clamp the row-wise `due` in the same file already used. The
+ * filter already drops fully-paid installments, so the clamp is
+ * defence-in-depth for a legacy overpaid row: without it one overpaid
+ * installment would drag the overdue total below the other dues (and, via
+ * the old raw sum, could even hide them). Cancelled installments never
+ * count — return_sale cancels the whole plan (M-17), so a returned sale's
+ * kisti cannot linger here.
+ */
+export function overdueKistiTotal(installments: CustomerInstallmentLike[], today: string): number {
+  return installments
+    .filter((i) => !i.cancelled && i.due_date < today && Number(i.paid_amount) < Number(i.amount))
+    .reduce((sum, i) => sum + Math.max(0, Number(i.amount) - Number(i.paid_amount)), 0);
+}

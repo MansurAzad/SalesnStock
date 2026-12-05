@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, Printer } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { canAccessMenu, productLabel, taka, useBranches, useMe, useSettings } from "@/lib/erp";
+import { receiptDiscountRows } from "@/lib/receipt-math";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authenticated/receipt/$saleId")({
@@ -250,14 +251,16 @@ function ReceiptPage() {
     </table>
   );
 
-  const discountRows: [string, number][] = [];
-  if (sale.sale_type === "cash") {
-    discountRows.push(["Discount", -Number(sale.discount)]);
-  } else {
-    const priceAdjustment = Math.max(Number(sale.discount) - Number(sale.down_payment_discount), 0);
-    if (priceAdjustment > 0) discountRows.push(["Price adjustment", -priceAdjustment]);
-    discountRows.push(["Down payment discount", -Number(sale.down_payment_discount)]);
-  }
+  // L-4: the discount lines are derived from the `subtotal - total` gap, so
+  // they always add up to Total (see src/lib/receipt-math.ts). The old split
+  // used `sales.discount - down_payment_discount`, which is 0 when the till
+  // prices were edited above catalogue and understated the discount lines.
+  const discountRows = receiptDiscountRows({
+    saleType: sale.sale_type,
+    subtotal: Number(sale.subtotal),
+    total: Number(sale.total),
+    downPaymentDiscount: Number(sale.down_payment_discount),
+  });
   const summaryRows: [string, number][] = [
     ["Subtotal", Number(sale.subtotal)],
     ...discountRows,

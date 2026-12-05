@@ -57,6 +57,7 @@ import {
   settledCases,
   type SettledCaseInfo,
 } from "@/lib/return-sale";
+import { isPaidDeleteRefusal, paidAmountFromRefusal } from "@/lib/force-delete";
 import { downloadCsv } from "@/lib/csv";
 import { localDate, localDayEndIso, localDayStartIso } from "@/lib/date";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
@@ -234,6 +235,17 @@ function Sales() {
   } | null>(null);
   const [returnCasesLoading, setReturnCasesLoading] = useState(false);
   const [returning, setReturning] = useState(false);
+  // M-4 force-delete dialog (migration 0053): delete_sale refuses a paid
+  // sale unless _force_paid is passed. The refusal opens this in-app
+  // dialog (never window.confirm) showing the paid amount; confirming
+  // retries the same delete with _force_paid: true.
+  const [forceDeleteSale, setForceDeleteSale] = useState<{
+    id: string;
+    invoice_no: string;
+    paid: number;
+    reason: string;
+  } | null>(null);
+  const [forceDeleting, setForceDeleting] = useState(false);
   const { data: branches = [] } = useBranches();
 
   // Shared link reopens the same filters: URL -> local state.
@@ -364,7 +376,7 @@ function Sales() {
     !!me &&
     (me.canWriteHq || (me.branch_id === s.branch_id && me.roles.includes("branch_manager")));
   const canDelete = (s: { branch_id: string }) => canDeleteBranchRecord(me, s.branch_id);
-  async function deleteSale(s: { id: string; invoice_no: string; status: string }) {
+  async function deleteSale(s: { id: string; invoice_no: string; status: string; paid: number }) {
     if (
       !window.confirm(
         `Delete sale ${s.invoice_no}? ${
@@ -382,12 +394,43 @@ function Sales() {
       _reason: reason.trim(),
     });
     if (error) {
+      // M-4 (0053): a paid sale is refused unless the delete is forced.
+      // Open the in-app force dialog with the paid amount instead of a
+      // bare error toast; the amount comes from the RPC message when it
+      // names one, else from the row.
+      if (isPaidDeleteRefusal(error.message)) {
+        setForceDeleteSale({
+          id: s.id,
+          invoice_no: s.invoice_no,
+          paid: paidAmountFromRefusal(error.message) ?? Number(s.paid),
+          reason: reason.trim(),
+        });
+        return;
+      }
       toast.error(error.message);
       return;
     }
     toast.success("Sale deleted");
     // H-1: a deleted sale also changes customer dues, stock and report
     // aggregates, so every money list goes stale — not just ["sales"].
+    void invalidateMoneyQueries(qc);
+  }
+  async function submitForceDeleteSale() {
+    if (!forceDeleteSale || forceDeleting) return;
+    setForceDeleting(true);
+    const { error } = await supabase.rpc("delete_sale", {
+      _sale: forceDeleteSale.id,
+      _reason: forceDeleteSale.reason,
+      _force_paid: true,
+    });
+    setForceDeleting(false);
+    if (error) {
+      toast.error(error.message);
+      setForceDeleteSale(null);
+      return;
+    }
+    toast.success("Sale deleted");
+    setForceDeleteSale(null);
     void invalidateMoneyQueries(qc);
   }
   /**
@@ -1327,6 +1370,41 @@ function Sales() {
                 onClick={() => void submitReturn()}
               >
                 {returning ? t("Saving") : t("Return sale")}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={!!forceDeleteSale}
+        onOpenChange={(open) => {
+          if (!open) setForceDeleteSale(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete paid sale {forceDeleteSale?.invoice_no}?</DialogTitle>
+            <DialogDescription>
+              This sale already has {taka(forceDeleteSale?.paid ?? 0)} paid. Deleting it permanently
+              removes the sale and its cash-book rows for that money.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              The paid amount is recorded in the audit log with the delete, but the money records
+              themselves are gone. Only delete a paid sale when the payment was a mistake or test
+              entry.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setForceDeleteSale(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={forceDeleting}
+                onClick={() => void submitForceDeleteSale()}
+              >
+                {forceDeleting ? "Deleting…" : "Delete anyway"}
               </Button>
             </div>
           </div>

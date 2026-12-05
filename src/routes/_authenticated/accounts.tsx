@@ -8,7 +8,8 @@ import { PartnerAccounts } from "@/components/PartnerAccounts";
 import { DailyCash } from "@/components/DailyCash";
 import { ServerRefreshButton } from "@/components/ServerRefreshButton";
 import { MONEY_CACHE_TTL_MS } from "@/lib/query-invalidation";
-import { taka, useBranches, useMe } from "@/lib/erp";
+import { taka, useBranches, useMe, type Me } from "@/lib/erp";
+import { EXPENSE_HEADS } from "@/lib/expense-heads";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -70,6 +71,49 @@ type TransactionSource = {
 const sourceValue = (value: string | number | null | undefined) =>
   value === null || value === undefined || value === "" ? "—" : String(value);
 
+// L-3: every category the drill-down knows how to resolve — a system
+// category with its own branch in loadTransactionSource, or an expense
+// head handled by the expenses lookup. Anything else on an income row is
+// a free-text manual-income category (add_manual_income takes any text,
+// default "Other income") with no separate source record behind it.
+const KNOWN_TRANSACTION_CATEGORIES = new Set<string>([
+  "Sales",
+  "Sale",
+  "Down payment",
+  "Sale refund",
+  "finance_settlement",
+  "finance_settlement_reversal",
+  "Purchase payment",
+  "Supplier refund",
+  "Installment",
+  "Finance partner receipt",
+  "Finance partner payment",
+  "Reversal",
+  "HQ deposit",
+  ...EXPENSE_HEADS,
+]);
+
+export function isFreeTextManualIncome(tx: Pick<TransactionRow, "kind" | "category">): boolean {
+  return tx.kind === "income" && !KNOWN_TRANSACTION_CATEGORIES.has(tx.category);
+}
+
+// L-3: the manual-income entry itself is the source record — there is no
+// sale, case, purchase or expense to link to, so the drill-down shows the
+// entry's own fields instead of "No linked source record is available".
+export function manualIncomeSource(tx: TransactionRow): TransactionSource {
+  return {
+    title: "Manual income entry",
+    fields: [
+      ["Category", tx.category],
+      ["Amount", taka(tx.amount)],
+      ["Method", methodLabel(tx.method ?? "cash")],
+      ["Date", new Date(tx.created_at).toLocaleString()],
+      ["Note", sourceValue(tx.note)],
+      ["Source", "No separate record — this entry itself is the source."],
+    ],
+  };
+}
+
 async function loadTransactionSource(tx: TransactionRow): Promise<TransactionSource | null> {
   const id = tx.ref_id;
   if (!id) return null;
@@ -126,7 +170,11 @@ async function loadTransactionSource(tx: TransactionRow): Promise<TransactionSou
       : null;
   }
 
-  if (tx.category === "finance_settlement") {
+  // L-3: a settlement reversal writes ref_id = the finance case id
+  // (return_sale, 0040), exactly like a settlement — so it resolves
+  // through finance_cases the same way instead of falling through to
+  // the expenses lookup and reporting "no linked source".
+  if (["finance_settlement", "finance_settlement_reversal"].includes(tx.category)) {
     const { data, error } = await supabase
       .from("finance_cases")
       .select("id,customer_name,customer_phone,payer_name,ref_no,amount,status,settled_at,sale_id")
@@ -135,7 +183,10 @@ async function loadTransactionSource(tx: TransactionRow): Promise<TransactionSou
     if (error) throw error;
     return data
       ? {
-          title: "Finance settlement",
+          title:
+            tx.category === "finance_settlement_reversal"
+              ? "Finance settlement reversal"
+              : "Finance settlement",
           ...(data.sale_id ? { saleId: data.sale_id } : {}),
           fields: [
             ["Case ID", data.id],
@@ -252,6 +303,15 @@ async function loadTransactionSource(tx: TransactionRow): Promise<TransactionSou
       : null;
   }
 
+  // L-3: a free-text manual-income category has no document to resolve
+  // to — add_manual_income writes ref_id NULL and the entry itself is the
+  // source. (Rows with ref_id NULL never reach here: loadTransactionSource
+  // returns null early and the dialog says "No source record is linked",
+  // which is accurate for them. This branch is for legacy rows that carry
+  // a ref_id with a free-text income category, which used to fall through
+  // to the expenses lookup and report "no linked source".)
+  if (isFreeTextManualIncome(tx)) return manualIncomeSource(tx);
+
   const { data, error } = await supabase
     .from("expenses")
     .select(
@@ -320,6 +380,55 @@ export function isReversibleTransaction(
   return true;
 }
 
+/**
+ * Mirror of add_manual_income (drizzle/migrations/0022) for the manual
+ * income form: HQ writers, or an accountant / branch manager of the branch
+ * itself (and never "all branches" — one branch must be picked).
+ *
+ * L-20 note: the audit cited the superseded 0017 text, under which only
+ * the accountant passed the check, and the UI offering the form to a
+ * branch manager looked like a mismatch. But 0022 — whose header says
+ * "The check now matches what it says" — already lets a branch manager
+ * add income, so UI and server already agree in-tree; removing
+ * branch_manager from the UI would break that agreement, not fix it.
+ * The matching error text ("Only an accountant, branch manager or admin
+ * can add an income entry") is accurate under 0022 as well.
+ */
+export function canAddManualIncome(
+  me: Pick<Me, "canWriteHq" | "branch_id" | "roles"> | null | undefined,
+  branch: string,
+): boolean {
+  return (
+    !!me &&
+    !!branch &&
+    branch !== "all" &&
+    (me.canWriteHq ||
+      (me.branch_id === branch &&
+        me.roles.some((r) => ["branch_manager", "accountant"].includes(r))))
+  );
+}
+
+/**
+ * Mirror of save_daily_cash_opening (0024) and record_hq_deposit (0029)
+ * for the DailyCash card: the same people as manual income — HQ writers,
+ * or an accountant / branch manager of the branch itself. Kept as its own
+ * function (rather than aliasing canAddManualIncome) so a future
+ * server-rule change on either side stays visible here.
+ */
+export function canWriteDailyCash(
+  me: Pick<Me, "canWriteHq" | "branch_id" | "roles"> | null | undefined,
+  branch: string,
+): boolean {
+  return (
+    !!me &&
+    !!branch &&
+    branch !== "all" &&
+    (me.canWriteHq ||
+      (me.branch_id === branch &&
+        me.roles.some((r) => ["branch_manager", "accountant"].includes(r))))
+  );
+}
+
 function Accounts() {
   const { t } = useT();
   const { data: me } = useMe();
@@ -373,16 +482,8 @@ function Accounts() {
     },
   });
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
-  const canAddIncome =
-    !!me &&
-    !!branch &&
-    branch !== "all" &&
-    (me.canWriteHq ||
-      (me.branch_id === branch &&
-        me.roles.some((r) => ["branch_manager", "accountant"].includes(r))));
-  // Setting the till's opening or the close-of-day count is the same job as
-  // posting an income entry, so the same people may do it.
-  const canDailyCash = canAddIncome;
+  const canAddIncome = canAddManualIncome(me, branch);
+  const canDailyCash = canWriteDailyCash(me, branch);
   const canReverse = (x: { branch_id: string }) =>
     !!me &&
     (me.canWriteHq ||

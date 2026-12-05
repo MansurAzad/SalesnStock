@@ -337,6 +337,76 @@
       "when": 1796460208101,
       "tag": "0047_return_sale_no_phantom_partner_refund",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796465013840,
+      "tag": "0048_imei_returned_readd",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796467806067,
+      "tag": "0049_offline_claim_and_supplier_refund_method",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796467806068,
+      "tag": "0050_dailycash_kisti_dues",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796467806069,
+      "tag": "0051_finance_case_integrity_and_unsettle",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796467806070,
+      "tag": "0052_is_hq_read_alignment",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796468129539,
+      "tag": "0053_delete_force_paid_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796471089521,
+      "tag": "0054_low_l1_l6_l7_l9",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1796471089522,
+      "tag": "0055_imei_damaged_readd",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796471089523,
+      "tag": "0056_truncation_flags",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1796471089524,
+      "tag": "0057_profiles_branch_read",
+      "breakpoints": true
     }
   ]
 }
