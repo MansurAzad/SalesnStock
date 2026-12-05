@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Download, Filter, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Filter, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
@@ -63,6 +63,11 @@ import {
 import { useSearchShortcuts } from "@/lib/search-shortcuts";
 import { downloadCsv } from "@/lib/csv";
 import { localDayEndIso, localDayStartIso } from "@/lib/date";
+import {
+  MONEY_CACHE_TTL_MS,
+  invalidateMoneyQueries,
+  invalidateQueryRoots,
+} from "@/lib/query-invalidation";
 
 const HISTORY_STATUSES = ["any", "paid", "partial", "unpaid"] as const;
 type HistoryStatus = (typeof HISTORY_STATUSES)[number];
@@ -116,11 +121,37 @@ function Purchases() {
   const [branch, setBranch] = useState("");
   const { data: me } = useMe();
   const { t } = useT();
+  const qc = useQueryClient();
 
   return (
     <div>
       <PageHeader title="Purchases">
         <BranchPicker value={branch} onChange={setBranch} allowAll />
+        <Button
+          variant="outline"
+          size="sm"
+          title={t("Refresh from server")}
+          onClick={() =>
+            // Every query this page renders: history + order tabs + receive
+            // (products/suppliers) + supplier dues. The purchase-order-*
+            // queries live in components/PurchaseOrders.tsx; they are
+            // invalidated here by key, not by owning their definition.
+            void invalidateQueryRoots(qc, [
+              "purchases",
+              "purchase-orders",
+              "purchase-order-receipts",
+              "purchase-order-items",
+              "purchase-order-products",
+              "purchase-payments",
+              "suppliers",
+              "supplier-dues",
+              "products",
+            ])
+          }
+        >
+          <RefreshCw className="mr-1 h-4 w-4" />
+          {t("Refresh")}
+        </Button>
       </PageHeader>
       <Tabs defaultValue="orders">
         <TabsList>
@@ -491,6 +522,8 @@ function History({ branch }: { branch: string }) {
     // Supplier, dates and PO number live in the key, so changing a filter
     // refetches the filtered set instead of filtering stale cached rows.
     queryKey: ["purchases", branch, supplierFilter, from, to, poNo],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       let q = supabase
@@ -675,7 +708,9 @@ function History({ branch }: { branch: string }) {
       return;
     }
     toast.success("Purchase deleted");
-    qc.invalidateQueries();
+    // H-1: a deleted purchase also changes stock, supplier dues and report
+    // aggregates, so every money list goes stale — not just ["purchases"].
+    void invalidateMoneyQueries(qc);
   }
 
   // The same filter controls render inline on desktop (inside the
@@ -1073,6 +1108,8 @@ function History({ branch }: { branch: string }) {
 function PurchasePayments({ purchaseId }: { purchaseId: string }) {
   const { data: payments = [] } = useQuery({
     queryKey: ["purchase-payments", purchaseId],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     queryFn: async () =>
       fetchAllPages(
         supabase
@@ -1108,6 +1145,8 @@ function Suppliers({ branch }: { branch: string }) {
   const { data = [], error: suppliersError } = useSuppliers();
   const { data: dues = [], error: duesError } = useQuery({
     queryKey: ["supplier-dues", branch],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       let q = supabase.from("purchases").select("supplier_id,total,returned,paid");
@@ -1170,7 +1209,8 @@ function Suppliers({ branch }: { branch: string }) {
       return;
     }
     toast.success("Supplier deleted");
-    qc.invalidateQueries({ queryKey: ["suppliers"] });
+    // H-1: keep the supplier list and its dues in step after a delete.
+    void invalidateMoneyQueries(qc);
   }
   const dueOf = (id: string) =>
     dues
