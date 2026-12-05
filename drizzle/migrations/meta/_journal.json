@@ -407,6 +407,13 @@
       "when": 1796471089524,
       "tag": "0057_profiles_branch_read",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796493946111,
+      "tag": "0058_boss_nightly_settings",
+      "breakpoints": true
     }
   ]
 }

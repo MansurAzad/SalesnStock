@@ -1,0 +1,817 @@
+import { supabase } from "@/integrations/supabase/client";
+import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
+import { fetchAllPages } from "@/lib/paginated-query";
+import {
+  aggregateDailySales,
+  aggregatePurchases,
+  aggregateStockMovement,
+  computeDailyProfit,
+  type DailyProfit,
+  type DailySaleRow,
+  type StockReconRow,
+} from "@/lib/boss-daily";
+import { partnerReceivable } from "@/lib/customer-outstanding";
+
+/**
+ * Boss dashboard — monthly deck data (Worker 2).
+ *
+ * Same rules as src/lib/boss-daily.ts: direct Supabase reads, plain
+ * component state, no useQuery / persisted cache; every date is a Dhaka
+ * calendar date (M-8).
+ *
+ * Definitions, so the deck and the daily screens never disagree:
+ * - Profit uses computeDailyProfit from boss-daily.ts — the SAME labelled
+ *   split as the daily profit: provisional = month sales total (incl.
+ *   partner receivables) − COGS − expenses; confirmed = month cash
+ *   collected (Σ income transactions, every method) − the same COGS and
+ *   expenses. A partner sale counts in full on the provisional line the
+ *   month it is made, and only as its cash arrives on the confirmed line.
+ * - COGS = Σ purchase_price of the phones sold in the month (Reports'
+ *   definition, via aggregateDailySales).
+ * - Expenses = Σ transactions kind='expense' excluding category 'HQ
+ *   deposit' in the month — exactly the daily_cash_reconciliation
+ *   `expenses` bucket (0024), summed over the month. Approving an expense
+ *   writes that transaction row (decide_expense, 0026), so this is the
+ *   same money as the approved-expenses list; the by-category slide reads
+ *   the expenses table itself (approved, by expense_date).
+ * - Cash flow mirrors the daily_cash_reconciliation identity:
+ *   closing = opening + cash in − cash out, where the cash legs count
+ *   method='cash' transactions only. Opening is the daily_cash_records
+ *   opening for the 1st of the month, else the most recent earlier
+ *   record — the RPC's own carry-forward rule.
+ * - Dues are as-of the last day of the month: a finance case settled
+ *   after month-end still counts as pending at month-end; a case settled
+ *   in the month counts as collected. Customer dues use the H-9
+ *   decision-A definition (legacy kisti dues only — the partner's share
+ *   never lands in the customer's due).
+ * - Stock movement (received / sold / month-end pcs) comes from the
+ *   stock_reconciliation movement ledger (0025), so transfers, returns
+ *   and damage are counted correctly. Month-end value is closing pcs ×
+ *   the product's current purchase_price, labelled "at current cost".
+ * - Slow stock is the phones still on the shelf at month-end that were
+ *   received more than 60 days before month-end; phones sold after
+ *   month-end are not in it, so for a past month it is a slight
+ *   undercount — the current month is exact.
+ */
+
+/** A month as 'YYYY-MM'. */
+export type MonthString = string;
+
+const MONTHS_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+/** This month, Dhaka calendar. */
+export function currentMonth(): MonthString {
+  return dhakaDate().slice(0, 7);
+}
+
+export function isValidMonth(s: string): boolean {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(s ?? "");
+  return !!m;
+}
+
+function monthParts(month: MonthString): { y: number; mo: number } {
+  const m = /^(\d{4})-(\d{2})$/.exec(month ?? "");
+  return { y: m ? Number(m[1]) : 1970, mo: m ? Number(m[2]) : 1 };
+}
+
+export type MonthRange = {
+  month: MonthString;
+  /** First day, 'YYYY-MM-01'. */
+  start: string;
+  /** Last day, 'YYYY-MM-DD'. */
+  end: string;
+  /** Dhaka day-start / day-end instants for timestamptz filters. */
+  startIso: string;
+  endIso: string;
+};
+
+/** First/last day of a month plus Dhaka ISO bounds for range filters. */
+export function monthRange(month: MonthString): MonthRange {
+  const { y, mo } = monthParts(month);
+  const lastDay = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const start = `${month}-01`;
+  const end = `${month}-${String(lastDay).padStart(2, "0")}`;
+  return { month, start, end, startIso: dhakaDayStartIso(start), endIso: dhakaDayEndIso(end) };
+}
+
+/** 'Dec 2026' for '2026-12'. */
+export function monthLabel(month: MonthString): string {
+  const { y, mo } = monthParts(month);
+  return `${MONTHS_SHORT[mo - 1]} ${y}`;
+}
+
+/** Newest-first list of months for the picker: current month back `count` months. */
+export function monthOptions(count = 24, fromMonth: MonthString = currentMonth()): MonthString[] {
+  const { y, mo } = monthParts(fromMonth);
+  const out: MonthString[] = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(Date.UTC(y, mo - 1 - i, 1));
+    out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Sales (slide 1 + 2)
+// ---------------------------------------------------------------------------
+
+export type MonthSaleRow = DailySaleRow & {
+  id: string;
+  sale_type: string;
+  created_at: string;
+};
+
+export type MonthSalesAgg = {
+  /** Σ total over non-returned sales — includes partner receivables (H-6 headline). */
+  total: number;
+  /** Σ paid — cash / down payments actually collected at sale time. */
+  paid: number;
+  /** Σ (total − paid) — partner receivable created this month. */
+  receivable: number;
+  count: number;
+  phones: number;
+  /** Σ purchase_price of the phones sold — COGS. */
+  cogs: number;
+  /** Cash sales (sale_type cash, no finance case). */
+  cash: number;
+  /** Partner-financed sales (a finance case exists for the sale). */
+  partner: number;
+  /** Kisti sales (sale_type installment). */
+  kisti: number;
+  /** Sales per Dhaka day, ascending. */
+  byDay: { day: string; total: number; count: number }[];
+};
+
+/**
+ * One month's sales. Returned sales are excluded from every figure.
+ * A sale with a finance case counts under `partner` even when its
+ * sale_type is 'installment' — the partner, not the customer, owes that
+ * share (H-9).
+ */
+export function aggregateMonthSales(
+  sales: readonly MonthSaleRow[],
+  caseSaleIds: ReadonlySet<string>,
+): MonthSalesAgg {
+  const base = aggregateDailySales(sales);
+  const active = sales.filter((s) => s.status !== "returned");
+  let cash = 0;
+  let partner = 0;
+  let kisti = 0;
+  const dayMap = new Map<string, { total: number; count: number }>();
+  for (const s of active) {
+    const total = Number(s.total);
+    if (caseSaleIds.has(s.id)) partner += total;
+    else if (s.sale_type === "installment") kisti += total;
+    else cash += total;
+    const day = dhakaDate(new Date(s.created_at));
+    const bucket = dayMap.get(day) ?? { total: 0, count: 0 };
+    bucket.total += total;
+    bucket.count += 1;
+    dayMap.set(day, bucket);
+  }
+  return {
+    total: base.total,
+    paid: base.paid,
+    receivable: base.receivable,
+    count: base.count,
+    phones: base.phones,
+    cogs: base.cogs,
+    cash,
+    partner,
+    kisti,
+    byDay: [...dayMap.entries()]
+      .map(([day, v]) => ({ day, total: v.total, count: v.count }))
+      .sort((a, b) => (a.day < b.day ? -1 : 1)),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Expenses (slides 1 + 6)
+// ---------------------------------------------------------------------------
+
+export type MonthExpenseRow = {
+  category: string;
+  amount: number | string;
+};
+
+export type ExpensesAgg = {
+  total: number;
+  byCategory: { category: string; amount: number }[];
+};
+
+/** Approved expenses, grouped by category, biggest first. */
+export function aggregateExpenses(rows: readonly MonthExpenseRow[]): ExpensesAgg {
+  const map = new Map<string, number>();
+  for (const r of rows) {
+    const category = (r.category ?? "").trim() || "Other";
+    map.set(category, (map.get(category) ?? 0) + Number(r.amount));
+  }
+  const byCategory = [...map.entries()]
+    .map(([category, amount]) => ({ category, amount }))
+    .sort((a, b) => b.amount - a.amount);
+  return { total: byCategory.reduce((a, c) => a + c.amount, 0), byCategory };
+}
+
+// ---------------------------------------------------------------------------
+// Cash flow (slide 4)
+// ---------------------------------------------------------------------------
+
+export type MonthTxRow = {
+  kind: string;
+  amount: number | string;
+  method: string;
+  category: string;
+};
+
+export type MonthCashFlow = {
+  opening: number;
+  /** All money in, every method (Σ income transactions). */
+  moneyIn: number;
+  /** All money out, every method (Σ expense transactions). */
+  moneyOut: number;
+  /** Expenses excluding HQ deposits — the profit line's expenses. */
+  expenses: number;
+  hqDeposits: number;
+  /** Cash-method money in (the drawer). */
+  cashIn: number;
+  /** Cash-method money out (the drawer). */
+  cashOut: number;
+  /** opening + cashIn − cashOut (the 0024 identity). */
+  closingCash: number;
+};
+
+/** Month cash flow from the month's transactions plus the opening figure. */
+export function aggregateMonthCashFlow(o: {
+  opening: number;
+  tx: readonly MonthTxRow[];
+}): MonthCashFlow {
+  let moneyIn = 0;
+  let moneyOut = 0;
+  let expenses = 0;
+  let hqDeposits = 0;
+  let cashIn = 0;
+  let cashOut = 0;
+  for (const t of o.tx) {
+    const amount = Number(t.amount);
+    if (t.kind === "income") {
+      moneyIn += amount;
+      if (t.method === "cash") cashIn += amount;
+    } else {
+      moneyOut += amount;
+      if (t.method === "cash") cashOut += amount;
+      if (t.category === "HQ deposit") hqDeposits += amount;
+      else expenses += amount;
+    }
+  }
+  return {
+    opening: o.opening,
+    moneyIn,
+    moneyOut,
+    expenses,
+    hqDeposits,
+    cashIn,
+    cashOut,
+    closingCash: o.opening + cashIn - cashOut,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Dues (slide 5)
+// ---------------------------------------------------------------------------
+
+export type DuesSaleRow = {
+  id: string;
+  customer_id: string | null;
+  total: number | string;
+  paid: number | string;
+  status: string;
+};
+
+export type DuesCaseRow = {
+  sale_id: string | null;
+  amount: number | string;
+  status: string;
+  created_at: string;
+  settled_at: string | null;
+};
+
+export type DuesPurchaseRow = {
+  total: number | string;
+  paid: number | string;
+  returned: number | string;
+  created_at: string;
+};
+
+export type DuesPlanRow = {
+  id: string;
+  customer_id: string;
+  created_at: string;
+};
+
+export type DuesInstallmentRow = {
+  plan_id: string;
+  amount: number | string;
+  paid_amount: number | string;
+  cancelled: boolean | null;
+};
+
+export type MonthDues = {
+  /** Legacy kisti dues only (H-9 decision A) — what customers themself owe. */
+  customerDues: number;
+  customersOwing: number;
+  partner: {
+    /** What partners still owe us at month-end (pending cases). */
+    receivable: number;
+    /** Settled in or before this month. */
+    collected: number;
+    /** Pending at month-end. */
+    pending: number;
+  };
+  supplier: { total: number; paid: number; returned: number; due: number };
+};
+
+/**
+ * Dues as-of the end of `monthEndIso`. Sales/cases/purchases created
+ * after month-end are ignored, so a past month shows what was actually
+ * owed then — a case settled after month-end still counts as pending.
+ *
+ * Customer dues follow the customer_dues RPC (0020) exactly: the unpaid
+ * kisti schedule, Σ (amount − paid_amount) over open installments of
+ * plans created in or before the month. paid_amount is the live value —
+ * the tables keep no per-payment history — so for a past month this is
+ * the plans that existed then at today's payment state; the current
+ * month is exact. The partner's share never lands in the customer's
+ * due (H-9 decision A).
+ */
+export function aggregateMonthDues(o: {
+  sales: readonly DuesSaleRow[];
+  cases: readonly DuesCaseRow[];
+  purchases: readonly DuesPurchaseRow[];
+  plans: readonly DuesPlanRow[];
+  installments: readonly DuesInstallmentRow[];
+  monthEndIso: string;
+}): MonthDues {
+  const end = o.monthEndIso;
+  // As-of status per case: settled only if settled_at is within the month.
+  const asOfCases = o.cases
+    .filter((c) => c.created_at <= end)
+    .map((c) => ({
+      sale_id: c.sale_id,
+      amount: Number(c.amount),
+      status:
+        c.status === "settled"
+          ? c.settled_at && c.settled_at <= end
+            ? "settled"
+            : "pending"
+          : c.status === "pending"
+            ? "pending"
+            : "other",
+    }))
+    .filter((c) => c.status === "settled" || c.status === "pending");
+
+  // Customer dues: unpaid kisti schedule per customer (customer_dues RPC).
+  const planCustomer = new Map<string, string>();
+  for (const p of o.plans) {
+    if (p.created_at <= end) planCustomer.set(p.id, p.customer_id);
+  }
+  const dueByCustomer = new Map<string, number>();
+  for (const inst of o.installments) {
+    if (inst.cancelled) continue;
+    const customerId = planCustomer.get(inst.plan_id);
+    if (!customerId) continue;
+    const remaining = Math.max(0, Number(inst.amount) - Number(inst.paid_amount));
+    if (remaining <= 0) continue;
+    dueByCustomer.set(customerId, (dueByCustomer.get(customerId) ?? 0) + remaining);
+  }
+  let customerDues = 0;
+  for (const due of dueByCustomer.values()) customerDues += due;
+
+  const partnerCollected = asOfCases
+    .filter((c) => c.status === "settled")
+    .reduce((a, c) => a + c.amount, 0);
+  const partnerPending = asOfCases
+    .filter((c) => c.status === "pending")
+    .reduce((a, c) => a + c.amount, 0);
+  // Partner receivable at month-end: pending cases, capped per sale at
+  // total − paid — the same cap partnerReceivable applies.
+  const { owesUs } = partnerReceivable(
+    o.sales.map((s) => ({
+      id: s.id,
+      total: Number(s.total),
+      paid: Number(s.paid),
+      status: s.status,
+    })),
+    asOfCases,
+  );
+
+  const supplierPurchases = o.purchases.filter((p) => p.created_at <= end);
+  const supplier = {
+    total: supplierPurchases.reduce((a, p) => a + Number(p.total), 0),
+    paid: supplierPurchases.reduce((a, p) => a + Number(p.paid), 0),
+    returned: supplierPurchases.reduce((a, p) => a + Number(p.returned), 0),
+    due: supplierPurchases.reduce(
+      (a, p) => a + Number(p.total) - Number(p.returned) - Number(p.paid),
+      0,
+    ),
+  };
+
+  return {
+    customerDues,
+    customersOwing: dueByCustomer.size,
+    partner: { receivable: owesUs, collected: partnerCollected, pending: partnerPending },
+    supplier,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Stock (slide 3)
+// ---------------------------------------------------------------------------
+
+export type MonthStock = {
+  received: number;
+  sold: number;
+  transferredIn: number;
+  transferredOut: number;
+  /** Month-end stock, pcs (movement-ledger closing). */
+  stockPcs: number;
+  /** Month-end stock value at current cost (closing pcs × product purchase_price). */
+  stockValue: number;
+  /** Per-product month-end lines, biggest stock first. */
+  byProduct: { label: string; pcs: number; value: number }[];
+};
+
+/**
+ * Stock from the movement ledger (0025) plus current product costs.
+ * `productCosts` maps product_id → current purchase_price.
+ */
+export function aggregateMonthStock(o: {
+  recon: readonly StockReconRow[];
+  productCosts: ReadonlyMap<string, number>;
+}): MonthStock {
+  const movement = aggregateStockMovement(o.recon);
+  const byProduct = o.recon
+    .filter((r) => Number(r.closing) > 0)
+    .map((r) => {
+      const pcs = Number(r.closing);
+      const cost = o.productCosts.get(r.product_id) ?? 0;
+      const label = `${r.brand} ${r.model}${r.variant ? " " + r.variant : ""}`;
+      return { label, pcs, value: pcs * cost };
+    })
+    .sort((a, b) => b.pcs - a.pcs);
+  return {
+    received: movement.received,
+    sold: movement.sold,
+    transferredIn: movement.transferredIn,
+    transferredOut: movement.transferredOut,
+    stockPcs: movement.closing,
+    stockValue: byProduct.reduce((a, p) => a + p.value, 0),
+    byProduct,
+  };
+}
+
+export type SlowStockRow = {
+  label: string;
+  count: number;
+  /** Age in days of the oldest phone in the group, at `asOf`. */
+  oldestDays: number;
+};
+
+/**
+ * Phones still on the shelf at `asOf` (a YYYY-MM-DD date) that were
+ * received more than `days` before it, grouped by model. Age is measured
+ * against the month-end date, not today, so a past month's slow stock
+ * is the slow stock that month actually ended with.
+ */
+export function slowStock(
+  items: readonly { label: string; created_at: string }[],
+  asOf: string,
+  days = 60,
+): SlowStockRow[] {
+  const asOfMs = Date.parse(`${asOf}T00:00:00Z`);
+  const groups = new Map<string, { count: number; oldestDays: number }>();
+  for (const item of items) {
+    const ageDays = Math.floor((asOfMs - Date.parse(item.created_at)) / 86_400_000);
+    if (ageDays <= days) continue;
+    const g = groups.get(item.label) ?? { count: 0, oldestDays: 0 };
+    g.count += 1;
+    g.oldestDays = Math.max(g.oldestDays, ageDays);
+    groups.set(item.label, g);
+  }
+  return [...groups.entries()]
+    .map(([label, g]) => ({ label, count: g.count, oldestDays: g.oldestDays }))
+    .sort((a, b) => b.count - a.count || b.oldestDays - a.oldestDays);
+}
+
+export type TopModelRow = {
+  label: string;
+  count: number;
+  amount: number;
+};
+
+/** Best-selling models in the month, by phones sold then by amount. */
+export function topModels(
+  items: readonly { label: string; price: number | string }[],
+  limit = 5,
+): TopModelRow[] {
+  const map = new Map<string, { count: number; amount: number }>();
+  for (const item of items) {
+    const g = map.get(item.label) ?? { count: 0, amount: 0 };
+    g.count += 1;
+    g.amount += Number(item.price);
+    map.set(item.label, g);
+  }
+  return [...map.entries()]
+    .map(([label, g]) => ({ label, count: g.count, amount: g.amount }))
+    .sort((a, b) => b.count - a.count || b.amount - a.amount)
+    .slice(0, limit);
+}
+
+// ---------------------------------------------------------------------------
+// P&L (slide 6)
+// ---------------------------------------------------------------------------
+
+export type MonthlyPL = {
+  revenue: number;
+  cogs: number;
+  grossProfit: number;
+  expenses: number;
+  /** Accrued-basis net profit — identical to the provisional profit line. */
+  netProfit: number;
+};
+
+/** Full P&L: revenue − COGS = gross profit; gross − expenses = net profit. */
+export function buildMonthlyPL(o: { revenue: number; cogs: number; expenses: number }): MonthlyPL {
+  const grossProfit = o.revenue - o.cogs;
+  return {
+    revenue: o.revenue,
+    cogs: o.cogs,
+    grossProfit,
+    expenses: o.expenses,
+    netProfit: grossProfit - o.expenses,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Fetch — one branch + one month, direct Supabase reads, no cache.
+// ---------------------------------------------------------------------------
+
+export type MonthlyBranchData = {
+  branchId: string;
+  month: MonthString;
+  range: MonthRange;
+  sales: MonthSalesAgg;
+  /** Same labelled split as the daily profit (computeDailyProfit). */
+  profit: DailyProfit;
+  purchases: { count: number; total: number; paid: number };
+  expenses: ExpensesAgg;
+  cashFlow: MonthCashFlow;
+  /** The day the opening figure comes from (null when no record exists). */
+  openingDay: string | null;
+  /** False when no daily_cash record exists on or before month start. */
+  openingKnown: boolean;
+  dues: MonthDues;
+  stock: MonthStock;
+  slow: SlowStockRow[];
+  top: TopModelRow[];
+};
+
+const productLabel = (
+  p?: {
+    brand?: string | null;
+    model?: string | null;
+    variant?: string | null;
+  } | null,
+) => (p ? `${p.brand ?? ""} ${p.model ?? ""}${p.variant ? " " + p.variant : ""}`.trim() : "—");
+
+/**
+ * Every figure the monthly deck shows for one branch + one month.
+ * Parallel reads; each is the same source the matching app screen
+ * already trusts (Reports for sales/COGS, the transactions ledger for
+ * cash, stock_reconciliation for movement, the expenses book for
+ * categories). Throws on any RPC/query error so the deck shows the
+ * failure instead of silently wrong numbers.
+ */
+export async function fetchMonthlyBranchData(
+  branchId: string,
+  month: MonthString,
+): Promise<MonthlyBranchData> {
+  const range = monthRange(month);
+
+  const [salesRows, purchasesToDate, expensesRows, txRows, openingRows, reconRows] =
+    await Promise.all([
+      fetchAllPages(
+        supabase
+          .from("sales")
+          .select(
+            "id,total,paid,status,sale_type,created_at,sale_items(price, inventory_items(purchase_price, products(brand,model,variant)))",
+          )
+          .eq("branch_id", branchId)
+          .gte("created_at", range.startIso)
+          .lte("created_at", range.endIso)
+          .order("created_at", { ascending: false }),
+      ),
+      fetchAllPages(
+        supabase
+          .from("purchases")
+          .select("id,total,paid,returned,created_at")
+          .eq("branch_id", branchId)
+          .lte("created_at", range.endIso)
+          .order("created_at", { ascending: false }),
+      ),
+      fetchAllPages(
+        supabase
+          .from("expenses")
+          .select("category,amount")
+          .eq("branch_id", branchId)
+          .eq("status", "approved")
+          .gte("expense_date", range.start)
+          .lte("expense_date", range.end),
+      ),
+      fetchAllPages(
+        supabase
+          .from("transactions")
+          .select("kind,amount,method,category")
+          .eq("branch_id", branchId)
+          .gte("created_at", range.startIso)
+          .lte("created_at", range.endIso),
+      ),
+      supabase
+        .from("daily_cash_records")
+        .select("day,opening_cash")
+        .eq("branch_id", branchId)
+        .lte("day", range.start)
+        .order("day", { ascending: false })
+        .limit(1),
+      supabase.rpc("stock_reconciliation", {
+        _branch: branchId,
+        _from: range.start,
+        _to: range.end,
+      }),
+    ]);
+  if (openingRows.error) throw openingRows.error;
+  if (reconRows.error) throw reconRows.error;
+
+  const sales = salesRows as unknown as MonthSaleRow[];
+  const saleIds = sales.map((s) => s.id);
+
+  // Finance cases for the month's sales (partner split) + all cases up to
+  // month-end (dues as-of), sales up to month-end (dues as-of), and the
+  // stock lists. These depend on the first batch, so they run second.
+  const [monthCases, duesSales, duesCases, duesPlans, duesInstallments, stockItems, reconProducts] =
+    await Promise.all([
+      saleIds.length > 0
+        ? fetchAllPages(
+            supabase
+              .from("finance_cases")
+              .select("id,sale_id,amount,status,created_at,settled_at")
+              .in("sale_id", saleIds),
+          )
+        : Promise.resolve([] as unknown[]),
+      fetchAllPages(
+        supabase
+          .from("sales")
+          .select("id,customer_id,total,paid,status,created_at")
+          .eq("branch_id", branchId)
+          .lte("created_at", range.endIso),
+      ),
+      fetchAllPages(
+        supabase
+          .from("finance_cases")
+          .select("sale_id,amount,status,created_at,settled_at")
+          .eq("branch_id", branchId)
+          .lte("created_at", range.endIso),
+      ),
+      fetchAllPages(
+        supabase
+          .from("installment_plans")
+          .select("id,customer_id,created_at")
+          .eq("branch_id", branchId)
+          .lte("created_at", range.endIso),
+      ),
+      fetchAllPages(
+        supabase
+          .from("installments")
+          .select("plan_id,amount,paid_amount,cancelled")
+          .eq("branch_id", branchId),
+      ),
+      fetchAllPages(
+        supabase
+          .from("inventory_items")
+          .select("id,product_id,created_at")
+          .eq("branch_id", branchId)
+          .eq("status", "in_stock")
+          .lte("created_at", range.endIso),
+      ),
+      (() => {
+        const productIds = [
+          ...new Set((reconRows.data ?? []).map((r) => (r as StockReconRow).product_id)),
+        ];
+        return productIds.length > 0
+          ? fetchAllPages(
+              supabase
+                .from("products")
+                .select("id,brand,model,variant,purchase_price")
+                .in("id", productIds),
+            )
+          : Promise.resolve([] as unknown[]);
+      })(),
+    ]);
+
+  const recon = (reconRows.data ?? []) as unknown as StockReconRow[];
+  const productCosts = new Map<string, number>(
+    (reconProducts as { id: string; purchase_price: number | string }[]).map((p) => [
+      p.id,
+      Number(p.purchase_price),
+    ]),
+  );
+  const productLabels = new Map<string, string>(
+    (reconProducts as { id: string; brand: string; model: string; variant: string | null }[]).map(
+      (p) => [p.id, productLabel(p)],
+    ),
+  );
+
+  const caseSaleIds = new Set(
+    (monthCases as { sale_id: string | null }[])
+      .map((c) => c.sale_id)
+      .filter((id): id is string => !!id),
+  );
+  const salesAgg = aggregateMonthSales(sales, caseSaleIds);
+
+  const purchasesMonth = (purchasesToDate as DuesPurchaseRow[]).filter(
+    (p) => p.created_at >= range.startIso,
+  );
+  const purchases = aggregatePurchases(
+    purchasesMonth.map((p) => ({ total: p.total, paid: p.paid })),
+  );
+  const expenses = aggregateExpenses(expensesRows as MonthExpenseRow[]);
+
+  const openingRow = (openingRows.data ?? [])[0] as
+    { day: string; opening_cash: number | string } | undefined;
+  const cashFlow = aggregateMonthCashFlow({
+    opening: openingRow ? Number(openingRow.opening_cash) : 0,
+    tx: txRows as MonthTxRow[],
+  });
+
+  const dues = aggregateMonthDues({
+    sales: duesSales as unknown as DuesSaleRow[],
+    cases: duesCases as unknown as DuesCaseRow[],
+    purchases: purchasesToDate as unknown as DuesPurchaseRow[],
+    plans: duesPlans as unknown as DuesPlanRow[],
+    installments: duesInstallments as unknown as DuesInstallmentRow[],
+    monthEndIso: range.endIso,
+  });
+
+  const stock = aggregateMonthStock({ recon, productCosts });
+
+  const slow = slowStock(
+    (stockItems as { product_id: string; created_at: string }[]).map((i) => ({
+      label: productLabels.get(i.product_id) ?? "—",
+      created_at: i.created_at,
+    })),
+    range.end,
+  );
+
+  const top = topModels(
+    sales.flatMap((s) =>
+      (s.sale_items ?? []).map((item) => ({
+        label: productLabel(item.inventory_items?.products),
+        price: item.price,
+      })),
+    ),
+  );
+
+  return {
+    branchId,
+    month,
+    range,
+    sales: salesAgg,
+    profit: computeDailyProfit({
+      salesTotal: salesAgg.total,
+      cashCollected: cashFlow.moneyIn,
+      cogs: salesAgg.cogs,
+      expenses: cashFlow.expenses,
+    }),
+    purchases,
+    expenses,
+    cashFlow,
+    openingDay: openingRow?.day ?? null,
+    openingKnown: !!openingRow,
+    dues,
+    stock,
+    slow,
+    top,
+  };
+}

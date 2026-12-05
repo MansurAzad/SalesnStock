@@ -69,6 +69,11 @@ function SettingsPage() {
   const [loaded, setLoaded] = useState(false);
   const [allowStaffProductCreation, setAllowStaffProductCreation] = useState(false);
   const [allowStaffPurchasing, setAllowStaffPurchasing] = useState(false);
+  const [nightlyTime, setNightlyTime] = useState("22:00");
+  const [nightlyEmail, setNightlyEmail] = useState("");
+  const [nightlyTelegramChatId, setNightlyTelegramChatId] = useState("");
+  const [nightlyEmailEnabled, setNightlyEmailEnabled] = useState(false);
+  const [nightlyTelegramEnabled, setNightlyTelegramEnabled] = useState(false);
   useEffect(() => {
     // The form is filled once. A later refetch (another admin saved, the tab
     // regained focus) must not throw away what this admin has typed.
@@ -78,6 +83,11 @@ function SettingsPage() {
       );
       setAllowStaffProductCreation(data.allow_staff_product_creation);
       setAllowStaffPurchasing(data.allow_staff_purchasing);
+      setNightlyTime(data.nightly_time || "22:00");
+      setNightlyEmail(data.nightly_email ?? "");
+      setNightlyTelegramChatId(data.nightly_telegram_chat_id ?? "");
+      setNightlyEmailEnabled(data.nightly_email_enabled);
+      setNightlyTelegramEnabled(data.nightly_telegram_enabled);
       setLoaded(true);
     }
   }, [data, loaded]);
@@ -122,6 +132,38 @@ function SettingsPage() {
       return;
     }
     toast.success("Staff access settings saved");
+    qc.invalidateQueries({ queryKey: ["settings"] });
+  }
+
+  async function saveNightly() {
+    if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(nightlyTime.trim())) {
+      toast.error(t("Send time must be HH:MM, for example 22:00"));
+      return;
+    }
+    if (nightlyEmailEnabled && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nightlyEmail.trim())) {
+      toast.error(t("Enter a valid email address for the nightly summary"));
+      return;
+    }
+    if (nightlyTelegramEnabled && !nightlyTelegramChatId.trim()) {
+      toast.error(t("Enter the Telegram chat id for the nightly summary"));
+      return;
+    }
+    const { error } = await supabase
+      .from("app_settings")
+      .update({
+        nightly_time: nightlyTime.trim(),
+        nightly_email: nightlyEmail.trim() || null,
+        nightly_telegram_chat_id: nightlyTelegramChatId.trim() || null,
+        nightly_email_enabled: nightlyEmailEnabled,
+        nightly_telegram_enabled: nightlyTelegramEnabled,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", 1);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success(t("Nightly summary settings saved"));
     qc.invalidateQueries({ queryKey: ["settings"] });
   }
 
@@ -359,6 +401,75 @@ function SettingsPage() {
                 </div>
               </div>
               <Button onClick={() => void saveStaffAccess()}>Save staff access</Button>
+            </Card>
+
+            <Card className="space-y-5 p-6">
+              <div>
+                <h2 className="font-semibold">{t("Nightly summary")}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {t(
+                    "Every night each branch's daily summary is rendered as an image at the time below and sent through the channels you enable. The boss can also download the image in the app with no setup.",
+                  )}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="nightly-time">{t("Send time (Dhaka)")}</Label>
+                <Input
+                  id="nightly-time"
+                  type="time"
+                  value={nightlyTime}
+                  onChange={(e) => setNightlyTime(e.target.value)}
+                />
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    "If you change the send time, the scheduled job in vercel.json must move to the same time (UTC = Dhaka time minus 6 hours) and be redeployed.",
+                  )}
+                </p>
+              </div>
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex-1 space-y-1">
+                    <Label htmlFor="nightly-email">{t("Send by email")}</Label>
+                    <Input
+                      id="nightly-email"
+                      type="email"
+                      placeholder="boss@example.com"
+                      value={nightlyEmail}
+                      onChange={(e) => setNightlyEmail(e.target.value)}
+                    />
+                  </div>
+                  <Switch
+                    id="nightly-email-enabled"
+                    checked={nightlyEmailEnabled}
+                    onCheckedChange={setNightlyEmailEnabled}
+                    aria-label="Send by email"
+                  />
+                </div>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex-1 space-y-1">
+                    <Label htmlFor="nightly-telegram-chat-id">{t("Send by Telegram")}</Label>
+                    <Input
+                      id="nightly-telegram-chat-id"
+                      inputMode="numeric"
+                      placeholder="123456789"
+                      value={nightlyTelegramChatId}
+                      onChange={(e) => setNightlyTelegramChatId(e.target.value)}
+                    />
+                    <p className="text-sm text-muted-foreground">
+                      {t(
+                        "The Telegram bot token is set on the server (TELEGRAM_BOT_TOKEN), not here. Message the bot once, then paste your chat id above.",
+                      )}
+                    </p>
+                  </div>
+                  <Switch
+                    id="nightly-telegram-enabled"
+                    checked={nightlyTelegramEnabled}
+                    onCheckedChange={setNightlyTelegramEnabled}
+                    aria-label="Send by Telegram"
+                  />
+                </div>
+              </div>
+              <Button onClick={() => void saveNightly()}>{t("Save nightly settings")}</Button>
             </Card>
 
             <Card className="space-y-5 p-6">

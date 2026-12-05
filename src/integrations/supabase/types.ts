@@ -55,6 +55,11 @@ export type Database = {
           id: number;
           invoice_footer: string | null;
           logo_url: string | null;
+          nightly_email: string | null;
+          nightly_email_enabled: boolean;
+          nightly_telegram_chat_id: string | null;
+          nightly_telegram_enabled: boolean;
+          nightly_time: string;
           phone: string | null;
           tagline: string | null;
           updated_at: string;
@@ -68,6 +73,11 @@ export type Database = {
           id?: number;
           invoice_footer?: string | null;
           logo_url?: string | null;
+          nightly_email?: string | null;
+          nightly_email_enabled?: boolean;
+          nightly_telegram_chat_id?: string | null;
+          nightly_telegram_enabled?: boolean;
+          nightly_time?: string;
           phone?: string | null;
           tagline?: string | null;
           updated_at?: string;
@@ -81,6 +91,11 @@ export type Database = {
           id?: number;
           invoice_footer?: string | null;
           logo_url?: string | null;
+          nightly_email?: string | null;
+          nightly_email_enabled?: boolean;
+          nightly_telegram_chat_id?: string | null;
+          nightly_telegram_enabled?: boolean;
+          nightly_time?: string;
           phone?: string | null;
           tagline?: string | null;
           updated_at?: string;
