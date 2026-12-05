@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, Download, Filter, X } from "lucide-react";
 import { toast } from "sonner";
 import { enqueue, isNetworkError } from "@/lib/offline";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,6 +12,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -20,7 +29,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
-import { localDate, localDayEndIso, localDayStartIso } from "@/lib/date";
+import { localDate } from "@/lib/date";
 import { downloadCsv } from "@/lib/csv";
 import { safeUrl } from "@/lib/url";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
@@ -34,6 +43,25 @@ export const Route = createFileRoute("/_authenticated/expenses")({
       { name: "description", content: "Record showroom expenses with approval limits." },
     ],
   }),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    q?: string | undefined;
+    cat?: string | undefined;
+    status?: string | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+    min?: string | undefined;
+    max?: string | undefined;
+  } => ({
+    q: typeof search["q"] === "string" ? search["q"] : undefined,
+    cat: typeof search["cat"] === "string" ? search["cat"] : undefined,
+    status: typeof search["status"] === "string" ? search["status"] : undefined,
+    from: typeof search["from"] === "string" ? search["from"] : undefined,
+    to: typeof search["to"] === "string" ? search["to"] : undefined,
+    min: typeof search["min"] === "string" ? search["min"] : undefined,
+    max: typeof search["max"] === "string" ? search["max"] : undefined,
+  }),
   component: Expenses,
 });
 
@@ -42,34 +70,73 @@ export const Route = createFileRoute("/_authenticated/expenses")({
 // expense report — "Rent" and "Shop rent" can no longer be two different heads.
 const CATS: string[] = [...EXPENSE_HEADS];
 
-/**
- * expense_date is a `date` column, so the value is already YYYY-MM-DD and can be
- * compared as text. If it ever comes back as a timestamp we fall back to the
- * local day boundaries instead.
- */
-function inDayRange(value: string, from: string, to: string) {
-  if (!from && !to) return true;
-  if (value.length <= 10) {
-    if (from && value < from) return false;
-    if (to && value > to) return false;
-    return true;
-  }
-  const at = new Date(value).getTime();
-  if (from && at < new Date(localDayStartIso(from)).getTime()) return false;
-  if (to && at > new Date(localDayEndIso(to)).getTime()) return false;
-  return true;
-}
-
 function Expenses() {
+  const urlSearch = Route.useSearch();
+  const navigate = useNavigate();
   const { t } = useT();
   const qc = useQueryClient();
   const { data: me } = useMe();
   const { data: branches = [] } = useBranches();
   const [branch, setBranch] = useState("");
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("any");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [search, setSearch] = useState(urlSearch.q ?? "");
+  const [statusFilter, setStatusFilter] = useState(urlSearch.status ?? "any");
+  const [categoryFilter, setCategoryFilter] = useState(urlSearch.cat ?? "any");
+  const [from, setFrom] = useState(urlSearch.from ?? "");
+  const [to, setTo] = useState(urlSearch.to ?? "");
+  const [minAmt, setMinAmt] = useState(urlSearch.min ?? "");
+  const [maxAmt, setMaxAmt] = useState(urlSearch.max ?? "");
+  const [filtersOpen, setFiltersOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 768,
+  );
+
+  // Shared link reopens the same filters: URL -> local state.
+  useEffect(() => {
+    setSearch(urlSearch.q ?? "");
+    setStatusFilter(urlSearch.status ?? "any");
+    setCategoryFilter(urlSearch.cat ?? "any");
+    setFrom(urlSearch.from ?? "");
+    setTo(urlSearch.to ?? "");
+    setMinAmt(urlSearch.min ?? "");
+    setMaxAmt(urlSearch.max ?? "");
+  }, [
+    urlSearch.q,
+    urlSearch.status,
+    urlSearch.cat,
+    urlSearch.from,
+    urlSearch.to,
+    urlSearch.min,
+    urlSearch.max,
+  ]);
+
+  // Local state -> URL, so a copied link reopens the same filters.
+  const searchOut = useMemo(
+    () => ({
+      q: search || undefined,
+      cat: categoryFilter === "any" ? undefined : categoryFilter,
+      status: statusFilter === "any" ? undefined : statusFilter,
+      from: from || undefined,
+      to: to || undefined,
+      min: minAmt || undefined,
+      max: maxAmt || undefined,
+    }),
+    [search, categoryFilter, statusFilter, from, to, minAmt, maxAmt],
+  );
+  const searchOutJson = JSON.stringify(searchOut);
+  const urlJson = JSON.stringify({
+    q: urlSearch.q,
+    cat: urlSearch.cat,
+    status: urlSearch.status,
+    from: urlSearch.from,
+    to: urlSearch.to,
+    min: urlSearch.min,
+    max: urlSearch.max,
+  });
+  useEffect(() => {
+    if (searchOutJson !== urlJson) {
+      navigate({ to: "/expenses", search: searchOut, replace: true });
+    }
+  }, [searchOutJson, urlJson, navigate, searchOut]);
+
   const today = localDate();
   const [f, setF] = useState({
     category: CATS[0] ?? "Other",
@@ -111,11 +178,21 @@ function Expenses() {
       (me.branch_id === branch &&
         me.roles.some((r) => ["branch_manager", "sales", "accountant"].includes(r))));
   const { data = [], error } = useQuery({
-    queryKey: ["expenses", branch],
+    // Dates, category, status and amount live in the key, so changing a
+    // filter refetches the filtered set instead of filtering stale cached rows.
+    queryKey: ["expenses", branch, from, to, categoryFilter, statusFilter, minAmt, maxAmt],
     enabled: !!branch,
     queryFn: async () => {
       let q = supabase.from("expenses").select("*").order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
+      if (from) q = q.gte("expense_date", from);
+      if (to) q = q.lte("expense_date", to);
+      if (categoryFilter !== "any") q = q.eq("category", categoryFilter);
+      if (statusFilter !== "any") q = q.eq("status", statusFilter);
+      const min = minAmt === "" ? NaN : Number(minAmt);
+      const max = maxAmt === "" ? NaN : Number(maxAmt);
+      if (Number.isFinite(min)) q = q.gte("amount", min);
+      if (Number.isFinite(max)) q = q.lte("amount", max);
       return fetchAllPages(q);
     },
   });
@@ -268,20 +345,37 @@ function Expenses() {
     });
   }
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
+  // Only the free-text search is client-side now; dates, category, status
+  // and amount are already filtered server-side by the query above.
   const shown = data.filter(
     (e) =>
-      inDayRange(e.expense_date, from, to) &&
-      (!search ||
-        `${e.category} ${e.note ?? ""} ${e.voucher_no ?? ""} ${e.bill_no ?? ""}`
-          .toLowerCase()
-          .includes(search.toLowerCase())) &&
-      (statusFilter === "any" || e.status === statusFilter),
+      !search ||
+      `${e.category} ${e.note ?? ""} ${e.voucher_no ?? ""} ${e.bill_no ?? ""}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
   );
   // The total must describe the rows on screen, not the whole table.
   const approved = shown
     .filter((e) => e.status === "approved")
     .reduce((s, e) => s + Number(e.amount), 0);
-  const filtersActive = !!(search || statusFilter !== "any" || from || to);
+  const filtersActive = [
+    search,
+    categoryFilter !== "any",
+    statusFilter !== "any",
+    from,
+    to,
+    minAmt,
+    maxAmt,
+  ].filter(Boolean).length;
+  function clearAll() {
+    setSearch("");
+    setCategoryFilter("any");
+    setStatusFilter("any");
+    setFrom("");
+    setTo("");
+    setMinAmt("");
+    setMaxAmt("");
+  }
   const rowCount = shown.length;
   const rowWord = rowCount === 1 ? "row" : "rows";
 
@@ -450,75 +544,149 @@ function Expenses() {
           </div>
         </Card>
       )}
-      <div className="mb-3 flex flex-wrap items-end gap-2">
-        <div className="space-y-1">
-          <Label className="text-xs text-muted-foreground" htmlFor="exp-from">
-            From
-          </Label>
-          <Input
-            id="exp-from"
-            type="date"
-            className="w-40 bg-card"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-          />
+      <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <CollapsibleTrigger asChild>
+            <Button variant="outline" size="sm">
+              <Filter className="mr-1 h-4 w-4" />
+              Filters
+              {filtersActive > 0 && (
+                <Badge variant="secondary" className="ml-1">
+                  {filtersActive}
+                </Badge>
+              )}
+              <ChevronDown
+                className={`ml-1 h-4 w-4 transition-transform ${filtersOpen ? "rotate-180" : ""}`}
+              />
+            </Button>
+          </CollapsibleTrigger>
+          <span className="text-sm text-muted-foreground">
+            {rowCount} of {data.length} expenses
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={exportCsv} disabled={!rowCount}>
+              <Download className="mr-1 h-4 w-4" /> Export CSV
+            </Button>
+            {filtersActive > 0 && (
+              <Button variant="ghost" size="sm" onClick={clearAll}>
+                <X className="mr-1 h-4 w-4" /> Clear all
+              </Button>
+            )}
+          </div>
         </div>
-        <div className="space-y-1">
-          <Label className="text-xs text-muted-foreground" htmlFor="exp-to">
-            To
-          </Label>
-          <Input
-            id="exp-to"
-            type="date"
-            className="w-40 bg-card"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-          />
-        </div>
-        {(from || to) && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setFrom("");
-              setTo("");
-            }}
-          >
-            All time
-          </Button>
-        )}
-        <div className="space-y-1">
-          <Label className="text-xs text-muted-foreground" htmlFor="exp-search">
-            Search
-          </Label>
-          <Input
-            id="exp-search"
-            className="w-64 bg-card"
-            placeholder="Search category or note"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label className="text-xs text-muted-foreground" htmlFor="exp-status">
-            Status
-          </Label>
-          <select
-            id="exp-status"
-            className="h-9 rounded-md border bg-background px-3 text-sm"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
-            <option value="any">All statuses</option>
-            <option value="pending">Pending</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-          </select>
-        </div>
-        <Button variant="outline" size="sm" onClick={exportCsv} disabled={!rowCount}>
-          Export CSV
-        </Button>
-      </div>
+        <CollapsibleContent>
+          <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground" htmlFor="exp-from">
+                From
+              </Label>
+              <Input
+                id="exp-from"
+                type="date"
+                className="w-40 bg-card"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground" htmlFor="exp-to">
+                To
+              </Label>
+              <Input
+                id="exp-to"
+                type="date"
+                className="w-40 bg-card"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </div>
+            {(from || to) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setFrom("");
+                  setTo("");
+                }}
+              >
+                All time
+              </Button>
+            )}
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground" htmlFor="exp-search">
+                Search
+              </Label>
+              <Input
+                id="exp-search"
+                className="w-64 bg-card"
+                placeholder="Search category or note"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground" htmlFor="exp-category">
+                Category
+              </Label>
+              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                <SelectTrigger id="exp-category" className="w-44 bg-card">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="any">All categories</SelectItem>
+                  {CATS.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {t(c)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground" htmlFor="exp-status">
+                Status
+              </Label>
+              <select
+                id="exp-status"
+                className="h-9 rounded-md border bg-background px-3 text-sm"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="any">All statuses</option>
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground" htmlFor="exp-min">
+                Min amount ৳
+              </Label>
+              <Input
+                id="exp-min"
+                type="number"
+                min="0"
+                className="w-32 bg-card"
+                value={minAmt}
+                onChange={(e) => setMinAmt(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground" htmlFor="exp-max">
+                Max amount ৳
+              </Label>
+              <Input
+                id="exp-max"
+                type="number"
+                min="0"
+                className="w-32 bg-card"
+                value={maxAmt}
+                onChange={(e) => setMaxAmt(e.target.value)}
+              />
+            </div>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
       {error && (
         <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
           Could not load expenses: {error.message}

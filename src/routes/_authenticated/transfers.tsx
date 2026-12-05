@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { ChevronDown, ChevronRight, Download, Filter, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/BranchPicker";
@@ -13,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -38,31 +40,111 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { matchesImei } from "@/lib/imei";
+import { downloadCsv } from "@/lib/csv";
+import { localDayEndIso, localDayStartIso } from "@/lib/date";
 
 export const Route = createFileRoute("/_authenticated/transfers")({
   head: () => ({ meta: [{ title: "Stock transfers — Dealer ERP" }] }),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    q?: string | undefined;
+    fromB?: string | undefined;
+    toB?: string | undefined;
+    status?: string | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+    // Prefill for the new-transfer form (linked from the IMEI detail page);
+    // it does NOT filter the transfer list.
+    imei?: string | undefined;
+  } => ({
+    q: typeof search["q"] === "string" ? search["q"] : undefined,
+    fromB: typeof search["fromB"] === "string" ? search["fromB"] : undefined,
+    toB: typeof search["toB"] === "string" ? search["toB"] : undefined,
+    status: typeof search["status"] === "string" ? search["status"] : undefined,
+    from: typeof search["from"] === "string" ? search["from"] : undefined,
+    to: typeof search["to"] === "string" ? search["to"] : undefined,
+    imei: typeof search["imei"] === "string" ? search["imei"] : undefined,
+  }),
   component: Transfers,
 });
 
 function Transfers() {
+  const urlSearch = Route.useSearch();
+  const navigate = useNavigate();
   const { t } = useT();
   const { data: me } = useMe();
   const qc = useQueryClient();
   const { data: branches = [] } = useBranches();
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("any");
+  const [search, setSearch] = useState(urlSearch.q ?? "");
+  const [statusFilter, setStatusFilter] = useState(urlSearch.status ?? "any");
+  const [fromBranch, setFromBranch] = useState(urlSearch.fromB ?? "any");
+  const [toBranch, setToBranch] = useState(urlSearch.toB ?? "any");
+  const [from, setFrom] = useState(urlSearch.from ?? "");
+  const [to, setTo] = useState(urlSearch.to ?? "");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [filtersOpen, setFiltersOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 768,
+  );
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
+
+  // Shared link reopens the same filters: URL -> local state.
+  useEffect(() => {
+    setSearch(urlSearch.q ?? "");
+    setStatusFilter(urlSearch.status ?? "any");
+    setFromBranch(urlSearch.fromB ?? "any");
+    setToBranch(urlSearch.toB ?? "any");
+    setFrom(urlSearch.from ?? "");
+    setTo(urlSearch.to ?? "");
+  }, [urlSearch.q, urlSearch.status, urlSearch.fromB, urlSearch.toB, urlSearch.from, urlSearch.to]);
+
+  // Local state -> URL, so a copied link reopens the same filters.
+  const searchOut = useMemo(
+    () => ({
+      q: search || undefined,
+      fromB: fromBranch === "any" ? undefined : fromBranch,
+      toB: toBranch === "any" ? undefined : toBranch,
+      status: statusFilter === "any" ? undefined : statusFilter,
+      from: from || undefined,
+      to: to || undefined,
+      // Pass through: the new-transfer prefill param must survive filter edits.
+      imei: urlSearch.imei,
+    }),
+    [search, fromBranch, toBranch, statusFilter, from, to, urlSearch.imei],
+  );
+  const searchOutJson = JSON.stringify(searchOut);
+  const urlJson = JSON.stringify({
+    q: urlSearch.q,
+    fromB: urlSearch.fromB,
+    toB: urlSearch.toB,
+    status: urlSearch.status,
+    from: urlSearch.from,
+    to: urlSearch.to,
+    imei: urlSearch.imei,
+  });
+  useEffect(() => {
+    if (searchOutJson !== urlJson) {
+      navigate({ to: "/transfers", search: searchOut, replace: true });
+    }
+  }, [searchOutJson, urlJson, navigate, searchOut]);
+
   const { data: list = [] } = useQuery({
-    queryKey: ["transfers"],
+    // Branch ends, status and dates live in the key, so changing a filter
+    // refetches the filtered set instead of filtering stale cached rows.
+    queryKey: ["transfers", fromBranch, toBranch, statusFilter, from, to],
     queryFn: async () => {
-      return fetchAllPages(
-        supabase
-          .from("stock_transfers")
-          .select(
-            "*, transfer_items(id, item_id, inventory_items(imei, imei2, products(brand, model)))",
-          )
-          .order("created_at", { ascending: false }),
-      );
+      let q = supabase
+        .from("stock_transfers")
+        .select(
+          "*, transfer_items(id, item_id, inventory_items(imei, imei2, products(brand, model)))",
+        )
+        .order("created_at", { ascending: false });
+      if (fromBranch !== "any") q = q.eq("from_branch_id", fromBranch);
+      if (toBranch !== "any") q = q.eq("to_branch_id", toBranch);
+      if (statusFilter !== "any") q = q.eq("status", statusFilter);
+      if (from) q = q.gte("created_at", localDayStartIso(from));
+      if (to) q = q.lte("created_at", localDayEndIso(to));
+      return fetchAllPages(q);
     },
   });
 
@@ -104,41 +186,185 @@ function Transfers() {
     !!me && (me.canWriteHq || (me.branch_id === from && me.roles.includes("branch_manager")));
   const shown = list.filter(
     (tr) =>
-      (!search ||
-        `${tr.transfer_no} ${bname(tr.from_branch_id)} ${bname(tr.to_branch_id)}`
-          .toLowerCase()
-          .includes(search.toLowerCase())) &&
-      (statusFilter === "any" || tr.status === statusFilter),
+      !search ||
+      `${tr.transfer_no} ${bname(tr.from_branch_id)} ${bname(tr.to_branch_id)}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
   );
+  const filtersActive = [
+    search,
+    fromBranch !== "any",
+    toBranch !== "any",
+    statusFilter !== "any",
+    from,
+    to,
+  ].filter(Boolean).length;
+  function clearAll() {
+    setSearch("");
+    setFromBranch("any");
+    setToBranch("any");
+    setStatusFilter("any");
+    setFrom("");
+    setTo("");
+  }
+  function exportCsv() {
+    downloadCsv(
+      shown.flatMap((tr) =>
+        tr.transfer_items.map((ti) => ({
+          Transfer: tr.transfer_no,
+          Date: new Date(tr.created_at).toLocaleDateString(),
+          From: bname(tr.from_branch_id),
+          To: bname(tr.to_branch_id),
+          IMEI: ti.inventory_items?.imei ?? "",
+          "IMEI 2": ti.inventory_items?.imei2 ?? "",
+          Product: ti.inventory_items?.products
+            ? `${ti.inventory_items.products.brand} ${ti.inventory_items.products.model}`
+            : "",
+          Status: tr.status,
+          Received: tr.received_at ? new Date(tr.received_at).toLocaleDateString() : "",
+          Note: tr.note ?? "",
+        })),
+      ),
+      `transfers-${from || "all"}-to-${to || "all"}.csv`,
+    );
+  }
+  const toggleExpand = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   return (
     <div>
       <PageHeader title={t("Transfers")}>
         <NewTransfer />
       </PageHeader>
-      <div className="mb-3 flex flex-wrap gap-2">
-        <Input
-          className="max-w-sm bg-card"
-          placeholder="Search transfer number or branch"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-40 bg-card">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="any">All statuses</SelectItem>
-            <SelectItem value="in_transit">In transit</SelectItem>
-            <SelectItem value="received">Received</SelectItem>
-            <SelectItem value="cancelled">Cancelled</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+      <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <CollapsibleTrigger asChild>
+            <Button variant="outline" size="sm">
+              <Filter className="mr-1 h-4 w-4" />
+              Filters
+              {filtersActive > 0 && (
+                <Badge variant="secondary" className="ml-1">
+                  {filtersActive}
+                </Badge>
+              )}
+              <ChevronDown
+                className={`ml-1 h-4 w-4 transition-transform ${filtersOpen ? "rotate-180" : ""}`}
+              />
+            </Button>
+          </CollapsibleTrigger>
+          <span className="text-sm text-muted-foreground">
+            {shown.length} of {list.length} transfers
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setExpanded(new Set(shown.map((tr) => tr.id)))}
+              disabled={!shown.length}
+            >
+              Expand all
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setExpanded(new Set())}>
+              Collapse all
+            </Button>
+            <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
+              <Download className="mr-1 h-4 w-4" /> CSV
+            </Button>
+            {filtersActive > 0 && (
+              <Button variant="ghost" size="sm" onClick={clearAll}>
+                <X className="mr-1 h-4 w-4" /> Clear all
+              </Button>
+            )}
+          </div>
+        </div>
+        <CollapsibleContent>
+          <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">Search</Label>
+              <Input
+                className="w-64 bg-card"
+                placeholder="Search transfer number or branch"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">From branch</Label>
+              <Select value={fromBranch} onValueChange={setFromBranch}>
+                <SelectTrigger className="w-44 bg-card">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="any">All branches</SelectItem>
+                  {branches.map((b) => (
+                    <SelectItem key={b.id} value={b.id}>
+                      {b.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">To branch</Label>
+              <Select value={toBranch} onValueChange={setToBranch}>
+                <SelectTrigger className="w-44 bg-card">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="any">All branches</SelectItem>
+                  {branches.map((b) => (
+                    <SelectItem key={b.id} value={b.id}>
+                      {b.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">Status</Label>
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <SelectTrigger className="w-40 bg-card">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="any">All statuses</SelectItem>
+                  <SelectItem value="in_transit">In transit</SelectItem>
+                  <SelectItem value="received">Received</SelectItem>
+                  <SelectItem value="cancelled">Cancelled</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">From</Label>
+              <Input
+                type="date"
+                className="w-40 bg-card"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">To</Label>
+              <Input
+                type="date"
+                className="w-40 bg-card"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </div>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
       <Card>
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-8" />
               <TableHead>No.</TableHead>
               <TableHead>From</TableHead>
               <TableHead>To</TableHead>
@@ -154,6 +380,18 @@ function Transfers() {
               return (
                 <Fragment key={tr.id}>
                   <TableRow>
+                    <TableCell>
+                      <button
+                        type="button"
+                        aria-label={expanded.has(tr.id) ? "Collapse transfer" : "Expand transfer"}
+                        onClick={() => toggleExpand(tr.id)}
+                        className="rounded p-1 text-muted-foreground hover:bg-muted"
+                      >
+                        <ChevronRight
+                          className={`h-4 w-4 transition-transform ${expanded.has(tr.id) ? "rotate-90" : ""}`}
+                        />
+                      </button>
+                    </TableCell>
                     <TableCell className="font-mono text-xs">{tr.transfer_no}</TableCell>
                     <TableCell>{bname(tr.from_branch_id)}</TableCell>
                     <TableCell>{bname(tr.to_branch_id)}</TableCell>
@@ -182,8 +420,9 @@ function Transfers() {
                       )}
                     </TableCell>
                   </TableRow>
-                  {(items.length > 0 || tr.note) && (
+                  {expanded.has(tr.id) && (items.length > 0 || tr.note) && (
                     <TableRow className="bg-muted/40">
+                      <TableCell />
                       <TableCell colSpan={7} className="py-2 text-xs">
                         {items.length > 0 && (
                           <div>
@@ -191,8 +430,27 @@ function Transfers() {
                             {items.map((i, idx) => (
                               <span key={i.imei}>
                                 {idx > 0 && ", "}
-                                <span className="font-mono">{i.imei}</span>
-                                {i.imei2 ? ` / ${i.imei2}` : ""}
+                                <Link
+                                  to="/imei/$imei"
+                                  params={{ imei: i.imei }}
+                                  className="font-mono text-primary hover:underline"
+                                >
+                                  {i.imei}
+                                </Link>
+                                {i.imei2 ? (
+                                  <>
+                                    {" / "}
+                                    <Link
+                                      to="/imei/$imei"
+                                      params={{ imei: i.imei2! }}
+                                      className="font-mono text-primary hover:underline"
+                                    >
+                                      {i.imei2}
+                                    </Link>
+                                  </>
+                                ) : (
+                                  ""
+                                )}
                                 {i.products ? ` (${i.products.brand} ${i.products.model})` : ""}
                               </span>
                             ))}
@@ -207,7 +465,7 @@ function Transfers() {
             })}
             {shown.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
+                <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
                   {list.length ? "No transfers match these filters." : "No transfers yet."}
                 </TableCell>
               </TableRow>
@@ -232,6 +490,51 @@ function NewTransfer() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const fromOptions = me?.canWriteHq ? branches : branches.filter((b) => b.id === me?.branch_id);
+  // Prefill from ?imei=… (linked from the IMEI detail page): look the item up
+  // once, open this dialog with its branch as the source, and pre-pick it.
+  const urlSearch = Route.useSearch();
+  const [seededImei, setSeededImei] = useState<string | null>(null);
+  const [pendingPickId, setPendingPickId] = useState<string | null>(null);
+  useEffect(() => {
+    const code = urlSearch.imei;
+    if (!code || seededImei === code || !me) return;
+    setSeededImei(code);
+    void (async () => {
+      const byImei = await supabase
+        .from("inventory_items")
+        .select("id, branch_id, status")
+        .eq("imei", code)
+        .limit(1)
+        .maybeSingle();
+      let row = byImei.data;
+      if (!row) {
+        const byImei2 = await supabase
+          .from("inventory_items")
+          .select("id, branch_id, status")
+          .eq("imei2", code)
+          .limit(1)
+          .maybeSingle();
+        row = byImei2.data;
+      }
+      if (!row) {
+        toast.error("IMEI not found");
+        return;
+      }
+      if (row.status !== "in_stock") {
+        toast.error("IMEI not in stock");
+        return;
+      }
+      if (!me.canWriteHq && row.branch_id !== me.branch_id) {
+        toast.error("IMEI is not in your branch");
+        return;
+      }
+      setSel(new Set());
+      setFrom(row.branch_id);
+      setPendingPickId(row.id);
+      setQ(code);
+      setOpen(true);
+    })();
+  }, [urlSearch.imei, seededImei, me]);
 
   const { data: items = [] } = useQuery({
     queryKey: ["inventory", from, "in_stock", "transfer"],
@@ -253,6 +556,17 @@ function NewTransfer() {
       (i.imei2 ?? "").includes(q) ||
       productLabel(i.products).toLowerCase().includes(q.toLowerCase()),
   );
+
+  // The stock list loads after `from` is set — pick the seeded item then.
+  useEffect(() => {
+    if (!pendingPickId) return;
+    const hit = items.find((i) => i.id === pendingPickId);
+    if (hit) {
+      setSel((s) => new Set(s).add(hit.id));
+      setPendingPickId(null);
+      toast.success(hit.imei);
+    }
+  }, [items, pendingPickId]);
 
   const findByCode = (code: string) => {
     const c = code.trim();

@@ -36,6 +36,7 @@ import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/
 import { Route as ApiDueRemindersRouteImport } from './routes/api/due-reminders'
 import { Route as ApiInsightsRouteImport } from './routes/api/insights'
 import { Route as AuthenticatedCustomersCustomerIdRouteImport } from './routes/_authenticated/customers_.$customerId'
+import { Route as AuthenticatedImeiImeiRouteImport } from './routes/_authenticated/imei.$imei'
 import { Route as AuthenticatedKistiReceiptInstallmentIdRouteImport } from './routes/_authenticated/kisti-receipt.$installmentId'
 import { Route as AuthenticatedPurchasePrintPurchaseIdRouteImport } from './routes/_authenticated/purchase-print.$purchaseId'
 import { Route as AuthenticatedReceiptSaleIdRouteImport } from './routes/_authenticated/receipt.$saleId'
@@ -176,6 +177,11 @@ const AuthenticatedCustomersCustomerIdRoute =
     path: '/customers/$customerId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedImeiImeiRoute = AuthenticatedImeiImeiRouteImport.update({
+  id: '/imei/$imei',
+  path: '/imei/$imei',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedKistiReceiptInstallmentIdRoute =
   AuthenticatedKistiReceiptInstallmentIdRouteImport.update({
     id: '/kisti-receipt/$installmentId',
@@ -222,6 +228,7 @@ export interface FileRoutesByFullPath {
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
+  '/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
   '/purchase-print/$purchaseId': typeof AuthenticatedPurchasePrintPurchaseIdRoute
   '/receipt/$saleId': typeof AuthenticatedReceiptSaleIdRoute
@@ -253,6 +260,7 @@ export interface FileRoutesByTo {
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
+  '/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
   '/purchase-print/$purchaseId': typeof AuthenticatedPurchasePrintPurchaseIdRoute
   '/receipt/$saleId': typeof AuthenticatedReceiptSaleIdRoute
@@ -286,6 +294,7 @@ export interface FileRoutesById {
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/_authenticated/customers_/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
+  '/_authenticated/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/_authenticated/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
   '/_authenticated/purchase-print/$purchaseId': typeof AuthenticatedPurchasePrintPurchaseIdRoute
   '/_authenticated/receipt/$saleId': typeof AuthenticatedReceiptSaleIdRoute
@@ -319,6 +328,7 @@ export interface FileRouteTypes {
     | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
+    | '/imei/$imei'
     | '/kisti-receipt/$installmentId'
     | '/purchase-print/$purchaseId'
     | '/receipt/$saleId'
@@ -350,6 +360,7 @@ export interface FileRouteTypes {
     | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
+    | '/imei/$imei'
     | '/kisti-receipt/$installmentId'
     | '/purchase-print/$purchaseId'
     | '/receipt/$saleId'
@@ -382,6 +393,7 @@ export interface FileRouteTypes {
     | '/api/due-reminders'
     | '/api/insights'
     | '/_authenticated/customers_/$customerId'
+    | '/_authenticated/imei/$imei'
     | '/_authenticated/kisti-receipt/$installmentId'
     | '/_authenticated/purchase-print/$purchaseId'
     | '/_authenticated/receipt/$saleId'
@@ -586,6 +598,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedCustomersCustomerIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/imei/$imei': {
+      id: '/_authenticated/imei/$imei'
+      path: '/imei/$imei'
+      fullPath: '/imei/$imei'
+      preLoaderRoute: typeof AuthenticatedImeiImeiRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/kisti-receipt/$installmentId': {
       id: '/_authenticated/kisti-receipt/$installmentId'
       path: '/kisti-receipt/$installmentId'
@@ -633,6 +652,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedTransfersRoute: typeof AuthenticatedTransfersRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
   AuthenticatedCustomersCustomerIdRoute: typeof AuthenticatedCustomersCustomerIdRoute
+  AuthenticatedImeiImeiRoute: typeof AuthenticatedImeiImeiRoute
   AuthenticatedKistiReceiptInstallmentIdRoute: typeof AuthenticatedKistiReceiptInstallmentIdRoute
   AuthenticatedPurchasePrintPurchaseIdRoute: typeof AuthenticatedPurchasePrintPurchaseIdRoute
   AuthenticatedReceiptSaleIdRoute: typeof AuthenticatedReceiptSaleIdRoute
@@ -661,6 +681,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedTransfersRoute: AuthenticatedTransfersRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
   AuthenticatedCustomersCustomerIdRoute: AuthenticatedCustomersCustomerIdRoute,
+  AuthenticatedImeiImeiRoute: AuthenticatedImeiImeiRoute,
   AuthenticatedKistiReceiptInstallmentIdRoute:
     AuthenticatedKistiReceiptInstallmentIdRoute,
   AuthenticatedPurchasePrintPurchaseIdRoute:

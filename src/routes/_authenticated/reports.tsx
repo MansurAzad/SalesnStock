@@ -1,11 +1,11 @@
 import { logoSrc } from "@/lib/brand";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Download, Printer } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ChevronRight, Download, Printer } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
-import { productLabel, taka, useBranches, useSettings } from "@/lib/erp";
+import { productLabel, taka, useBranches, useProducts, useSettings } from "@/lib/erp";
 import { downloadCsv } from "@/lib/csv";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
@@ -13,6 +13,14 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { ScanButton } from "@/components/BarcodeScanner";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
@@ -35,6 +43,17 @@ export const Route = createFileRoute("/_authenticated/reports")({
       { name: "description", content: "Sales, inventory, transfer and kisti reports." },
     ],
   }),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    brand?: string | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+  } => ({
+    brand: typeof search["brand"] === "string" ? search["brand"] : undefined,
+    from: typeof search["from"] === "string" ? search["from"] : undefined,
+    to: typeof search["to"] === "string" ? search["to"] : undefined,
+  }),
   component: Reports,
 });
 
@@ -44,16 +63,54 @@ const toTs = (d: string) => new Date(d + "T23:59:59.999").toISOString();
 const dt = (s: string | null) => (s ? new Date(s).toLocaleString() : "");
 
 function Reports() {
+  const urlSearch = Route.useSearch();
+  const navigate = useNavigate();
   const { t } = useT();
   const [branch, setBranch] = useState("");
   const today = new Date();
-  const [from, setFrom] = useState(localDate(new Date(today.getFullYear(), today.getMonth(), 1)));
-  const [to, setTo] = useState(localDate(today));
+  const [from, setFrom] = useState(
+    urlSearch.from ?? localDate(new Date(today.getFullYear(), today.getMonth(), 1)),
+  );
+  const [to, setTo] = useState(urlSearch.to ?? localDate(today));
+  const [brand, setBrand] = useState(urlSearch.brand ?? "any");
   const [tab, setTab] = useState("sales");
   const { data: branches = [] } = useBranches();
   const { data: settings } = useSettings();
+  const { data: products = [] } = useProducts();
+  const brandOptions = useMemo(
+    () => [...new Set(products.map((p) => p.brand))].sort((a, b) => a.localeCompare(b)),
+    [products],
+  );
   const bname = (id: string | null) => branches.find((b) => b.id === id)?.name ?? "";
-  const f = { branch, from, to };
+  const f = { branch, from, to, brand };
+
+  // Shared link reopens the same filters: URL -> local state.
+  useEffect(() => {
+    if (urlSearch.brand !== undefined) setBrand(urlSearch.brand);
+    if (urlSearch.from !== undefined) setFrom(urlSearch.from);
+    if (urlSearch.to !== undefined) setTo(urlSearch.to);
+  }, [urlSearch.brand, urlSearch.from, urlSearch.to]);
+
+  // Local state -> URL, so a copied link reopens the same filters.
+  const searchOut = useMemo(
+    () => ({
+      brand: brand === "any" ? undefined : brand,
+      from: from || undefined,
+      to: to || undefined,
+    }),
+    [brand, from, to],
+  );
+  const searchOutJson = JSON.stringify(searchOut);
+  const urlJson = JSON.stringify({
+    brand: urlSearch.brand,
+    from: urlSearch.from,
+    to: urlSearch.to,
+  });
+  useEffect(() => {
+    if (searchOutJson !== urlJson) {
+      navigate({ to: "/reports", search: searchOut, replace: true });
+    }
+  }, [searchOutJson, urlJson, navigate, searchOut]);
 
   return (
     <div>
@@ -77,6 +134,22 @@ function Reports() {
             onChange={(e) => setTo(e.target.value)}
           />
         </div>
+        <div className="flex min-w-36 flex-1 items-center gap-1 sm:flex-none">
+          <Label className="text-xs">Brand</Label>
+          <Select value={brand} onValueChange={setBrand}>
+            <SelectTrigger className="w-full bg-card sm:w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="any">All brands</SelectItem>
+              {brandOptions.map((b) => (
+                <SelectItem key={b} value={b}>
+                  {b}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         <Button
           variant="outline"
           className="print:hidden"
@@ -86,6 +159,12 @@ function Reports() {
           <Printer className="mr-1 h-4 w-4" /> Print / PDF
         </Button>
       </PageHeader>
+      {brand !== "any" && (
+        <p className="mb-3 text-xs text-muted-foreground">
+          Brand filter “{brand}” applies to the Sales, Inventory, Stock ledger and Transfers tabs.
+          The Kisti and Expenses tabs have no brand and ignore it.
+        </p>
+      )}
       <div className="mb-4 hidden print:block">
         <div className="flex items-center gap-2">
           <img
@@ -152,7 +231,30 @@ function Reports() {
   );
 }
 
-type P = { branch: string; from: string; to: string; bname: (id: string | null) => string };
+type P = {
+  branch: string;
+  from: string;
+  to: string;
+  brand: string;
+  bname: (id: string | null) => string;
+};
+
+/** A report sub-section that can be folded away (plan §5). */
+function ReportSection({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section className="mt-6 first:mt-0">
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger className="mb-2 flex items-center gap-1 font-medium hover:underline print:hidden">
+          <ChevronRight className={`h-4 w-4 transition-transform ${open ? "rotate-90" : ""}`} />
+          {title}
+        </CollapsibleTrigger>
+        <h3 className="mb-2 hidden font-medium print:block">{title}</h3>
+        <CollapsibleContent>{children}</CollapsibleContent>
+      </Collapsible>
+    </section>
+  );
+}
 
 function Summary({ items }: { items: [string, string | number][] }) {
   return (
@@ -205,7 +307,19 @@ function DataTable({ rows, name, money = [] }: { rows: Row[]; name: string; mone
                     key={h}
                     className={money.includes(h) ? "text-right tabular" : "text-xs"}
                   >
-                    {money.includes(h) ? taka(r[h]) : r[h]}
+                    {(h === "IMEI" || h === "IMEI 2") && r[h] ? (
+                      <Link
+                        to="/imei/$imei"
+                        params={{ imei: String(r[h]) }}
+                        className="font-mono text-primary hover:underline"
+                      >
+                        {r[h]}
+                      </Link>
+                    ) : money.includes(h) ? (
+                      taka(r[h])
+                    ) : (
+                      r[h]
+                    )}
                   </TableCell>
                 ))}
               </TableRow>
@@ -229,7 +343,7 @@ function DataTable({ rows, name, money = [] }: { rows: Row[]; name: string; mone
   );
 }
 
-function SalesReport({ branch, from, to, bname }: P) {
+function SalesReport({ branch, from, to, brand, bname }: P) {
   const { t } = useT();
   const [imeiFilter, setImeiFilter] = useState("");
   const { data = [] } = useQuery({
@@ -250,12 +364,16 @@ function SalesReport({ branch, from, to, bname }: P) {
   });
   const matchingSales = data.filter(
     (sale) =>
-      !imeiFilter ||
-      sale.sale_items.some(
-        (item) =>
-          matchesImei(item.inventory_items?.imei, imeiFilter) ||
-          matchesImei(item.inventory_items?.imei2, imeiFilter),
-      ),
+      (!imeiFilter ||
+        sale.sale_items.some(
+          (item) =>
+            matchesImei(item.inventory_items?.imei, imeiFilter) ||
+            matchesImei(item.inventory_items?.imei2, imeiFilter),
+        )) &&
+      // Brand scope is invoice-level here: an invoice counts when it
+      // contains at least one item of the brand.
+      (brand === "any" ||
+        sale.sale_items.some((item) => item.inventory_items?.products?.brand === brand)),
   );
   // sales.created_by has no foreign key, so PostgREST cannot embed the name.
   // The staff list is short, and knowing which salesman sold what is half the
@@ -310,6 +428,9 @@ function SalesReport({ branch, from, to, bname }: P) {
         />
         <ScanButton label={t("Scan IMEI")} onScan={setImeiFilter} />
       </div>
+      {brand !== "any" && (
+        <p className="mb-2 text-xs text-muted-foreground">Showing invoices containing {brand}.</p>
+      )}
       <Summary
         items={[
           ["Invoices", activeSales.length],
@@ -333,7 +454,7 @@ function SalesReport({ branch, from, to, bname }: P) {
   );
 }
 
-function InventoryReport({ branch, from, to, bname }: P) {
+function InventoryReport({ branch, from, to, brand, bname }: P) {
   const { data = [] } = useQuery({
     queryKey: ["rep-inv", branch, from, to],
     enabled: !!branch,
@@ -362,8 +483,10 @@ function InventoryReport({ branch, from, to, bname }: P) {
     },
   });
   // Model-wise summary
+  const items = data.filter((i) => brand === "any" || i.products?.brand === brand);
+  const onHandScoped = onHand.filter((s) => brand === "any" || s.brand === brand);
   const map = new Map<string, Row>();
-  for (const i of data) {
+  for (const i of items) {
     const key = `${i.branch_id}|${i.product_id}`;
     const r = map.get(key) ?? {
       Branch: bname(i.branch_id),
@@ -383,7 +506,7 @@ function InventoryReport({ branch, from, to, bname }: P) {
     map.set(key, r);
   }
   const summary = [...map.values()];
-  const detail: Row[] = data.map((i) => ({
+  const detail: Row[] = items.map((i) => ({
     "Received on": dt(i.created_at),
     Branch: bname(i.branch_id),
     Product: productLabel(i.products),
@@ -394,8 +517,8 @@ function InventoryReport({ branch, from, to, bname }: P) {
     Cost: Number(i.purchase_price),
     MRP: Number(i.products?.sale_price ?? 0),
   }));
-  const inStock = data.filter((i) => i.status === "in_stock");
-  const onHandRows: Row[] = onHand.map((s) => ({
+  const inStock = items.filter((i) => i.status === "in_stock");
+  const onHandRows: Row[] = onHandScoped.map((s) => ({
     Branch: bname(s.branch_id),
     Product: `${s.brand} ${s.model}${s.variant ? " " + s.variant : ""}`,
     "In stock": Number(s.qty),
@@ -409,38 +532,41 @@ function InventoryReport({ branch, from, to, bname }: P) {
       <p className="mb-2 text-xs text-muted-foreground">Items received in the selected dates.</p>
       <Summary
         items={[
-          ["Items received", data.length],
+          ["Items received", items.length],
           ["Still in stock", inStock.length],
           ["Stock value (cost)", taka(inStock.reduce((a, i) => a + Number(i.purchase_price), 0))],
-          ["Sold", data.filter((i) => i.status === "sold").length],
+          ["Sold", items.filter((i) => i.status === "sold").length],
         ]}
       />
-      <h3 className="mb-2 font-medium">Model-wise summary (received in range)</h3>
-      <DataTable rows={summary} name={`stock_summary_${from}_${to}`} money={["Stock value"]} />
-      <h3 className="mb-2 mt-6 font-medium">Stock on hand right now</h3>
-      <p className="mb-2 text-xs text-muted-foreground">
-        Every model currently on the shelf, whatever the date range.
-      </p>
-      <Summary
-        items={[
-          ["Models in stock", onHandRows.length],
-          ["Units on hand", onHandRows.reduce((a, r) => a + Number(r["In stock"]), 0)],
-          ["Stock value (cost)", taka(onHandCost)],
-          ["Stock value (retail)", taka(onHandRetail)],
-        ]}
-      />
-      <DataTable
-        rows={onHandRows}
-        name={`stock_on_hand_${from}_${to}`}
-        money={["Cost value", "Retail value"]}
-      />
-      <h3 className="mb-2 mt-6 font-medium">IMEI detail</h3>
-      <DataTable rows={detail} name={`stock_imei_${from}_${to}`} money={["Cost", "MRP"]} />
+      <ReportSection title="Model-wise summary (received in range)">
+        <DataTable rows={summary} name={`stock_summary_${from}_${to}`} money={["Stock value"]} />
+      </ReportSection>
+      <ReportSection title="Stock on hand right now">
+        <p className="mb-2 text-xs text-muted-foreground">
+          Every model currently on the shelf, whatever the date range.
+        </p>
+        <Summary
+          items={[
+            ["Models in stock", onHandRows.length],
+            ["Units on hand", onHandRows.reduce((a, r) => a + Number(r["In stock"]), 0)],
+            ["Stock value (cost)", taka(onHandCost)],
+            ["Stock value (retail)", taka(onHandRetail)],
+          ]}
+        />
+        <DataTable
+          rows={onHandRows}
+          name={`stock_on_hand_${from}_${to}`}
+          money={["Cost value", "Retail value"]}
+        />
+      </ReportSection>
+      <ReportSection title="IMEI detail">
+        <DataTable rows={detail} name={`stock_imei_${from}_${to}`} money={["Cost", "MRP"]} />
+      </ReportSection>
     </>
   );
 }
 
-function TransferReport({ branch, from, to, bname }: P) {
+function TransferReport({ branch, from, to, brand, bname }: P) {
   const { data = [] } = useQuery({
     queryKey: ["rep-tr", branch, from, to],
     enabled: !!branch,
@@ -455,27 +581,34 @@ function TransferReport({ branch, from, to, bname }: P) {
       return fetchAllPages(q);
     },
   });
-  const rows: Row[] = data.flatMap((tr) =>
-    tr.transfer_items.map((i) => ({
-      Transfer: tr.transfer_no,
-      Sent: dt(tr.created_at),
-      From: bname(tr.from_branch_id),
-      To: bname(tr.to_branch_id),
-      Product: productLabel(i.inventory_items?.products),
-      IMEI: i.inventory_items?.imei ?? "",
-      Status: tr.status,
-      Received: dt(tr.received_at),
-      Note: tr.note ?? "",
-    })),
+  const matching = data.filter(
+    (tr) =>
+      brand === "any" ||
+      tr.transfer_items.some((i) => i.inventory_items?.products?.brand === brand),
+  );
+  const rows: Row[] = matching.flatMap((tr) =>
+    tr.transfer_items
+      .filter((i) => brand === "any" || i.inventory_items?.products?.brand === brand)
+      .map((i) => ({
+        Transfer: tr.transfer_no,
+        Sent: dt(tr.created_at),
+        From: bname(tr.from_branch_id),
+        To: bname(tr.to_branch_id),
+        Product: productLabel(i.inventory_items?.products),
+        IMEI: i.inventory_items?.imei ?? "",
+        Status: tr.status,
+        Received: dt(tr.received_at),
+        Note: tr.note ?? "",
+      })),
   );
   return (
     <>
       <Summary
         items={[
-          ["Transfers", data.length],
+          ["Transfers", matching.length],
           ["Units moved", rows.length],
-          ["In transit", data.filter((x) => x.status === "in_transit").length],
-          ["Received", data.filter((x) => x.status === "received").length],
+          ["In transit", matching.filter((x) => x.status === "in_transit").length],
+          ["Received", matching.filter((x) => x.status === "received").length],
         ]}
       />
       <DataTable rows={rows} name={`transfers_${from}_${to}`} />
@@ -583,69 +716,71 @@ function KistiReport({ branch, from, to, bname }: P) {
       />
       <DataTable rows={rows} name={`kisti_${from}_${to}`} money={["Amount", "Paid", "Due"]} />
 
-      <h3 className="mb-2 mt-6 font-medium">All overdue (any date)</h3>
-      <p className="mb-2 text-xs text-muted-foreground">
-        {overdueRows.length} kistis are late — {taka(overdueTotal)} is past its due date.
-      </p>
-      <DataTable
-        rows={overdueRows}
-        name={`kisti_overdue_${from}_${to}`}
-        money={["Amount", "Paid", "Due"]}
-      />
+      <ReportSection title="All overdue (any date)">
+        <p className="mb-2 text-xs text-muted-foreground">
+          {overdueRows.length} kistis are late — {taka(overdueTotal)} is past its due date.
+        </p>
+        <DataTable
+          rows={overdueRows}
+          name={`kisti_overdue_${from}_${to}`}
+          money={["Amount", "Paid", "Due"]}
+        />
+      </ReportSection>
 
-      <h3 className="mb-2 mt-6 font-medium">Who owes what</h3>
-      <p className="mb-2 text-xs text-muted-foreground">
-        Every customer with an unpaid kisti, heaviest debt first.
-      </p>
-      <Card>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Customer</TableHead>
-              <TableHead>Phone</TableHead>
-              <TableHead>Branch</TableHead>
-              <TableHead className="text-right">Open kistis</TableHead>
-              <TableHead className="text-right">Overdue</TableHead>
-              <TableHead className="text-right">Due</TableHead>
-              <TableHead>Oldest due</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {dues.map((d) => (
-              <TableRow key={d.customer_id}>
-                <TableCell className="font-medium">
-                  <Link
-                    to="/customers/$customerId"
-                    params={{ customerId: d.customer_id }}
-                    className="text-primary hover:underline"
-                  >
-                    {d.name}
-                  </Link>
-                </TableCell>
-                <TableCell className="tabular">{d.phone}</TableCell>
-                <TableCell>{bname(d.branch_id)}</TableCell>
-                <TableCell className="text-right tabular">{d.due_count}</TableCell>
-                <TableCell className="text-right tabular">
-                  {d.overdue_count > 0 ? (
-                    <span className="text-destructive">{d.overdue_count}</span>
-                  ) : (
-                    0
-                  )}
-                </TableCell>
-                <TableCell className="text-right tabular">{taka(d.due_amount)}</TableCell>
-                <TableCell>{d.oldest_due_date}</TableCell>
-              </TableRow>
-            ))}
-            {dues.length === 0 && (
+      <ReportSection title="Who owes what">
+        <p className="mb-2 text-xs text-muted-foreground">
+          Every customer with an unpaid kisti, heaviest debt first.
+        </p>
+        <Card>
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
-                  No outstanding kisti.
-                </TableCell>
+                <TableHead>Customer</TableHead>
+                <TableHead>Phone</TableHead>
+                <TableHead>Branch</TableHead>
+                <TableHead className="text-right">Open kistis</TableHead>
+                <TableHead className="text-right">Overdue</TableHead>
+                <TableHead className="text-right">Due</TableHead>
+                <TableHead>Oldest due</TableHead>
               </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </Card>
+            </TableHeader>
+            <TableBody>
+              {dues.map((d) => (
+                <TableRow key={d.customer_id}>
+                  <TableCell className="font-medium">
+                    <Link
+                      to="/customers/$customerId"
+                      params={{ customerId: d.customer_id }}
+                      className="text-primary hover:underline"
+                    >
+                      {d.name}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="tabular">{d.phone}</TableCell>
+                  <TableCell>{bname(d.branch_id)}</TableCell>
+                  <TableCell className="text-right tabular">{d.due_count}</TableCell>
+                  <TableCell className="text-right tabular">
+                    {d.overdue_count > 0 ? (
+                      <span className="text-destructive">{d.overdue_count}</span>
+                    ) : (
+                      0
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular">{taka(d.due_amount)}</TableCell>
+                  <TableCell>{d.oldest_due_date}</TableCell>
+                </TableRow>
+              ))}
+              {dues.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
+                    No outstanding kisti.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </Card>
+      </ReportSection>
     </>
   );
 }
@@ -654,7 +789,7 @@ function KistiReport({ branch, from, to, bname }: P) {
 // moved a phone in or out, and what the ledger says should be on the shelf at
 // the end. The last column is the audit — the ledger's closing figure against
 // the phones actually counted as in_stock right now.
-function StockLedgerReport({ branch, from, to, bname }: P) {
+function StockLedgerReport({ branch, from, to, brand, bname }: P) {
   const {
     data = [],
     error,
@@ -685,9 +820,11 @@ function StockLedgerReport({ branch, from, to, bname }: P) {
       return data ?? [];
     },
   });
-  const sum = (k: keyof (typeof data)[number]) => data.reduce((a, r) => a + Number(r[k] ?? 0), 0);
-  const mismatches = data.filter((r) => !r.matches);
-  const rows: Row[] = data.map((r) => ({
+  const scoped = data.filter((r) => brand === "any" || r.brand === brand);
+  const scopedTrail = trail.filter((m) => brand === "any" || m.brand === brand);
+  const sum = (k: keyof (typeof data)[number]) => scoped.reduce((a, r) => a + Number(r[k] ?? 0), 0);
+  const mismatches = scoped.filter((r) => !r.matches);
+  const rows: Row[] = scoped.map((r) => ({
     Branch: bname(r.branch_id),
     Model: `${r.brand} ${r.model}${r.variant ? " " + r.variant : ""}`,
     Opening: Number(r.opening),
@@ -704,7 +841,7 @@ function StockLedgerReport({ branch, from, to, bname }: P) {
     "On shelf": Number(r.on_shelf),
     Matches: r.matches ? "yes" : "NO",
   }));
-  const trailRows: Row[] = trail.map((m) => ({
+  const trailRows: Row[] = scopedTrail.map((m) => ({
     "Moved at": dt(m.moved_at),
     Branch: bname(m.branch_id),
     Model: `${m.brand} ${m.model}${m.variant ? " " + m.variant : ""}`,
@@ -755,8 +892,9 @@ function StockLedgerReport({ branch, from, to, bname }: P) {
         </p>
       )}
       <DataTable rows={rows} name={`stock_ledger_${from}_${to}`} />
-      <h3 className="mb-2 mt-6 font-medium">Every IMEI movement in the period</h3>
-      <DataTable rows={trailRows} name={`stock_imei_ledger_${from}_${to}`} />
+      <ReportSection title="Every IMEI movement in the period">
+        <DataTable rows={trailRows} name={`stock_imei_ledger_${from}_${to}`} />
+      </ReportSection>
     </>
   );
 }
@@ -822,21 +960,23 @@ function ExpenseReport({ branch, from, to, bname }: P) {
           ["No bill or receipt", unproved.length],
         ]}
       />
-      <h3 className="mb-2 font-medium">By head</h3>
-      <DataTable
-        rows={heads}
-        name={`expense_heads_${from}_${to}`}
-        money={["Cash", "MFS", "Bank / card", "Total"]}
-      />
-      <h3 className="mb-2 mt-6 font-medium">Every expense in the period</h3>
-      {unproved.length > 0 && (
-        <p className="mb-2 text-xs text-muted-foreground">
-          {unproved.length} approved {unproved.length === 1 ? "entry has" : "entries have"} no bill
-          number or receipt link. The rule is that every expense carries its bill, its voucher or
-          its approval as proof.
-        </p>
-      )}
-      <DataTable rows={rows} name={`expenses_${from}_${to}`} money={["Amount"]} />
+      <ReportSection title="By head">
+        <DataTable
+          rows={heads}
+          name={`expense_heads_${from}_${to}`}
+          money={["Cash", "MFS", "Bank / card", "Total"]}
+        />
+      </ReportSection>
+      <ReportSection title="Every expense in the period">
+        {unproved.length > 0 && (
+          <p className="mb-2 text-xs text-muted-foreground">
+            {unproved.length} approved {unproved.length === 1 ? "entry has" : "entries have"} no
+            bill number or receipt link. The rule is that every expense carries its bill, its
+            voucher or its approval as proof.
+          </p>
+        )}
+        <DataTable rows={rows} name={`expenses_${from}_${to}`} money={["Amount"]} />
+      </ReportSection>
     </>
   );
 }
