@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { AlertTriangle, ArrowRight } from "lucide-react";
+import { NeedsAttentionCard } from "@/components/NeedsAttentionCard";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { canAccessMenu, menuKeyForPath, taka, useBranches, useMe } from "@/lib/erp";
@@ -289,22 +289,7 @@ function Dashboard() {
           <h2 className="mb-3 mt-8 text-lg font-semibold">{t("Needs attention")}</h2>
           <div className="mb-8 grid gap-3 md:grid-cols-2">
             {visibleAlerts.map((a) => (
-              <Link key={a.key} to={a.to}>
-                <Card
-                  className={`flex items-start gap-3 p-4 transition-colors hover:border-primary/60 ${
-                    a.danger ? "border-destructive/40 bg-destructive/5" : ""
-                  }`}
-                >
-                  <AlertTriangle
-                    className={`mt-0.5 h-5 w-5 shrink-0 ${a.danger ? "text-destructive" : "text-muted-foreground"}`}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">{a.label}</div>
-                    <div className="truncate text-sm text-muted-foreground">{a.detail}</div>
-                  </div>
-                  <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                </Card>
-              </Link>
+              <NeedsAttentionCard key={a.key} alert={a} />
             ))}
           </div>
         </>
