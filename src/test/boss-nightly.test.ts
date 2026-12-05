@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   branchDailySummaryText,
+  cronScheduleMatchesDhakaTime,
   DEFAULT_NIGHTLY_SETTINGS,
   DEFAULT_NIGHTLY_TIME,
   formatBdt,
   isEmailChannelReady,
   isTelegramChannelReady,
+  nightlyDeliveryErrorHttpStatus,
+  nightlyDeliveryErrorText,
   nightlyFileName,
   nightlyTimeMatches,
+  NIGHTLY_CRON_SCHEDULE,
   parseNightlySettings,
   renderBranchDailySummarySvg,
   telegramCaption,
@@ -160,6 +164,57 @@ describe("Dhaka send time ↔ UTC cron schedule", () => {
     expect(nightlyTimeMatches(run, "22:00")).toBe(true);
     expect(nightlyTimeMatches(new Date(Date.UTC(2026, 11, 5, 16, 20, 0)), "22:00")).toBe(false);
     expect(nightlyTimeMatches(new Date(Date.UTC(2026, 11, 5, 15, 50, 0)), "22:00")).toBe(true);
+  });
+});
+
+describe("cron schedule ↔ Dhaka send time (status panel)", () => {
+  it("the deployed cron slot is 0 16 * * * = 22:00 Dhaka", () => {
+    expect(NIGHTLY_CRON_SCHEDULE).toBe("0 16 * * *");
+    expect(cronScheduleMatchesDhakaTime(NIGHTLY_CRON_SCHEDULE, "22:00")).toBe(true);
+  });
+
+  it("a changed send time no longer matches the deployed slot", () => {
+    expect(cronScheduleMatchesDhakaTime(NIGHTLY_CRON_SCHEDULE, "21:30")).toBe(false);
+    expect(cronScheduleMatchesDhakaTime("30 15 * * *", "21:30")).toBe(true);
+    expect(cronScheduleMatchesDhakaTime("30 15 * * *", "22:00")).toBe(false);
+  });
+
+  it("rejects a broken schedule or time", () => {
+    expect(cronScheduleMatchesDhakaTime("not a cron", "22:00")).toBe(false);
+    expect(cronScheduleMatchesDhakaTime(NIGHTLY_CRON_SCHEDULE, "25:00")).toBe(false);
+    expect(cronScheduleMatchesDhakaTime(NIGHTLY_CRON_SCHEDULE, "")).toBe(false);
+  });
+});
+
+describe("delivery failure codes in plain words", () => {
+  it("maps the known config failures", () => {
+    expect(nightlyDeliveryErrorText("telegram_not_configured")).toBe(
+      "Telegram bot token is missing on the server",
+    );
+    expect(nightlyDeliveryErrorText("telegram_no_chat_id")).toBe("Telegram chat id is missing");
+    expect(nightlyDeliveryErrorText("email_not_configured")).toBe(
+      "Email sending is not set up on the server",
+    );
+    expect(nightlyDeliveryErrorText("email_no_recipient")).toBe("No email address saved");
+  });
+
+  it("maps HTTP failures to a static key and keeps the status separate", () => {
+    expect(nightlyDeliveryErrorText("telegram_http_403")).toBe("Telegram returned an error");
+    expect(nightlyDeliveryErrorText("resend_http_500")).toBe("Email returned an error");
+    expect(nightlyDeliveryErrorHttpStatus("telegram_http_403")).toBe(403);
+    expect(nightlyDeliveryErrorHttpStatus("resend_http_500")).toBe(500);
+    expect(nightlyDeliveryErrorHttpStatus("telegram_not_configured")).toBeNull();
+  });
+
+  it("maps network failures and falls back for unknown codes", () => {
+    expect(nightlyDeliveryErrorText("telegram_network_error")).toBe(
+      "Could not reach Telegram — check the connection and try again",
+    );
+    expect(nightlyDeliveryErrorText("resend_network_error")).toBe(
+      "Could not reach the email service — check the connection and try again",
+    );
+    expect(nightlyDeliveryErrorText("something_new")).toBe("Delivery failed");
+    expect(nightlyDeliveryErrorHttpStatus("something_new")).toBeNull();
   });
 });
 

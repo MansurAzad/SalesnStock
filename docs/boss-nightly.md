@@ -56,6 +56,41 @@ sends nothing.
 runs immediately, ignoring the time check. `?date=YYYY-MM-DD` re-sends a
 past day. Useful for testing after setup.
 
+### Test + verify from Settings (Super Admin only)
+
+The Nightly summary card in Settings → Nightly summary is visible only
+to `super_admin` (other HQ roles never see it; the endpoints below enforce
+the same gate server-side). Everything for the nightly summary lives in
+that one card:
+
+1. **Edit + save** — send time (Dhaka), email + switch, Telegram chat id
+   + switch, then "Save nightly settings" (same validation as before:
+   `HH:MM` time, a valid email when email is on, a chat id when Telegram
+   is on). Saving refreshes the status panel.
+2. **Delivery status** — a read-only panel from
+   `GET /api/boss-nightly-status` (booleans only — no token, no key, no
+   address, no chat id ever leaves the server). One line per channel:
+   - **Email** — Ready, or the reason it is not: switch off / no email
+     address saved / email sending not set up on the server
+     (`RESEND_API_KEY` + `REMINDER_EMAIL_FROM` missing).
+   - **Telegram** — Ready, or: switch off / no chat id saved / bot not
+     set up on the server (`TELEGRAM_BOT_TOKEN` missing).
+   - **Schedule** — whether the configured Dhaka send time still matches
+     the `vercel.json` cron slot (`0 16 * * *` = 16:00 UTC = 22:00 Dhaka,
+     mirrored in `NIGHTLY_CRON_SCHEDULE` in `src/lib/boss-nightly.ts`).
+     On mismatch the line says to move the cron entry to the UTC
+     equivalent of the send time and redeploy, or set the time back.
+3. **Send test now** — saves the form first (an unsaved change is never
+   tested; if saving fails the test does not run), then
+   `POST /api/boss-nightly-test` sends **today's** summary right now
+   through the enabled channels, ignoring the schedule check. The button
+   is disabled while the test runs. The result shows inline, per branch
+   and per channel: sent, off, or the failure in plain words
+   (e.g. "Telegram bot token is missing on the server",
+   "Email returned an error (HTTP 500)"). A "Last test" line under the
+   card remembers when the last test ran and its sent/failed counts
+   (stored on the device, `nightly-last-test` in localStorage).
+
 ## Settings keys (`app_settings`, id = 1 — migration 0058)
 
 | Column | Default | Meaning |
@@ -145,6 +180,13 @@ night's summary.
 - `src/lib/boss-nightly.server.ts` — DB fetch + Telegram `sendDocument` +
   Resend email senders.
 - `src/routes/api/boss-nightly.ts` — Vercel Cron GET route.
-- `src/routes/_authenticated/settings.tsx` — Nightly summary card.
+- `src/lib/nightly-admin-auth.server.ts` — super_admin session auth for
+  the Settings endpoints (Bearer session token → `auth.getUser` →
+  `user_roles`; never trusts a client role claim).
+- `src/routes/api/boss-nightly-status.ts` — GET readiness (booleans only).
+- `src/routes/api/boss-nightly-test.ts` — POST test send (today, force).
+- `src/routes/_authenticated/settings.tsx` — Nightly summary card
+  (super_admin only: status panel + save + test send + last test).
 - `drizzle/migrations/0058_boss_nightly_settings.sql` — settings columns.
 - `src/test/boss-nightly.test.ts` — pure-part tests.
+- `src/test/boss-nightly-admin.test.ts` — status/test endpoint tests.
