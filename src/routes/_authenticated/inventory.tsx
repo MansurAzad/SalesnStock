@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Download, Filter, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Filter, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
@@ -64,6 +64,11 @@ import { FilterChips, type FilterChip } from "@/components/FilterChips";
 import { Highlight } from "@/components/Highlight";
 import { useSearchShortcuts } from "@/lib/search-shortcuts";
 import { downloadCsv } from "@/lib/csv";
+import {
+  MONEY_CACHE_TTL_MS,
+  invalidateMoneyQueries,
+  invalidateQueryRoots,
+} from "@/lib/query-invalidation";
 
 const INVENTORY_STATUS_FILTERS = [
   "any",
@@ -227,6 +232,8 @@ function Inventory() {
   }, [searchOutJson, urlJson, navigate, searchOut]);
   const { data: items = [] } = useQuery({
     queryKey: ["inventory", branch, status],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       let qq = supabase
@@ -242,6 +249,8 @@ function Inventory() {
   // is low when its in-stock count is at or below its reorder level.
   const { data: inStockCounts = [] } = useQuery({
     queryKey: ["inventory-low-stock-counts", branch],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       let qq = supabase.from("inventory_items").select("product_id").eq("status", "in_stock");
@@ -378,7 +387,10 @@ function Inventory() {
       return;
     }
     toast.success("Item deleted");
-    qc.invalidateQueries({ queryKey: ["inventory"] });
+    // H-1: a deleted IMEI also changes low-stock counts, product IMEIs and
+    // report aggregates, so every money list goes stale — not just
+    // ["inventory"].
+    void invalidateMoneyQueries(qc);
   }
 
   async function deleteAllDamaged() {
@@ -414,7 +426,8 @@ function Inventory() {
         `Deleted ${deleted} of ${filtered.length} damaged items. ${refused} refused: ${firstRefusal}`,
       );
     }
-    qc.invalidateQueries({ queryKey: ["inventory"] });
+    // H-1: see deleteInventoryItem — every money list goes stale.
+    void invalidateMoneyQueries(qc);
   }
 
   async function adjustStock(id: string, direction: "add" | "remove") {
@@ -514,6 +527,22 @@ function Inventory() {
     <div>
       <PageHeader title={t("Inventory")}>
         <BranchPicker value={branch} onChange={setBranch} allowAll defaultOwnBranch />
+        <Button
+          variant="outline"
+          size="sm"
+          title={t("Refresh from server")}
+          onClick={() =>
+            void invalidateQueryRoots(qc, [
+              "inventory",
+              "inventory-low-stock-counts",
+              "products",
+              "product-imeis",
+            ])
+          }
+        >
+          <RefreshCw className="mr-1 h-4 w-4" />
+          {t("Refresh")}
+        </Button>
         {me && (me.canWriteHq || (!!me.branch_id && me.roles.includes("branch_manager"))) && (
           <AddStock />
         )}
@@ -1005,8 +1034,9 @@ function ProductsTab({
       return;
     }
     toast.success("Product deleted");
-    qc.invalidateQueries({ queryKey: ["products"] });
-    qc.invalidateQueries({ queryKey: ["inventory"] });
+    // H-1: deleting a product also deletes its stock and purchase history,
+    // so every money list goes stale — not just products/inventory.
+    void invalidateMoneyQueries(qc);
   }
   // The actions column shows whenever any listed product can be deleted
   // by this user (HQ can delete any product; a branch manager only their
@@ -1420,6 +1450,8 @@ function ProductImeis({ productId, branchId }: { productId: string; branchId: st
   const { data: branches = [] } = useBranches();
   const { data: items = [] } = useQuery({
     queryKey: ["product-imeis", productId, branchId],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     queryFn: async () => {
       let q = supabase
         .from("inventory_items")

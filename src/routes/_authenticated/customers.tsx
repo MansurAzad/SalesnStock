@@ -5,6 +5,8 @@ import { ChevronDown, ChevronRight, Download, Filter, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
+import { ServerRefreshButton } from "@/components/ServerRefreshButton";
+import { MONEY_CACHE_TTL_MS } from "@/lib/query-invalidation";
 import { taka, useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
@@ -95,6 +97,8 @@ function Customers() {
   const { data: branches = [] } = useBranches();
   const { data = [], error } = useQuery({
     queryKey: ["customers", branch],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       let qq = supabase
@@ -109,6 +113,7 @@ function Customers() {
   // (a non-HQ caller passing null gets only their own branch).
   const { data: duesRows = [] } = useQuery({
     queryKey: ["customer-dues", branch],
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       const { data: rows, error: err } = await supabase.rpc("customer_dues", {
@@ -125,6 +130,7 @@ function Customers() {
   // Who has an open kisti: plans for this branch, then their installments.
   const { data: kistiPlans = [] } = useQuery({
     queryKey: ["customer-kisti-plans", branch],
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       let q = supabase.from("installment_plans").select("id,customer_id");
@@ -135,6 +141,7 @@ function Customers() {
   const planIds = useMemo(() => kistiPlans.map((p) => p.id), [kistiPlans]);
   const { data: kistiRows = [] } = useQuery({
     queryKey: ["customer-kisti-rows", branch, planIds.join(",")],
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch && planIds.length > 0,
     queryFn: async () =>
       fetchAllPages(
@@ -367,6 +374,14 @@ function Customers() {
     <div>
       <PageHeader title={t("Customers")}>
         <BranchPicker value={branch} onChange={setBranch} allowAll />
+        <ServerRefreshButton
+          queryKeys={[
+            ["customers"],
+            ["customer-dues"],
+            ["customer-kisti-plans"],
+            ["customer-kisti-rows"],
+          ]}
+        />
       </PageHeader>
       {canAdd && (
         <Card className="mb-4 flex flex-wrap items-end gap-2 p-4">

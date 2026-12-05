@@ -7,6 +7,11 @@ export const getRouter = () => {
     defaultOptions: {
       // Queries pause while offline (navigator.onLine) so saved data is shown instead of being wiped.
       // Cached data is kept (and saved on the device) so pages still open without internet.
+      // The 7-day gcTime here is the default for NON-money queries only: money
+      // lists override it per query with MONEY_CACHE_TTL_MS (24h) from
+      // src/lib/query-invalidation.ts (H-1), so a server-side delete cannot
+      // sit in the cache for a week. Do not lower this global value — it is
+      // what keeps master data (branches, settings) available offline.
       queries: { gcTime: 1000 * 60 * 60 * 24 * 7, retry: 1 },
       mutations: { networkMode: "always" },
     },

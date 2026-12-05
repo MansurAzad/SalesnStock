@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ChevronDown, ChevronRight, Download, Filter, Printer, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Filter, Printer, RefreshCw, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -52,6 +52,11 @@ import {
   type SavedFilter,
 } from "@/lib/saved-filters";
 import { useSearchShortcuts } from "@/lib/search-shortcuts";
+import {
+  MONEY_CACHE_TTL_MS,
+  invalidateMoneyQueries,
+  invalidateQueryRoots,
+} from "@/lib/query-invalidation";
 
 const DATE_PRESETS = ["today", "yesterday", "week", "month", "30", "custom", "all"] as const;
 type DatePreset = (typeof DATE_PRESETS)[number];
@@ -273,6 +278,8 @@ function Sales() {
     // The date range / method live in the key, so changing a filter
     // refetches the filtered set instead of filtering stale cached rows.
     queryKey: ["sales", branch, preset, from, to, methodFilter],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       let q = supabase
@@ -292,6 +299,8 @@ function Sales() {
   // sale row itself, so the partner map is fetched alongside and applied here.
   const { data: salePartners = [] } = useQuery({
     queryKey: ["sales-partner-map", branch],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       let q = supabase.from("finance_cases").select("sale_id,partner_id");
@@ -337,7 +346,9 @@ function Sales() {
       return;
     }
     toast.success("Sale deleted");
-    qc.invalidateQueries();
+    // H-1: a deleted sale also changes customer dues, stock and report
+    // aggregates, so every money list goes stale — not just ["sales"].
+    void invalidateMoneyQueries(qc);
   }
   async function doReturn(id: string, inv: string, saleMethod: string) {
     const reason = window.prompt(
@@ -742,6 +753,15 @@ function Sales() {
     <div>
       <PageHeader title={t("Sales")}>
         <BranchPicker value={branch} onChange={setBranch} allowAll />
+        <Button
+          variant="outline"
+          size="sm"
+          title={t("Refresh from server")}
+          onClick={() => void invalidateQueryRoots(qc, ["sales", "sales-partner-map", "partners"])}
+        >
+          <RefreshCw className="mr-1 h-4 w-4" />
+          {t("Refresh")}
+        </Button>
       </PageHeader>
       <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
         <div className="mb-3 flex flex-wrap items-center gap-2">

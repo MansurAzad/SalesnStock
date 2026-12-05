@@ -6,6 +6,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { PartnerAccounts } from "@/components/PartnerAccounts";
 import { DailyCash } from "@/components/DailyCash";
+import { ServerRefreshButton } from "@/components/ServerRefreshButton";
+import { MONEY_CACHE_TTL_MS } from "@/lib/query-invalidation";
 import { taka, useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
@@ -277,6 +279,47 @@ async function loadTransactionSource(tx: TransactionRow): Promise<TransactionSou
     : null;
 }
 
+/**
+ * Mirror of reverse_manual_transaction (drizzle/migrations/0029) for the
+ * Reverse button. The RPC accepts a row only when ALL of these hold:
+ * - the caller is HQ or an accountant / branch manager of the row's branch
+ *   (canReverseRole),
+ * - kind is income (add_manual_income only ever writes income),
+ * - ref_id IS NULL and category is not 'Reversal',
+ * - the row has not already been reversed (a Reversal row points at it),
+ * - an audit_logs row action='add_manual_income' names the transaction.
+ *
+ * The last check is the one the old button missed: legacy rows inserted
+ * directly through the pre-C-1 open income policy (e.g. a 'Sales' row with
+ * ref_id NULL) pass every column check but the RPC rejects them, so the
+ * button must not be offered for them.
+ *
+ * audit_logs is HQ-readable only (RLS "hq read audit"), so manualIncomeIds
+ * is null for branch staff: the column checks are the best the client can
+ * do there and the RPC remains the final guard (its error toast still
+ * explains the rejection). While the HQ lookup is loading, the caller passes
+ * null too, so genuine rows never flicker away — a legacy row may briefly
+ * show Reverse until the set arrives.
+ */
+export type ReversibleTransactionRow = Pick<TransactionRow, "id" | "kind" | "category" | "ref_id">;
+
+export function isReversibleTransaction(
+  x: ReversibleTransactionRow,
+  opts: {
+    canReverseRole: boolean;
+    manualIncomeIds: Set<string> | null;
+    reversedIds: Set<string>;
+  },
+): boolean {
+  if (!opts.canReverseRole) return false;
+  if (x.kind !== "income") return false;
+  if (x.ref_id !== null) return false;
+  if (x.category === "Reversal") return false;
+  if (opts.reversedIds.has(x.id)) return false;
+  if (opts.manualIncomeIds !== null && !opts.manualIncomeIds.has(x.id)) return false;
+  return true;
+}
+
 function Accounts() {
   const { t } = useT();
   const { data: me } = useMe();
@@ -298,11 +341,35 @@ function Accounts() {
   const { data: branches = [] } = useBranches();
   const { data = [], error } = useQuery({
     queryKey: ["transactions", branch],
+    // H-1: money lists live at most a day in cache (see query-invalidation.ts).
+    gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
       let q = supabase.from("transactions").select("*").order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
       return fetchAllPages(q);
+    },
+  });
+  // Ids of transactions add_manual_income actually created (audit log).
+  // The reverse RPC only reverses those; see isReversibleTransaction.
+  // audit_logs is HQ-readable only, so this stays disabled for branch staff.
+  const { data: manualIncomeIds } = useQuery({
+    queryKey: ["manual-income-transactions"],
+    gcTime: MONEY_CACHE_TTL_MS,
+    enabled: !!me?.isHq,
+    queryFn: async () => {
+      const rows = await fetchAllPages(
+        supabase.from("audit_logs").select("details").eq("action", "add_manual_income"),
+      );
+      const ids = new Set<string>();
+      for (const row of rows) {
+        const details: unknown = row.details;
+        if (typeof details === "object" && details !== null) {
+          const id = (details as { transaction?: unknown }).transaction;
+          if (typeof id === "string") ids.add(id);
+        }
+      }
+      return ids;
     },
   });
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
@@ -322,7 +389,11 @@ function Accounts() {
       (me.branch_id === x.branch_id &&
         me.roles.some((r) => ["branch_manager", "accountant"].includes(r))));
   const reversedIds = new Set(
-    data.filter((x) => x.category === "Reversal" && x.ref_id).map((x) => x.ref_id),
+    data
+      .filter(
+        (x): x is typeof x & { ref_id: string } => x.category === "Reversal" && x.ref_id !== null,
+      )
+      .map((x) => x.ref_id),
   );
 
   // The ledger the user is actually looking at: branch + period + search.
@@ -418,6 +489,7 @@ function Accounts() {
     <div>
       <PageHeader title={t("Accounts")}>
         <BranchPicker value={branch} onChange={setBranch} allowAll />
+        <ServerRefreshButton queryKeys={[["transactions"], ["manual-income-transactions"]]} />
       </PageHeader>
       <div className="mb-4 flex flex-wrap items-end gap-2">
         <div className="space-y-1">
@@ -730,15 +802,15 @@ function Accounts() {
                     <Button size="sm" variant="ghost" onClick={() => setSelectedTransaction(x)}>
                       {t("Details")}
                     </Button>
-                    {canReverse(x) &&
-                      x.ref_id === null &&
-                      x.kind === "income" &&
-                      !reversedIds.has(x.id) &&
-                      x.category !== "Reversal" && (
-                        <Button size="sm" variant="outline" onClick={() => reverse(x.id)}>
-                          Reverse
-                        </Button>
-                      )}
+                    {isReversibleTransaction(x, {
+                      canReverseRole: canReverse(x),
+                      manualIncomeIds: manualIncomeIds ?? null,
+                      reversedIds,
+                    }) && (
+                      <Button size="sm" variant="outline" onClick={() => reverse(x.id)}>
+                        Reverse
+                      </Button>
+                    )}
                   </div>
                 </TableCell>
               </TableRow>

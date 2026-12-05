@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
+import type { Persister } from "@tanstack/react-query-persist-client";
 import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
 import {
@@ -17,6 +18,8 @@ import { LangProvider } from "@/lib/i18n";
 import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 import { registerOfflineShell } from "@/lib/sw-register";
+import { dropStaleMoneyQueries } from "@/lib/query-invalidation";
+import { useMoneyRealtime } from "@/lib/realtime-money";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -142,7 +145,7 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
-const persister = createAsyncStoragePersister({
+const basePersister = createAsyncStoragePersister({
   storage:
     typeof indexedDB === "undefined"
       ? { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} }
@@ -154,12 +157,34 @@ const persister = createAsyncStoragePersister({
   key: `erp-query-cache:${SUPABASE_PROJECT_ID}`,
 });
 
+// H-1 (audit §6/§8), fix (a): the stock persister's maxAge (7 days) is
+// global — it compares the whole blob's save time. Money lists get their
+// own 24-hour bound instead: on restore, a money query whose data is older
+// than a day is dropped, so a server-side delete can resurface from the
+// persisted cache for at most 24 hours (and only while offline — online,
+// mount-refetch and the Realtime subscription correct it in seconds).
+// Non-money queries pass through untouched and keep the 7-day cache.
+// The offline write queue (src/lib/offline.ts) is not touched.
+const persister: Persister = {
+  persistClient: (client) => basePersister.persistClient(client),
+  removeClient: () => basePersister.removeClient(),
+  restoreClient: async () => {
+    const restored = await basePersister.restoreClient();
+    return restored ? dropStaleMoneyQueries(restored) : restored;
+  },
+};
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
   useEffect(() => {
     void registerOfflineShell();
   }, []);
+  // H-1, fix (c): a money row deleted anywhere (SQL Editor, another
+  // device) invalidates the money lists on this device via Realtime.
+  // Needs the tables in the supabase_realtime publication — see
+  // src/lib/realtime-money.ts for the one-time SQL.
+  useMoneyRealtime(queryClient);
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
@@ -181,7 +206,12 @@ function RootComponent() {
   return (
     <PersistQueryClientProvider
       client={queryClient}
-      persistOptions={{ persister, maxAge: 1000 * 60 * 60 * 24 * 7, buster: "v2" }}
+      // maxAge stays 7 days for non-money queries; money lists are bounded
+      // to 24 hours by the restore filter above (dropStaleMoneyQueries).
+      // buster v3: the pre-fix persisted cache may hold rows deleted on the
+      // server (H-1), so it is discarded once on upgrade instead of being
+      // trusted for up to 7 more days.
+      persistOptions={{ persister, maxAge: 1000 * 60 * 60 * 24 * 7, buster: "v3" }}
     >
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <LangProvider>
