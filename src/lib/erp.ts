@@ -7,6 +7,20 @@ export const taka = (n: number | string | null | undefined) =>
 
 export const HQ_WRITE = ["super_admin", "dealer_admin"];
 
+/**
+ * Boss dashboard roles (verified against the app_role enum in
+ * drizzle/migrations/0000_migration.sql: 'super_admin','dealer_admin',
+ * 'branch_manager','sales','accountant','auditor'). There is no
+ * 'dealer_house_admin' role — the Dealer House Admin is 'dealer_admin'
+ * (see roleLabel below). Exactly these four roles may see the boss
+ * dashboard; branch_manager and sales never do.
+ */
+export const BOSS_ROLES = ["super_admin", "dealer_admin", "auditor", "accountant"] as const;
+
+export function canAccessBoss(roles: readonly string[]): boolean {
+  return roles.some((role) => (BOSS_ROLES as readonly string[]).includes(role));
+}
+
 export const MENU_ACCESS_OPTIONS = [
   { key: "dashboard", label: "Dashboard" },
   { key: "pos", label: "POS" },
@@ -27,7 +41,12 @@ export const MENU_ACCESS_OPTIONS = [
 ] as const;
 
 export type MenuKey =
-  (typeof MENU_ACCESS_OPTIONS)[number]["key"] | "branches" | "users" | "audit" | "settings";
+  | (typeof MENU_ACCESS_OPTIONS)[number]["key"]
+  | "branches"
+  | "users"
+  | "audit"
+  | "settings"
+  | "boss";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -87,6 +106,10 @@ export function canAccessMenu(
   menu: MenuKey,
   user: Pick<Me, "roles" | "canWriteHq" | "menuGrants">,
 ) {
+  // The boss dashboard is role-gated to exactly the four boss roles —
+  // it is not an HQ-only menu (auditor and accountant are not HQ
+  // writers) and it is never granted through extra_menus.
+  if (menu === "boss") return canAccessBoss(user.roles);
   if (user.canWriteHq) return true;
   if (ADMIN_ONLY_MENUS.includes(menu)) return false;
   return (
@@ -111,7 +134,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
     ({ key }) => path === `/${key}` || path.startsWith(`/${key}/`),
   );
   if (direct) return direct.key;
-  const adminRoute = (["branches", "users", "audit", "settings"] as const).find(
+  const adminRoute = (["branches", "users", "audit", "settings", "boss"] as const).find(
     (key) => path === `/${key}` || path.startsWith(`/${key}/`),
   );
   if (adminRoute) return adminRoute;

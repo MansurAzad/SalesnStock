@@ -14,6 +14,7 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedAccountsRouteImport } from './routes/_authenticated/accounts'
 import { Route as AuthenticatedAuditRouteImport } from './routes/_authenticated/audit'
+import { Route as AuthenticatedBossRouteImport } from './routes/_authenticated/boss'
 import { Route as AuthenticatedBranchesRouteImport } from './routes/_authenticated/branches'
 import { Route as AuthenticatedCustomersRouteImport } from './routes/_authenticated/customers'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
@@ -33,6 +34,7 @@ import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedSyncRouteImport } from './routes/_authenticated/sync'
 import { Route as AuthenticatedTransfersRouteImport } from './routes/_authenticated/transfers'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
+import { Route as ApiBossNightlyRouteImport } from './routes/api/boss-nightly'
 import { Route as ApiDueRemindersRouteImport } from './routes/api/due-reminders'
 import { Route as ApiInsightsRouteImport } from './routes/api/insights'
 import { Route as AuthenticatedCustomersCustomerIdRouteImport } from './routes/_authenticated/customers_.$customerId'
@@ -63,6 +65,11 @@ const AuthenticatedAccountsRoute = AuthenticatedAccountsRouteImport.update({
 const AuthenticatedAuditRoute = AuthenticatedAuditRouteImport.update({
   id: '/audit',
   path: '/audit',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedBossRoute = AuthenticatedBossRouteImport.update({
+  id: '/boss',
+  path: '/boss',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedBranchesRoute = AuthenticatedBranchesRouteImport.update({
@@ -161,6 +168,11 @@ const AuthenticatedUsersRoute = AuthenticatedUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const ApiBossNightlyRoute = ApiBossNightlyRouteImport.update({
+  id: '/api/boss-nightly',
+  path: '/api/boss-nightly',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiDueRemindersRoute = ApiDueRemindersRouteImport.update({
   id: '/api/due-reminders',
   path: '/api/due-reminders',
@@ -206,6 +218,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/accounts': typeof AuthenticatedAccountsRoute
   '/audit': typeof AuthenticatedAuditRoute
+  '/boss': typeof AuthenticatedBossRoute
   '/branches': typeof AuthenticatedBranchesRoute
   '/customers': typeof AuthenticatedCustomersRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
@@ -225,6 +238,7 @@ export interface FileRoutesByFullPath {
   '/sync': typeof AuthenticatedSyncRoute
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/api/boss-nightly': typeof ApiBossNightlyRoute
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
@@ -238,6 +252,7 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/accounts': typeof AuthenticatedAccountsRoute
   '/audit': typeof AuthenticatedAuditRoute
+  '/boss': typeof AuthenticatedBossRoute
   '/branches': typeof AuthenticatedBranchesRoute
   '/customers': typeof AuthenticatedCustomersRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
@@ -257,6 +272,7 @@ export interface FileRoutesByTo {
   '/sync': typeof AuthenticatedSyncRoute
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/api/boss-nightly': typeof ApiBossNightlyRoute
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
@@ -272,6 +288,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/_authenticated/accounts': typeof AuthenticatedAccountsRoute
   '/_authenticated/audit': typeof AuthenticatedAuditRoute
+  '/_authenticated/boss': typeof AuthenticatedBossRoute
   '/_authenticated/branches': typeof AuthenticatedBranchesRoute
   '/_authenticated/customers': typeof AuthenticatedCustomersRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
@@ -291,6 +308,7 @@ export interface FileRoutesById {
   '/_authenticated/sync': typeof AuthenticatedSyncRoute
   '/_authenticated/transfers': typeof AuthenticatedTransfersRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
+  '/api/boss-nightly': typeof ApiBossNightlyRoute
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/_authenticated/customers_/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
@@ -306,6 +324,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/accounts'
     | '/audit'
+    | '/boss'
     | '/branches'
     | '/customers'
     | '/dashboard'
@@ -325,6 +344,7 @@ export interface FileRouteTypes {
     | '/sync'
     | '/transfers'
     | '/users'
+    | '/api/boss-nightly'
     | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
@@ -338,6 +358,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/accounts'
     | '/audit'
+    | '/boss'
     | '/branches'
     | '/customers'
     | '/dashboard'
@@ -357,6 +378,7 @@ export interface FileRouteTypes {
     | '/sync'
     | '/transfers'
     | '/users'
+    | '/api/boss-nightly'
     | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
@@ -371,6 +393,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/_authenticated/accounts'
     | '/_authenticated/audit'
+    | '/_authenticated/boss'
     | '/_authenticated/branches'
     | '/_authenticated/customers'
     | '/_authenticated/dashboard'
@@ -390,6 +413,7 @@ export interface FileRouteTypes {
     | '/_authenticated/sync'
     | '/_authenticated/transfers'
     | '/_authenticated/users'
+    | '/api/boss-nightly'
     | '/api/due-reminders'
     | '/api/insights'
     | '/_authenticated/customers_/$customerId'
@@ -403,6 +427,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  ApiBossNightlyRoute: typeof ApiBossNightlyRoute
   ApiDueRemindersRoute: typeof ApiDueRemindersRoute
   ApiInsightsRoute: typeof ApiInsightsRoute
 }
@@ -442,6 +467,13 @@ declare module '@tanstack/react-router' {
       path: '/audit'
       fullPath: '/audit'
       preLoaderRoute: typeof AuthenticatedAuditRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/boss': {
+      id: '/_authenticated/boss'
+      path: '/boss'
+      fullPath: '/boss'
+      preLoaderRoute: typeof AuthenticatedBossRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/branches': {
@@ -577,6 +609,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsersRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/boss-nightly': {
+      id: '/api/boss-nightly'
+      path: '/api/boss-nightly'
+      fullPath: '/api/boss-nightly'
+      preLoaderRoute: typeof ApiBossNightlyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/due-reminders': {
       id: '/api/due-reminders'
       path: '/api/due-reminders'
@@ -632,6 +671,7 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAccountsRoute: typeof AuthenticatedAccountsRoute
   AuthenticatedAuditRoute: typeof AuthenticatedAuditRoute
+  AuthenticatedBossRoute: typeof AuthenticatedBossRoute
   AuthenticatedBranchesRoute: typeof AuthenticatedBranchesRoute
   AuthenticatedCustomersRoute: typeof AuthenticatedCustomersRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
@@ -661,6 +701,7 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAccountsRoute: AuthenticatedAccountsRoute,
   AuthenticatedAuditRoute: AuthenticatedAuditRoute,
+  AuthenticatedBossRoute: AuthenticatedBossRoute,
   AuthenticatedBranchesRoute: AuthenticatedBranchesRoute,
   AuthenticatedCustomersRoute: AuthenticatedCustomersRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
@@ -696,6 +737,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  ApiBossNightlyRoute: ApiBossNightlyRoute,
   ApiDueRemindersRoute: ApiDueRemindersRoute,
   ApiInsightsRoute: ApiInsightsRoute,
 }
