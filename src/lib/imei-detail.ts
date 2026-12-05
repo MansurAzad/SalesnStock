@@ -39,26 +39,35 @@ export interface ImeiItem {
   purchase_price: number;
   supplier: string | null;
   created_at: string;
-  product: ImeiProduct | null;
+  /**
+   * PostgREST nests an embedded relation under the TABLE name, so the
+   * products embed arrives as `products` (plural) — same as every other
+   * page (Inventory reads `i.products`, Finance reads `c.sales`). The old
+   * singular `product` key read undefined off every real row, which is how
+   * the live page showed product "—" / sale price ৳0 while Inventory showed
+   * "Xiaomi Mi N15 (8+256)" / ৳30,000 for the same IMEI. These interfaces
+   * use the exact wire keys so a mismatch can no longer hide behind a cast.
+   */
+  products: ImeiProduct | null;
 }
 
 export interface ImeiPurchase {
   id: string;
   cost: number;
   returned: boolean;
-  purchase: {
+  purchases: {
     id: string;
     created_at: string;
     supplier_invoice: string | null;
     seq_no: number | null;
-    supplier: { name: string } | null;
+    suppliers: { name: string } | null;
   } | null;
 }
 
 export interface ImeiSale {
   id: string;
   price: number;
-  sale: {
+  sales: {
     id: string;
     invoice_no: string;
     created_at: string;
@@ -71,13 +80,13 @@ export interface ImeiSale {
     returned_at: string | null;
     return_reason: string | null;
     created_by: string | null;
-    customer: { name: string; phone: string } | null;
+    customers: { name: string; phone: string } | null;
   } | null;
 }
 
 export interface ImeiTransfer {
   id: string;
-  transfer: {
+  stock_transfers: {
     id: string;
     transfer_no: string;
     from_branch_id: string;
@@ -270,22 +279,22 @@ export function assembleImeiDetail(raw: ImeiDetailRaw, ctx: ImeiDetailContext): 
   const purchase = purchases.length ? purchases[0]! : null;
   const sortedSales = sales
     .slice()
-    .sort((a, b) => (b.sale?.created_at ?? "").localeCompare(a.sale?.created_at ?? ""));
+    .sort((a, b) => (b.sales?.created_at ?? "").localeCompare(a.sales?.created_at ?? ""));
   const warranty = warranties.length ? warranties[0]! : null;
 
   const events: TimelineEvent[] = [];
 
   // Stock-in: prefer the purchase record (supplier + PO + cost); fall back to
   // the inventory row itself for items seeded without a purchase.
-  if (purchase?.purchase) {
-    const p = purchase.purchase;
+  if (purchase?.purchases) {
+    const p = purchase.purchases;
     push(events, {
       id: `purchase-${purchase.id}`,
       at: p.created_at,
       kind: "received",
       title: "Received into stock",
       detail: [
-        p.supplier?.name ? `Supplier: ${p.supplier.name}` : null,
+        p.suppliers?.name ? `Supplier: ${p.suppliers.name}` : null,
         p.supplier_invoice ? `Supplier invoice: ${p.supplier_invoice}` : null,
         `Cost: ৳${Number(purchase.cost).toLocaleString("en-IN")}`,
       ]
@@ -303,7 +312,7 @@ export function assembleImeiDetail(raw: ImeiDetailRaw, ctx: ImeiDetailContext): 
   }
 
   for (const t of transfers) {
-    const tr = t.transfer;
+    const tr = t.stock_transfers;
     if (!tr) continue;
     const route = `${ctx.branchName(tr.from_branch_id)} → ${ctx.branchName(tr.to_branch_id)}`;
     if (tr.status === "cancelled") {
@@ -338,7 +347,7 @@ export function assembleImeiDetail(raw: ImeiDetailRaw, ctx: ImeiDetailContext): 
   }
 
   for (const s of sortedSales) {
-    const sale = s.sale;
+    const sale = s.sales;
     if (!sale) continue;
     push(events, {
       id: `sale-${s.id}`,
@@ -346,7 +355,7 @@ export function assembleImeiDetail(raw: ImeiDetailRaw, ctx: ImeiDetailContext): 
       kind: "sold",
       title: `Sold — invoice ${sale.invoice_no}`,
       detail: [
-        sale.customer ? `Customer: ${sale.customer.name}` : null,
+        sale.customers ? `Customer: ${sale.customers.name}` : null,
         `Price: ৳${Number(s.price).toLocaleString("en-IN")}`,
         sale.sale_type === "installment" ? "Installment" : `Payment: ${sale.payment_method}`,
       ]
@@ -370,7 +379,7 @@ export function assembleImeiDetail(raw: ImeiDetailRaw, ctx: ImeiDetailContext): 
   // event is timestamped with its sale (not midnight of the start date, which
   // would sort before the sale itself).
   if (warranty && warranty.warranty_months > 0) {
-    const warrantySale = sortedSales.find((s) => s.sale?.id === warranty.sale_id)?.sale;
+    const warrantySale = sortedSales.find((s) => s.sales?.id === warranty.sale_id)?.sales;
     push(events, {
       id: `warranty-${warranty.id}`,
       at: warrantySale?.created_at ?? `${warranty.warranty_start}T00:00:00Z`,
