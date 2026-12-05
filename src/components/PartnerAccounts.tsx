@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { taka } from "@/lib/erp";
+import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import {
   Table,
@@ -14,13 +15,37 @@ import {
 import { fetchAllPages } from "@/lib/paginated-query";
 import { methodLabel } from "@/lib/payment-methods";
 
-/** Partner balance: unpaid sale receivables owed to the showroom by each partner. */
-export function partnerBalance(
-  cases: { amount: number; commission: number; status: string }[],
-  ledger: { kind: string; amount: number }[],
-) {
+export type PartnerCaseLike = {
+  id?: string;
+  amount: number;
+  commission: number;
+  status: string;
+};
+
+export type PartnerLedgerLike = {
+  kind: string;
+  amount: number;
+  case_id?: string | null;
+};
+
+/**
+ * Partner balance: unpaid sale receivables owed to the showroom by each partner.
+ *
+ * Before (H-4): owed counted every non-cancelled case (settled cases net of
+ * commission) and `received` was the only ledger movement used, so a reversed
+ * legacy partial settlement kept showing its old commission as still owed:
+ * owed = full amount, received = what actually arrived, `paid` ignored.
+ *
+ * After: reversed cases owe nothing any more (the sale was returned), and the
+ * reversal `paid` leg return_sale writes against the case (case_id set)
+ * cancels the matching receipt — credited back, but capped at what was
+ * actually received for that case, so a reversal leg can never invent a new
+ * receivable. Standalone legacy outgoing rows (case_id NULL) are not business
+ * receivables and stay out, as before.
+ */
+export function partnerBalance(cases: PartnerCaseLike[], ledger: PartnerLedgerLike[]) {
   const owed = cases
-    .filter((c) => c.status !== "cancelled")
+    .filter((c) => c.status !== "cancelled" && c.status !== "reversed")
     .reduce(
       (sum, c) => sum + Number(c.amount) - (c.status === "settled" ? Number(c.commission) : 0),
       0,
@@ -28,16 +53,29 @@ export function partnerBalance(
   const received = ledger
     .filter((entry) => entry.kind === "received")
     .reduce((sum, entry) => sum + Number(entry.amount), 0);
-  return owed - received;
+  const reversedIds = new Set(
+    cases.filter((c) => c.status === "reversed" && c.id).map((c) => c.id as string),
+  );
+  const returnedToPartner = [...reversedIds].reduce((sum, caseId) => {
+    const receivedForCase = ledger
+      .filter((entry) => entry.kind === "received" && entry.case_id === caseId)
+      .reduce((s, entry) => s + Number(entry.amount), 0);
+    const paidForCase = ledger
+      .filter((entry) => entry.kind === "paid" && entry.case_id === caseId)
+      .reduce((s, entry) => s + Number(entry.amount), 0);
+    return sum + Math.min(paidForCase, receivedForCase);
+  }, 0);
+  return owed - received + returnedToPartner;
 }
 
 export function PartnerAccounts({ branch }: { branch: string }) {
+  const { t } = useT();
   const [expanded, setExpanded] = useState<string | null>(null);
   const { data } = useQuery({
     queryKey: ["partner-accounts", branch],
     enabled: !!branch,
     queryFn: async () => {
-      let c = supabase.from("finance_cases").select("partner_id, amount, commission, status");
+      let c = supabase.from("finance_cases").select("id, partner_id, amount, commission, status");
       let l = supabase
         .from("finance_partner_ledger")
         .select("*")
@@ -117,7 +155,11 @@ export function PartnerAccounts({ branch }: { branch: string }) {
                             >
                               <span>
                                 {new Date(entry.created_at).toLocaleString()} ·{" "}
-                                {entry.kind === "received" ? "Received" : "Legacy outgoing entry"}
+                                {entry.kind === "received"
+                                  ? "Received"
+                                  : entry.case_id
+                                    ? t("Returned to partner")
+                                    : "Legacy outgoing entry"}
                                 {entry.note ? ` — ${entry.note}` : ""}
                               </span>
                               <span className="tabular">

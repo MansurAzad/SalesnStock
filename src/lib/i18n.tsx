@@ -84,6 +84,9 @@ const dict: Record<string, string> = {
   "legacy kisti overdue": "পুরোনো কিস্তি বকেয়া",
   "Legacy kisti ageing": "পুরোনো কিস্তির বয়সভিত্তিক হিসাব",
   "Partner financing": "পার্টনার ফাইন্যান্সিং",
+  "Partner owes us": "পার্টনার আমাদের পাওনা",
+  Settled: "নিষ্পত্তি হয়েছে",
+  "Returned to partner": "পার্টনারকে ফেরত দেওয়া হয়েছে",
   "Customer installments are partner-collected": "কাস্টমারের কিস্তি পার্টনার সংগ্রহ করে",
   "For new partner-financed sales, customers pay the down payment at the showroom. The partner pays the remaining balance to the dealer and collects monthly installments directly. Do not create showroom schedules or collect partner installments.":
     "নতুন পার্টনার-ফাইন্যান্সড বিক্রিতে কাস্টমার শোরুমে ডাউন পেমেন্ট দেন। পার্টনার বাকি টাকা ডিলারকে দেয় এবং মাসিক কিস্তি সরাসরি সংগ্রহ করে। শোরুমে নতুন কিস্তির শিডিউল তৈরি বা পার্টনারের কিস্তি সংগ্রহ করবেন না।",
@@ -102,6 +105,35 @@ const dict: Record<string, string> = {
   "Stock goes back and a refund is recorded. Reason:":
     "স্টক ফেরত যাবে এবং রিফান্ড নথিভুক্ত হবে। কারণ:",
   "Return all": "সব ফেরত",
+  // H-6 net-sales breakdown labels
+  "Today's sales (incl. partner receivables)": "আজকের বিক্রয় (পার্টনার পাওনাসহ)",
+  "Month sales (incl. partner receivables)": "এই মাসের বিক্রয় (পার্টনার পাওনাসহ)",
+  "Net sales (incl. partner receivables)": "নিট বিক্রয় (পার্টনার পাওনাসহ)",
+  "Cash / down payments collected": "নগদ/ডাউন পেমেন্ট আদায়",
+  "Partner receivables": "পার্টনার পাওনা",
+  // H-3 return dialog (partner refund confirmation, migration 0047)
+  "Return sale": "বিক্রি ফেরত",
+  "Stock goes back and a refund is recorded.": "স্টক ফেরত যাবে এবং রিফান্ড নথিভুক্ত হবে।",
+  Reason: "কারণ",
+  "Reason is required": "কারণ লিখতে হবে।",
+  "Refund method": "ফেরতের পদ্ধতি",
+  Cancel: "বাতিল",
+  "Partner refund": "পার্টনারকে ফেরত",
+  "Partner refund owed": "পার্টনারকে ফেরত বাকি",
+  "This sale was settled by a finance partner. The partner's money is only recorded as paid back when you confirm it was actually sent.":
+    "এই বিক্রির টাকা একজন ফাইন্যান্স পার্টনার পরিশোধ করেছেন। টাকা আসলেই পাঠানো হয়েছে বলে নিশ্চিত করলেই শুধু পার্টনারকে ফেরত হিসেবে লেখা হবে।",
+  "I confirm the partner money was actually sent back":
+    "আমি নিশ্চিত করছি পার্টনারকে টাকা আসলেই ফেরত পাঠানো হয়েছে",
+  "Partner refund method": "পার্টনারকে ফেরতের পদ্ধতি",
+  "Use settlement method": "সেটেলমেন্টের পদ্ধতি ব্যবহার করুন",
+  "Sale returned": "বিক্রি ফেরত হয়েছে",
+  "Partner refund recorded": "পার্টনারকে ফেরত নথিভুক্ত হয়েছে",
+  "Partner refund still owed": "পার্টনারকে ফেরত এখনও বাকি",
+  "The partner refund was NOT recorded in the cash book.": "পার্টনারকে ফেরত ক্যাশবুকে লেখা হয়নি।",
+  "See the Finance page.": "ফাইন্যান্স পেইজ দেখুন।",
+  "No settlement money was received, so no partner refund is owed.":
+    "সেটেলমেন্টের কোনো টাকা পাওয়া যায়নি, তাই পার্টনারকে ফেরতের কিছু নেই।",
+  "Loading partner case…": "পার্টনারের কেস লোড হচ্ছে…",
   "Entries without a recorded owner are held for review and will not sync automatically.":
     "মালিকানা রেকর্ড নেই এমন এন্ট্রি পর্যালোচনার জন্য রাখা হবে; স্বয়ংক্রিয়ভাবে সিঙ্ক হবে না।",
   "Owner unknown. Review and claim this entry before syncing.":

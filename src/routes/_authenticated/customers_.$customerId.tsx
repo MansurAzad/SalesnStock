@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { localToday } from "@/lib/date";
+import { customerOutstanding, partnerReceivable } from "@/lib/customer-outstanding";
 
 export const Route = createFileRoute("/_authenticated/customers_/$customerId")({
   head: () => ({ meta: [{ title: "Customer — Dealer ERP" }] }),
@@ -80,6 +81,17 @@ function CustomerDetail() {
       const plans = await fetchAllPages(
         supabase.from("installment_plans").select("*").eq("customer_id", customerId),
       );
+      const financeCases = sales.length
+        ? await fetchAllPages(
+            supabase
+              .from("finance_cases")
+              .select("sale_id, amount, status")
+              .in(
+                "sale_id",
+                sales.map((s) => s.id),
+              ),
+          )
+        : [];
       const insts = plans.length
         ? await fetchAllPages(
             supabase
@@ -137,6 +149,7 @@ function CustomerDetail() {
         sales,
         plans,
         installments: insts,
+        financeCases,
         reminderPreference: preference.data,
         consentHistory,
         followUps,
@@ -150,6 +163,7 @@ function CustomerDetail() {
   const sales = data?.sales ?? [];
   const plans = data?.plans ?? [];
   const installments = data?.installments ?? [];
+  const financeCases = data?.financeCases ?? [];
   const reminderPreference = data?.reminderPreference ?? null;
   const consentHistory = data?.consentHistory ?? [];
   const followUps = data?.followUps ?? [];
@@ -174,7 +188,15 @@ function CustomerDetail() {
       (i) => !i.cancelled && i.due_date < localToday() && Number(i.paid_amount) < Number(i.amount),
     )
     .reduce((a, i) => a + (Number(i.amount) - Number(i.paid_amount)), 0);
-  const outstanding = Math.max(0, totalBought - totalPaid - kistiPaid);
+  // H-9: the partner-financed share of a sale (total - paid) is the partner's
+  // debt, not the customer's. It is excluded from outstanding — pending and
+  // settled alike, since settle_finance never touches sales — and the part
+  // still to collect is shown on its own line below.
+  const { financed: partnerFinanced, owesUs: partnerOwesUs } = partnerReceivable(
+    sales,
+    financeCases,
+  );
+  const outstanding = customerOutstanding(totalBought, totalPaid, kistiPaid, partnerFinanced);
 
   const canEdit =
     !!me &&
@@ -298,6 +320,23 @@ function CustomerDetail() {
             {taka(overdue)}
           </div>
         </Card>
+        {partnerFinanced > 0 && (
+          <Card className="p-5">
+            <div className="text-xs uppercase text-muted-foreground">{t("Partner owes us")}</div>
+            <div className="mt-1 font-display text-2xl tabular">{taka(partnerOwesUs)}</div>
+            {partnerOwesUs === 0 ? (
+              <Badge variant="outline" className="mt-2 text-success">
+                {t("Settled")}
+              </Badge>
+            ) : (
+              partnerFinanced > partnerOwesUs && (
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {t("Settled")}: {taka(partnerFinanced - partnerOwesUs)}
+                </div>
+              )
+            )}
+          </Card>
+        )}
       </div>
 
       <Card className="mb-4 p-5">

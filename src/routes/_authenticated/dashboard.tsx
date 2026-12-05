@@ -18,6 +18,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
+import { netSalesBreakdown } from "@/lib/sales-breakdown";
 import { localDate } from "@/lib/date";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
@@ -79,10 +80,14 @@ function Dashboard() {
         supabase.rpc("low_stock_products", { _branch: scoped ? branch : null }),
       ]);
 
-      const todaySales = sales
-        .filter((x) => new Date(x.created_at) >= today)
-        .reduce((a, x) => a + Number(x.total), 0);
-      const monthSales = sales.reduce((a, x) => a + Number(x.total), 0);
+      // H-6: the headline total INCLUDES partner receivables (Σ total),
+      // but the cash book only ever saw Σ paid — so both figures are
+      // returned, and the cards label the total as such. The query
+      // already excludes returned sales.
+      const todayBreakdown = netSalesBreakdown(
+        sales.filter((x) => new Date(x.created_at) >= today),
+      );
+      const monthBreakdown = netSalesBreakdown(sales);
 
       // Overdue and not-yet-due are different problems, so they get different
       // numbers: one is money already late, the other is money still coming.
@@ -104,8 +109,12 @@ function Dashboard() {
       );
 
       return {
-        todaySales,
-        monthSales,
+        todaySales: todayBreakdown.total,
+        todayPaid: todayBreakdown.paid,
+        todayReceivable: todayBreakdown.receivable,
+        monthSales: monthBreakdown.total,
+        monthPaid: monthBreakdown.paid,
+        monthReceivable: monthBreakdown.receivable,
         stock: stock.count ?? 0,
         overdue: overdueTotal,
         overdueCount: overdue.length,
@@ -123,9 +132,31 @@ function Dashboard() {
   });
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
 
-  const stats = [
-    { label: "Today's sales", value: taka(data?.todaySales), to: "/sales" },
-    { label: "Month sales", value: taka(data?.monthSales), to: "/sales" },
+  const stats: {
+    label: string;
+    value: string;
+    to: string;
+    danger?: boolean;
+    sub?: { label: string; value: string }[];
+  }[] = [
+    {
+      label: "Today's sales (incl. partner receivables)",
+      value: taka(data?.todaySales),
+      to: "/sales",
+      sub: [
+        { label: "Cash / down payments collected", value: taka(data?.todayPaid) },
+        { label: "Partner receivables", value: taka(data?.todayReceivable) },
+      ],
+    },
+    {
+      label: "Month sales (incl. partner receivables)",
+      value: taka(data?.monthSales),
+      to: "/sales",
+      sub: [
+        { label: "Cash / down payments collected", value: taka(data?.monthPaid) },
+        { label: "Partner receivables", value: taka(data?.monthReceivable) },
+      ],
+    },
     { label: "In stock", value: String(data?.stock ?? 0) + " pcs", to: "/inventory" },
     {
       label: "Legacy overdue kisti",
@@ -235,6 +266,19 @@ function Dashboard() {
               >
                 {s.value}
               </div>
+              {s.sub && (
+                <div className="mt-2 space-y-0.5">
+                  {s.sub.map((line) => (
+                    <div
+                      key={line.label}
+                      className="flex justify-between gap-2 text-xs text-muted-foreground"
+                    >
+                      <span>{t(line.label)}</span>
+                      <span className="tabular">{line.value}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </Card>
           </Link>
         ))}

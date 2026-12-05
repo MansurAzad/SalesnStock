@@ -18,8 +18,17 @@ import { useT } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { FilterDrawer } from "@/components/FilterDrawer";
@@ -40,6 +49,14 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { PAYMENT_METHODS, methodLabel } from "@/lib/payment-methods";
+import {
+  buildReturnSaleArgs,
+  effectivePartnerRefundMethod,
+  partnerRefundOwed,
+  settlementMethod,
+  settledCases,
+  type SettledCaseInfo,
+} from "@/lib/return-sale";
 import { downloadCsv } from "@/lib/csv";
 import { localDate, localDayEndIso, localDayStartIso } from "@/lib/date";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
@@ -194,6 +211,29 @@ function Sales() {
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // H-3 return dialog (migration 0047): a real dialog, not window.prompt,
+  // so a settled finance case can ask for partner-refund confirmation.
+  const [returnSale, setReturnSale] = useState<{
+    id: string;
+    invoice_no: string;
+    payment_method: string;
+  } | null>(null);
+  const [returnReason, setReturnReason] = useState("");
+  const [refundMethod, setRefundMethod] = useState("cash");
+  // Partner-refund confirmation — DEFAULT OFF. Only shown (and only
+  // meaningful) when the sale has a settled finance case.
+  const [partnerConfirmed, setPartnerConfirmed] = useState(false);
+  // The partner-refund method the user picked; "" means "none picked"
+  // (pass NULL — never the sale/customer-refund method). Defaults to the
+  // settlement method once the case loads, else stays "".
+  const [partnerMethod, setPartnerMethod] = useState("");
+  const [returnCases, setReturnCases] = useState<{
+    settled: SettledCaseInfo[];
+    owed: number;
+    settlementMethod: string | null;
+  } | null>(null);
+  const [returnCasesLoading, setReturnCasesLoading] = useState(false);
+  const [returning, setReturning] = useState(false);
   const { data: branches = [] } = useBranches();
 
   // Shared link reopens the same filters: URL -> local state.
@@ -350,29 +390,120 @@ function Sales() {
     // aggregates, so every money list goes stale — not just ["sales"].
     void invalidateMoneyQueries(qc);
   }
-  async function doReturn(id: string, inv: string, saleMethod: string) {
-    const reason = window.prompt(
-      `${t("Return the entire invoice")} ${inv} (${t("all items")})? ${t("Stock goes back and a refund is recorded. Reason:")}`,
-    );
-    if (!reason?.trim()) return;
-    const m = window.prompt(`Refund method (${PAYMENT_METHODS.join(", ")})`, saleMethod || "cash");
-    if (m === null) return;
-    const method = m.trim().toLowerCase();
-    if (!(PAYMENT_METHODS as readonly string[]).includes(method)) {
+  /**
+   * H-3 return flow (migration 0047). Opens the return dialog and loads
+   * the sale's finance cases: only a SETTLED case shows the
+   * partner-refund section. The amount owed back is what the partner
+   * actually paid (Σ ledger `received` rows), not the case amount, and
+   * the method picker defaults to the settlement method — never to the
+   * sale/customer-refund method. If the case cannot be loaded we abort
+   * instead of returning blind: a missed settled case would silently
+   * skip the confirmation step.
+   */
+  async function openReturnDialog(s: { id: string; invoice_no: string; payment_method: string }) {
+    setReturnSale(s);
+    setReturnReason("");
+    setRefundMethod(s.payment_method || "cash");
+    setPartnerConfirmed(false);
+    setPartnerMethod("");
+    setReturnCases(null);
+    setReturnCasesLoading(true);
+    try {
+      const { data: cases, error: casesError } = await supabase
+        .from("finance_cases")
+        .select("id,status,amount,partner_id,ref_no")
+        .eq("sale_id", s.id);
+      if (casesError) throw casesError;
+      const settled = settledCases(cases ?? []);
+      let owed = 0;
+      let method: string | null = null;
+      if (settled.length > 0) {
+        const { data: rows, error: ledgerError } = await supabase
+          .from("finance_partner_ledger")
+          .select("case_id,amount,method,created_at")
+          .in(
+            "case_id",
+            settled.map((c) => c.id),
+          )
+          .eq("kind", "received")
+          .order("created_at", { ascending: false });
+        if (ledgerError) throw ledgerError;
+        const received = rows ?? [];
+        owed = partnerRefundOwed(
+          settled.map((c) => c.id),
+          received,
+        );
+        method = settlementMethod(received);
+      }
+      setReturnCases({ settled, owed, settlementMethod: method });
+      setPartnerMethod(method ?? "");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not load the finance case");
+      setReturnSale(null);
+    } finally {
+      setReturnCasesLoading(false);
+    }
+  }
+  async function submitReturn() {
+    if (!returnSale) return;
+    if (!returnReason.trim()) {
+      toast.error(t("Reason is required"));
+      return;
+    }
+    if (!(PAYMENT_METHODS as readonly string[]).includes(refundMethod)) {
       toast.error("Unknown payment method");
       return;
     }
-    const { error } = await supabase.rpc("return_sale", {
-      _sale: id,
-      _reason: reason.trim(),
-      _method: method,
+    const hasSettledCase = (returnCases?.settled.length ?? 0) > 0;
+    const args = buildReturnSaleArgs({
+      saleId: returnSale.id,
+      reason: returnReason.trim(),
+      method: refundMethod,
+      hasSettledCase,
+      partnerConfirmed,
+      partnerMethod: partnerMethod || null,
     });
+    setReturning(true);
+    // The 5-arg overload: every parameter explicit, no server defaults.
+    const { error } = await supabase.rpc("return_sale", args);
+    setReturning(false);
     if (error) {
+      // An unknown partner method raises server-side and aborts the
+      // whole return — surface it plainly instead of hiding it.
       toast.error(error.message);
       return;
     }
-    toast.success("Sale returned");
-    qc.invalidateQueries();
+    const owed = returnCases?.owed ?? 0;
+    if (hasSettledCase && owed > 0 && partnerConfirmed) {
+      toast.success(
+        `${t("Sale returned")}. ${t("Partner refund recorded")}: ${taka(owed)} (${methodLabel(
+          effectivePartnerRefundMethod(
+            partnerMethod || null,
+            returnCases?.settlementMethod ?? null,
+          ),
+        )})`,
+      );
+    } else if (hasSettledCase && owed > 0) {
+      // Unconfirmed: the return still completed and the customer refund
+      // was still paid, but NO partner `paid` leg was written — the
+      // amount is still owed back to the partner (case note + audit log,
+      // visible on the Finance page).
+      toast.success(
+        `${t("Sale returned")}. ${t("Partner refund still owed")}: ${taka(owed)} — ${t(
+          "The partner refund was NOT recorded in the cash book.",
+        )} ${t("See the Finance page.")}`,
+      );
+    } else if (hasSettledCase) {
+      toast.success(
+        `${t("Sale returned")}. ${t("No settlement money was received, so no partner refund is owed.")}`,
+      );
+    } else {
+      toast.success(t("Sale returned"));
+    }
+    setReturnSale(null);
+    // H-1: a return also changes finance, customer dues and report
+    // aggregates, so every money list goes stale — not just ["sales"].
+    void invalidateMoneyQueries(qc);
   }
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
   const shown = data.filter((s) => {
@@ -953,7 +1084,7 @@ function Sales() {
                     {canReturn(s) && s.status !== "returned" && (
                       <button
                         className="ml-3 text-sm text-destructive"
-                        onClick={() => doReturn(s.id, s.invoice_no, s.payment_method)}
+                        onClick={() => void openReturnDialog(s)}
                       >
                         {t("Return all")}
                       </button>
@@ -1076,6 +1207,131 @@ function Sales() {
           </TableBody>
         </Table>
       </Card>
+      <Dialog
+        open={!!returnSale}
+        onOpenChange={(open) => {
+          if (!open) setReturnSale(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {t("Return sale")} {returnSale?.invoice_no}
+            </DialogTitle>
+            <DialogDescription>
+              {t("Return the entire invoice")} {returnSale?.invoice_no} ({t("all items")})?{" "}
+              {t("Stock goes back and a refund is recorded.")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <Label>{t("Reason")}</Label>
+              <Textarea value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label>{t("Refund method")}</Label>
+              <Select value={refundMethod} onValueChange={setRefundMethod}>
+                <SelectTrigger className="bg-card">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAYMENT_METHODS.map((m) => (
+                    <SelectItem key={m} value={m} className="capitalize">
+                      {methodLabel(m)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {returnCasesLoading && (
+              <p className="text-sm text-muted-foreground">{t("Loading partner case…")}</p>
+            )}
+            {!returnCasesLoading && returnCases && returnCases.settled.length > 0 && (
+              <div className="space-y-3 rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+                <div className="font-medium">{t("Partner refund")}</div>
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    "This sale was settled by a finance partner. The partner's money is only recorded as paid back when you confirm it was actually sent.",
+                  )}
+                </p>
+                <div className="flex justify-between gap-4 text-sm">
+                  <span className="text-muted-foreground">{t("Partner refund owed")}</span>
+                  <span className="tabular font-medium">{taka(returnCases.owed)}</span>
+                </div>
+                {returnCases.settled.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex justify-between gap-4 text-xs text-muted-foreground"
+                  >
+                    <span>
+                      {partners.find((p) => p.id === c.partner_id)?.name ?? c.partner_id}
+                      {c.ref_no ? ` · ${c.ref_no}` : ""}
+                    </span>
+                    <span className="tabular">{taka(c.amount)}</span>
+                  </div>
+                ))}
+                {returnCases.owed > 0 ? (
+                  <>
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        id="partner-refund-confirmed"
+                        checked={partnerConfirmed}
+                        onCheckedChange={(v) => setPartnerConfirmed(v === true)}
+                      />
+                      <Label
+                        htmlFor="partner-refund-confirmed"
+                        className="text-sm font-normal leading-snug"
+                      >
+                        {t("I confirm the partner money was actually sent back")}
+                      </Label>
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("Partner refund method")}</Label>
+                      <Select
+                        value={partnerMethod || "__settlement__"}
+                        onValueChange={(v) => setPartnerMethod(v === "__settlement__" ? "" : v)}
+                      >
+                        <SelectTrigger className="bg-card">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__settlement__">
+                            {t("Use settlement method")}
+                            {returnCases.settlementMethod
+                              ? ` (${methodLabel(returnCases.settlementMethod)})`
+                              : ""}
+                          </SelectItem>
+                          {PAYMENT_METHODS.map((m) => (
+                            <SelectItem key={m} value={m} className="capitalize">
+                              {methodLabel(m)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {t("No settlement money was received, so no partner refund is owed.")}
+                  </p>
+                )}
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setReturnSale(null)}>
+                {t("Cancel")}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={!returnReason.trim() || returnCasesLoading || returning}
+                onClick={() => void submitReturn()}
+              >
+                {returning ? t("Saving") : t("Return sale")}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

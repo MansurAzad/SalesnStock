@@ -2470,7 +2470,16 @@ export type Database = {
         Returns: number;
       };
       return_sale: {
-        Args: { _method: string; _reason: string; _sale: string };
+        Args: {
+          _method: string;
+          _reason: string;
+          _sale: string;
+          // 0047 (H-3): 5-arg overload — all five passed explicitly by
+          // sales.tsx. Optional here so the old 3-arg call shape stays
+          // valid; a single Args object cannot express two overloads.
+          _partner_refund_confirmed?: boolean;
+          _partner_refund_method?: string | null;
+        };
         Returns: undefined;
       };
       customer_dues: {
