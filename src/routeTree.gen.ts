@@ -35,6 +35,8 @@ import { Route as AuthenticatedSyncRouteImport } from './routes/_authenticated/s
 import { Route as AuthenticatedTransfersRouteImport } from './routes/_authenticated/transfers'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
 import { Route as ApiBossNightlyRouteImport } from './routes/api/boss-nightly'
+import { Route as ApiBossNightlyStatusRouteImport } from './routes/api/boss-nightly-status'
+import { Route as ApiBossNightlyTestRouteImport } from './routes/api/boss-nightly-test'
 import { Route as ApiDueRemindersRouteImport } from './routes/api/due-reminders'
 import { Route as ApiInsightsRouteImport } from './routes/api/insights'
 import { Route as AuthenticatedCustomersCustomerIdRouteImport } from './routes/_authenticated/customers_.$customerId'
@@ -173,6 +175,16 @@ const ApiBossNightlyRoute = ApiBossNightlyRouteImport.update({
   path: '/api/boss-nightly',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiBossNightlyStatusRoute = ApiBossNightlyStatusRouteImport.update({
+  id: '/api/boss-nightly-status',
+  path: '/api/boss-nightly-status',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBossNightlyTestRoute = ApiBossNightlyTestRouteImport.update({
+  id: '/api/boss-nightly-test',
+  path: '/api/boss-nightly-test',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiDueRemindersRoute = ApiDueRemindersRouteImport.update({
   id: '/api/due-reminders',
   path: '/api/due-reminders',
@@ -239,6 +251,8 @@ export interface FileRoutesByFullPath {
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
   '/api/boss-nightly': typeof ApiBossNightlyRoute
+  '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
+  '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
@@ -273,6 +287,8 @@ export interface FileRoutesByTo {
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
   '/api/boss-nightly': typeof ApiBossNightlyRoute
+  '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
+  '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
@@ -309,6 +325,8 @@ export interface FileRoutesById {
   '/_authenticated/transfers': typeof AuthenticatedTransfersRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
   '/api/boss-nightly': typeof ApiBossNightlyRoute
+  '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
+  '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/_authenticated/customers_/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
@@ -345,6 +363,8 @@ export interface FileRouteTypes {
     | '/transfers'
     | '/users'
     | '/api/boss-nightly'
+    | '/api/boss-nightly-status'
+    | '/api/boss-nightly-test'
     | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
@@ -379,6 +399,8 @@ export interface FileRouteTypes {
     | '/transfers'
     | '/users'
     | '/api/boss-nightly'
+    | '/api/boss-nightly-status'
+    | '/api/boss-nightly-test'
     | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
@@ -414,6 +436,8 @@ export interface FileRouteTypes {
     | '/_authenticated/transfers'
     | '/_authenticated/users'
     | '/api/boss-nightly'
+    | '/api/boss-nightly-status'
+    | '/api/boss-nightly-test'
     | '/api/due-reminders'
     | '/api/insights'
     | '/_authenticated/customers_/$customerId'
@@ -428,6 +452,8 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   ApiBossNightlyRoute: typeof ApiBossNightlyRoute
+  ApiBossNightlyStatusRoute: typeof ApiBossNightlyStatusRoute
+  ApiBossNightlyTestRoute: typeof ApiBossNightlyTestRoute
   ApiDueRemindersRoute: typeof ApiDueRemindersRoute
   ApiInsightsRoute: typeof ApiInsightsRoute
 }
@@ -616,6 +642,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiBossNightlyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/boss-nightly-status': {
+      id: '/api/boss-nightly-status'
+      path: '/api/boss-nightly-status'
+      fullPath: '/api/boss-nightly-status'
+      preLoaderRoute: typeof ApiBossNightlyStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/boss-nightly-test': {
+      id: '/api/boss-nightly-test'
+      path: '/api/boss-nightly-test'
+      fullPath: '/api/boss-nightly-test'
+      preLoaderRoute: typeof ApiBossNightlyTestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/due-reminders': {
       id: '/api/due-reminders'
       path: '/api/due-reminders'
@@ -738,6 +778,8 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   ApiBossNightlyRoute: ApiBossNightlyRoute,
+  ApiBossNightlyStatusRoute: ApiBossNightlyStatusRoute,
+  ApiBossNightlyTestRoute: ApiBossNightlyTestRoute,
   ApiDueRemindersRoute: ApiDueRemindersRoute,
   ApiInsightsRoute: ApiInsightsRoute,
 }

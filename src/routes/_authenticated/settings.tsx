@@ -3,8 +3,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { DatabaseBackup, Download, RotateCcw, Trash2, Upload } from "lucide-react";
+import { Check, DatabaseBackup, Download, RotateCcw, Send, Trash2, Upload, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { nightlyDeliveryErrorHttpStatus, nightlyDeliveryErrorText } from "@/lib/boss-nightly";
 import { PageHeader } from "@/components/BranchPicker";
 import { useMe, useSettings } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
@@ -59,6 +60,149 @@ const fields = [
   ["phone", "Phone"],
   ["address", "Address"],
 ] as const;
+
+/** Readiness of one nightly channel, from GET /api/boss-nightly-status (booleans only). */
+type NightlyChannelStatus = {
+  enabled: boolean;
+  addressSet?: boolean;
+  chatIdSet?: boolean;
+  serverConfigured: boolean;
+  ready: boolean;
+};
+
+type NightlyStatus = {
+  configuredTime: string;
+  cronSchedule: string;
+  scheduleMatches: boolean;
+  email: NightlyChannelStatus;
+  telegram: NightlyChannelStatus;
+  anyChannelReady: boolean;
+};
+
+type NightlyChannelResult =
+  | { success: true; providerMessageId: string | null }
+  | {
+      success: false;
+      retryable: boolean;
+      errorCode: string;
+    };
+
+type NightlyTestReport = {
+  date: string;
+  branches: number;
+  sent: number;
+  failed: number;
+  skipped?: string;
+  results: {
+    branchId: string;
+    branchName: string;
+    telegram: NightlyChannelResult | "disabled";
+    email: NightlyChannelResult | "disabled";
+  }[];
+};
+
+type NightlyLastTest = {
+  at: string;
+  date: string;
+  branches: number;
+  sent: number;
+  failed: number;
+  skipped?: string | null;
+};
+
+const NIGHTLY_LAST_TEST_KEY = "nightly-last-test";
+
+function loadNightlyLastTest(): NightlyLastTest | null {
+  try {
+    const raw = localStorage.getItem(NIGHTLY_LAST_TEST_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as NightlyLastTest;
+    if (!parsed || typeof parsed.at !== "string") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** One readiness row in the nightly status panel (green tick / red cross). */
+function NightlyStatusRow({
+  label,
+  ready,
+  detail,
+}: {
+  label: string;
+  ready: boolean;
+  detail: string;
+}) {
+  return (
+    <div className="flex items-start gap-2 text-sm">
+      {ready ? (
+        <Check className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
+      ) : (
+        <X className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+      )}
+      <div className="min-w-0">
+        <span className="font-medium">{label}</span>
+        <span className="text-muted-foreground"> — {detail}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Ready / not-ready for one channel, with the plain-words reason when not ready. */
+function nightlyChannelDetail(
+  channel: NightlyChannelStatus,
+  missingDestination: string,
+  missingServer: string,
+  t: (s: string) => string,
+): { ready: boolean; detail: string } {
+  if (!channel.enabled) return { ready: false, detail: t("Switch is off") };
+  const destinationSet = channel.addressSet ?? channel.chatIdSet ?? false;
+  if (!destinationSet) return { ready: false, detail: t(missingDestination) };
+  if (!channel.serverConfigured) return { ready: false, detail: t(missingServer) };
+  return { ready: true, detail: t("Ready") };
+}
+
+/** One channel's outcome inside a test result: sent, off, or the failure reason. */
+function NightlyChannelResultLine({
+  label,
+  channel,
+  t,
+}: {
+  label: string;
+  channel: NightlyChannelResult | "disabled";
+  t: (s: string) => string;
+}) {
+  if (channel === "disabled") {
+    return (
+      <div className="flex items-start gap-2 text-sm text-muted-foreground">
+        <span className="font-medium">{label}</span>
+        <span>— {t("Off")}</span>
+      </div>
+    );
+  }
+  if (channel.success) {
+    return (
+      <div className="flex items-start gap-2 text-sm">
+        <Check className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
+        <span>
+          <span className="font-medium">{label}</span> — {t("Sent")}
+        </span>
+      </div>
+    );
+  }
+  const httpStatus = nightlyDeliveryErrorHttpStatus(channel.errorCode);
+  return (
+    <div className="flex items-start gap-2 text-sm">
+      <X className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+      <span>
+        <span className="font-medium">{label}</span> —{" "}
+        {t(nightlyDeliveryErrorText(channel.errorCode))}
+        {httpStatus !== null ? ` (HTTP ${httpStatus})` : ""}
+      </span>
+    </div>
+  );
+}
 
 function SettingsPage() {
   const { t } = useT();
@@ -135,18 +279,24 @@ function SettingsPage() {
     qc.invalidateQueries({ queryKey: ["settings"] });
   }
 
-  async function saveNightly() {
+  /**
+   * Save the nightly form. Returns false when validation or the save
+   * itself fails (the error is already toasted). The test-send button
+   * calls this first with `silentSuccess` so the settings it tests are
+   * exactly the settings on screen — an unsaved change is never tested.
+   */
+  async function saveNightly(silentSuccess = false): Promise<boolean> {
     if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(nightlyTime.trim())) {
       toast.error(t("Send time must be HH:MM, for example 22:00"));
-      return;
+      return false;
     }
     if (nightlyEmailEnabled && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nightlyEmail.trim())) {
       toast.error(t("Enter a valid email address for the nightly summary"));
-      return;
+      return false;
     }
     if (nightlyTelegramEnabled && !nightlyTelegramChatId.trim()) {
       toast.error(t("Enter the Telegram chat id for the nightly summary"));
-      return;
+      return false;
     }
     const { error } = await supabase
       .from("app_settings")
@@ -161,13 +311,85 @@ function SettingsPage() {
       .eq("id", 1);
     if (error) {
       toast.error(error.message);
-      return;
+      return false;
     }
-    toast.success(t("Nightly summary settings saved"));
+    if (!silentSuccess) toast.success(t("Nightly summary settings saved"));
     qc.invalidateQueries({ queryKey: ["settings"] });
+    qc.invalidateQueries({ queryKey: ["nightly-status"] });
+    return true;
   }
 
   const canEdit = !!me?.canWriteHq;
+  // The nightly summary is Super Admin only: dealer_admin and other HQ
+  // roles never see the card, and the status/test endpoints enforce the
+  // same gate server-side.
+  const isSuperAdmin = (me?.roles ?? []).includes("super_admin");
+
+  // Delivery readiness, from the server (booleans only — no secrets).
+  // Refreshed after every save and every test send.
+  const {
+    data: nightlyStatus,
+    isLoading: nightlyStatusLoading,
+    isError: nightlyStatusError,
+  } = useQuery({
+    queryKey: ["nightly-status"],
+    enabled: isSuperAdmin,
+    queryFn: async (): Promise<NightlyStatus> => {
+      const { data: s } = await supabase.auth.getSession();
+      const res = await fetch("/api/boss-nightly-status", {
+        headers: { Authorization: `Bearer ${s.session?.access_token ?? ""}` },
+      });
+      if (!res.ok) throw new Error("Could not check delivery status");
+      return (await res.json()) as NightlyStatus;
+    },
+  });
+
+  const [testingNightly, setTestingNightly] = useState(false);
+  const [nightlyTestResult, setNightlyTestResult] = useState<NightlyTestReport | null>(null);
+  const [nightlyLastTest, setNightlyLastTest] = useState<NightlyLastTest | null>(null);
+  useEffect(() => {
+    setNightlyLastTest(loadNightlyLastTest());
+  }, []);
+
+  /** Save the form first, then send today's summary through the enabled channels. */
+  async function testNightly() {
+    if (testingNightly) return;
+    setTestingNightly(true);
+    try {
+      const saved = await saveNightly(true);
+      if (!saved) return;
+      const { data: s } = await supabase.auth.getSession();
+      const res = await fetch("/api/boss-nightly-test", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${s.session?.access_token ?? ""}` },
+      });
+      if (!res.ok) {
+        toast.error(t("Test send failed. Please try again."));
+        return;
+      }
+      const report = (await res.json()) as NightlyTestReport;
+      setNightlyTestResult(report);
+      const last: NightlyLastTest = {
+        at: new Date().toISOString(),
+        date: report.date,
+        branches: report.branches,
+        sent: report.sent,
+        failed: report.failed,
+        skipped: report.skipped ?? null,
+      };
+      setNightlyLastTest(last);
+      try {
+        localStorage.setItem(NIGHTLY_LAST_TEST_KEY, JSON.stringify(last));
+      } catch {
+        // Private mode / full storage: the on-screen result still shows.
+      }
+      qc.invalidateQueries({ queryKey: ["nightly-status"] });
+    } catch {
+      toast.error(t("Test send failed. Please try again."));
+    } finally {
+      setTestingNightly(false);
+    }
+  }
   const [backupLabel, setBackupLabel] = useState("Application data backup");
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [pendingUpload, setPendingUpload] = useState<Record<string, unknown> | null>(null);
@@ -403,74 +625,187 @@ function SettingsPage() {
               <Button onClick={() => void saveStaffAccess()}>Save staff access</Button>
             </Card>
 
-            <Card className="space-y-5 p-6">
-              <div>
-                <h2 className="font-semibold">{t("Nightly summary")}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t(
-                    "Every night each branch's daily summary is rendered as an image at the time below and sent through the channels you enable. The boss can also download the image in the app with no setup.",
+            {isSuperAdmin && (
+              <Card className="space-y-5 p-6">
+                <div>
+                  <h2 className="font-semibold">{t("Nightly summary")}</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {t(
+                      "Every night each branch's daily summary is rendered as an image at the time below and sent through the channels you enable. The boss can also download the image in the app with no setup.",
+                    )}
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="nightly-time">{t("Send time (Dhaka)")}</Label>
+                  <Input
+                    id="nightly-time"
+                    type="time"
+                    value={nightlyTime}
+                    onChange={(e) => setNightlyTime(e.target.value)}
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    {t(
+                      "If you change the send time, the scheduled job in vercel.json must move to the same time (UTC = Dhaka time minus 6 hours) and be redeployed.",
+                    )}
+                  </p>
+                </div>
+                <div className="space-y-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex-1 space-y-1">
+                      <Label htmlFor="nightly-email">{t("Send by email")}</Label>
+                      <Input
+                        id="nightly-email"
+                        type="email"
+                        placeholder="boss@example.com"
+                        value={nightlyEmail}
+                        onChange={(e) => setNightlyEmail(e.target.value)}
+                      />
+                    </div>
+                    <Switch
+                      id="nightly-email-enabled"
+                      checked={nightlyEmailEnabled}
+                      onCheckedChange={setNightlyEmailEnabled}
+                      aria-label="Send by email"
+                    />
+                  </div>
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex-1 space-y-1">
+                      <Label htmlFor="nightly-telegram-chat-id">{t("Send by Telegram")}</Label>
+                      <Input
+                        id="nightly-telegram-chat-id"
+                        inputMode="numeric"
+                        placeholder="123456789"
+                        value={nightlyTelegramChatId}
+                        onChange={(e) => setNightlyTelegramChatId(e.target.value)}
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        {t(
+                          "The Telegram bot token is set on the server (TELEGRAM_BOT_TOKEN), not here. Message the bot once, then paste your chat id above.",
+                        )}
+                      </p>
+                    </div>
+                    <Switch
+                      id="nightly-telegram-enabled"
+                      checked={nightlyTelegramEnabled}
+                      onCheckedChange={setNightlyTelegramEnabled}
+                      aria-label="Send by Telegram"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3 rounded-md border p-4">
+                  <h3 className="font-semibold">{t("Delivery status")}</h3>
+                  {nightlyStatusLoading && (
+                    <p className="text-sm text-muted-foreground">
+                      {t("Checking delivery status…")}
+                    </p>
                   )}
-                </p>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="nightly-time">{t("Send time (Dhaka)")}</Label>
-                <Input
-                  id="nightly-time"
-                  type="time"
-                  value={nightlyTime}
-                  onChange={(e) => setNightlyTime(e.target.value)}
-                />
+                  {nightlyStatusError && (
+                    <p className="text-sm text-destructive">
+                      {t("Could not check delivery status. Save the settings and try again.")}
+                    </p>
+                  )}
+                  {nightlyStatus && (
+                    <>
+                      <NightlyStatusRow
+                        label={t("Send by email")}
+                        {...nightlyChannelDetail(
+                          nightlyStatus.email,
+                          "No email address saved",
+                          "Email sending is not set up on the server",
+                          t,
+                        )}
+                      />
+                      <NightlyStatusRow
+                        label={t("Send by Telegram")}
+                        {...nightlyChannelDetail(
+                          nightlyStatus.telegram,
+                          "No Telegram chat id saved",
+                          "Telegram bot is not set up on the server",
+                          t,
+                        )}
+                      />
+                      <NightlyStatusRow
+                        label={t("Schedule")}
+                        ready={nightlyStatus.scheduleMatches}
+                        detail={
+                          nightlyStatus.scheduleMatches
+                            ? t("Send time matches the scheduled job")
+                            : t(
+                                "Send time does not match the scheduled job. Move the cron entry in vercel.json to the UTC equivalent of the send time (Dhaka minus 6 hours) and redeploy, or set the time back to the scheduled time.",
+                              )
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {t("Send time")} {nightlyStatus.configuredTime} · {t("Scheduled job")}{" "}
+                        {nightlyStatus.cronSchedule}
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Button onClick={() => void saveNightly()}>{t("Save nightly settings")}</Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => void testNightly()}
+                    disabled={testingNightly}
+                  >
+                    <Send className="mr-2 h-4 w-4" />
+                    {testingNightly ? t("Sending test…") : t("Send test now")}
+                  </Button>
+                </div>
                 <p className="text-sm text-muted-foreground">
                   {t(
-                    "If you change the send time, the scheduled job in vercel.json must move to the same time (UTC = Dhaka time minus 6 hours) and be redeployed.",
+                    "Test send saves the settings above first, then sends today's summary now through the enabled channels.",
                   )}
                 </p>
-              </div>
-              <div className="space-y-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1 space-y-1">
-                    <Label htmlFor="nightly-email">{t("Send by email")}</Label>
-                    <Input
-                      id="nightly-email"
-                      type="email"
-                      placeholder="boss@example.com"
-                      value={nightlyEmail}
-                      onChange={(e) => setNightlyEmail(e.target.value)}
-                    />
+
+                {nightlyTestResult && (
+                  <div className="space-y-3 rounded-md border p-4">
+                    <h3 className="font-semibold">
+                      {t("Test result")} — {nightlyTestResult.date}
+                    </h3>
+                    {nightlyTestResult.skipped === "no_channels_enabled" ? (
+                      <p className="text-sm text-muted-foreground">
+                        {t("Nothing to send — enable email or Telegram first.")}
+                      </p>
+                    ) : (
+                      <>
+                        <p className="text-sm">
+                          {t("Sent")}: {nightlyTestResult.sent} · {t("Failed")}:{" "}
+                          {nightlyTestResult.failed} · {t("Branches")}: {nightlyTestResult.branches}
+                        </p>
+                        {nightlyTestResult.results.map((r) => (
+                          <div
+                            key={r.branchId}
+                            className="space-y-1 border-t pt-2 first:border-t-0 first:pt-0"
+                          >
+                            <p className="text-sm font-medium">{r.branchName}</p>
+                            <NightlyChannelResultLine
+                              label={t("Send by email")}
+                              channel={r.email}
+                              t={t}
+                            />
+                            <NightlyChannelResultLine
+                              label={t("Send by Telegram")}
+                              channel={r.telegram}
+                              t={t}
+                            />
+                          </div>
+                        ))}
+                      </>
+                    )}
                   </div>
-                  <Switch
-                    id="nightly-email-enabled"
-                    checked={nightlyEmailEnabled}
-                    onCheckedChange={setNightlyEmailEnabled}
-                    aria-label="Send by email"
-                  />
-                </div>
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1 space-y-1">
-                    <Label htmlFor="nightly-telegram-chat-id">{t("Send by Telegram")}</Label>
-                    <Input
-                      id="nightly-telegram-chat-id"
-                      inputMode="numeric"
-                      placeholder="123456789"
-                      value={nightlyTelegramChatId}
-                      onChange={(e) => setNightlyTelegramChatId(e.target.value)}
-                    />
-                    <p className="text-sm text-muted-foreground">
-                      {t(
-                        "The Telegram bot token is set on the server (TELEGRAM_BOT_TOKEN), not here. Message the bot once, then paste your chat id above.",
-                      )}
-                    </p>
-                  </div>
-                  <Switch
-                    id="nightly-telegram-enabled"
-                    checked={nightlyTelegramEnabled}
-                    onCheckedChange={setNightlyTelegramEnabled}
-                    aria-label="Send by Telegram"
-                  />
-                </div>
-              </div>
-              <Button onClick={() => void saveNightly()}>{t("Save nightly settings")}</Button>
-            </Card>
+                )}
+
+                <p className="text-sm text-muted-foreground">
+                  {nightlyLastTest
+                    ? `${t("Last test:")} ${new Date(nightlyLastTest.at).toLocaleString()} — ${t("Sent")}: ${nightlyLastTest.sent}, ${t("Failed")}: ${nightlyLastTest.failed}`
+                    : t("No test sent yet")}
+                </p>
+              </Card>
+            )}
 
             <Card className="space-y-5 p-6">
               <div className="flex items-start gap-3">

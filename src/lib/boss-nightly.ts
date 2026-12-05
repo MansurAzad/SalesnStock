@@ -311,6 +311,68 @@ export function utcCronForDhakaTime(time: string): { minute: number; hour: numbe
 }
 
 /**
+ * The cron schedule for the nightly job, as written in vercel.json
+ * (`0 16 * * *` = 16:00 UTC = 22:00 Dhaka, the default send time).
+ * Keep this in step with vercel.json: if the schedule moves, update both
+ * — the status endpoint compares the configured send time against this
+ * value and reports a mismatch instead of sending at the wrong hour.
+ */
+export const NIGHTLY_CRON_SCHEDULE = "0 16 * * *";
+
+/**
+ * True when a "minute hour * * *" cron schedule fires at the UTC instant
+ * of the given Dhaka "HH:MM" time. Used by the status endpoint so the
+ * boss can see, in Settings, whether the configured send time still
+ * matches the deployed schedule.
+ */
+export function cronScheduleMatchesDhakaTime(schedule: string, time: string): boolean {
+  const parts = schedule.trim().split(/\s+/);
+  if (parts.length !== 5) return false;
+  const [minute, hour] = parts;
+  const target = utcCronForDhakaTime(time);
+  if (!target) return false;
+  return Number(minute) === target.minute && Number(hour) === target.hour;
+}
+
+/**
+ * Plain-words explanation of a delivery failure code (from
+ * `boss-nightly.server.ts`), for the Settings test result. The returned
+ * string is a static i18n key — the UI passes it through `t()`. For HTTP
+ * failures the status code is not part of the key; the UI appends it from
+ * `nightlyDeliveryErrorHttpStatus` so the Bangla translation still matches.
+ */
+export function nightlyDeliveryErrorText(errorCode: string): string {
+  if (errorCode === "telegram_not_configured") {
+    return "Telegram bot token is missing on the server";
+  }
+  if (errorCode === "telegram_no_chat_id") {
+    return "Telegram chat id is missing";
+  }
+  if (errorCode === "email_not_configured") {
+    return "Email sending is not set up on the server";
+  }
+  if (errorCode === "email_no_recipient") {
+    return "No email address saved";
+  }
+  const http = /^(telegram|resend)_http_(\d+)$/.exec(errorCode);
+  if (http) {
+    return http[1] === "telegram" ? "Telegram returned an error" : "Email returned an error";
+  }
+  if (errorCode.endsWith("_network_error")) {
+    return errorCode.startsWith("telegram")
+      ? "Could not reach Telegram — check the connection and try again"
+      : "Could not reach the email service — check the connection and try again";
+  }
+  return "Delivery failed";
+}
+
+/** HTTP status carried by a `telegram_http_NNN` / `resend_http_NNN` error code, else null. */
+export function nightlyDeliveryErrorHttpStatus(errorCode: string): number | null {
+  const http = /^(?:telegram|resend)_http_(\d+)$/.exec(errorCode);
+  return http ? Number(http[1]) : null;
+}
+
+/**
  * True when the cron run's UTC time is within `toleranceMinutes` of the
  * configured Dhaka send time. The nightly route skips (without failing) when
  * the vercel.json schedule and the settings time have drifted apart, so the
