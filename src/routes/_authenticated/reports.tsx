@@ -35,6 +35,7 @@ import { localDate } from "@/lib/date";
 import { methodLabel, isMfs } from "@/lib/payment-methods";
 import { EXPENSE_HEADS } from "@/lib/expense-heads";
 import { matchesImei } from "@/lib/imei";
+import { netSalesBreakdown } from "@/lib/sales-breakdown";
 
 export const Route = createFileRoute("/_authenticated/reports")({
   head: () => ({
@@ -409,8 +410,13 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
       };
     }),
   );
-  const total = activeSales.reduce((a, s) => a + Number(s.total), 0);
-  const paid = activeSales.reduce((a, s) => a + Number(s.paid), 0);
+  // H-6: the headline total INCLUDES partner receivables (Σ total),
+  // but the cash book only ever saw Σ paid — so the summary labels the
+  // total as such and splits it into collected vs partner-receivable.
+  // Returned sales are already excluded via activeSales.
+  const breakdown = netSalesBreakdown(activeSales);
+  const total = breakdown.total;
+  const paid = breakdown.paid;
   // sale.total is the authoritative revenue (the server stores the effective
   // price after discount), so profit must be revenue minus cost — deriving it
   // from the per-item price and subtracting the discount again double-counts.
@@ -435,9 +441,10 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
         items={[
           ["Invoices", activeSales.length],
           ["Units sold", rows.length],
-          ["Net sales", taka(total)],
+          [t("Net sales (incl. partner receivables)"), taka(total)],
           ["Gross profit", taka(profit)],
-          ["Collected", taka(paid)],
+          [t("Cash / down payments collected"), taka(paid)],
+          [t("Partner receivables"), taka(breakdown.receivable)],
           ["Discounts", taka(activeSales.reduce((a, s) => a + Number(s.discount), 0))],
           ["Cash sales", activeSales.filter((s) => s.sale_type === "cash").length],
           ["Kisti sales", activeSales.filter((s) => s.sale_type !== "cash").length],
