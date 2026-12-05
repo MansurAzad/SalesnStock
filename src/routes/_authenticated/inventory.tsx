@@ -27,6 +27,7 @@ import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Dialog,
   DialogContent,
@@ -140,6 +141,7 @@ function Inventory() {
   const [filtersOpen, setFiltersOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const { data: branches = [] } = useBranches();
   const { data: products = [] } = useProducts();
   const brandOptions = useMemo(
@@ -435,6 +437,79 @@ function Inventory() {
     qc.invalidateQueries({ queryKey: ["inventory"] });
   }
 
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Brand</Label>
+        <Select value={brandFilter} onValueChange={setBrandFilter}>
+          <SelectTrigger className="w-40 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All brands</SelectItem>
+            {brandOptions.map((b) => (
+              <SelectItem key={b} value={b}>
+                {b}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Min price ৳</Label>
+        <Input
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={minPrice}
+          onChange={(e) => setMinPrice(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Max price ৳</Label>
+        <Input
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={maxPrice}
+          onChange={(e) => setMaxPrice(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Min cost ৳</Label>
+        <Input
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={minCost}
+          onChange={(e) => setMinCost(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Max cost ৳</Label>
+        <Input
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={maxCost}
+          onChange={(e) => setMaxCost(e.target.value)}
+        />
+      </div>
+      <label className="flex cursor-pointer items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={lowStockOnly}
+          onChange={(e) => setLowStockOnly(e.target.checked)}
+          className="h-4 w-4 accent-primary"
+        />
+        Low stock only
+      </label>
+    </div>
+  );
+
   return (
     <div>
       <PageHeader title={t("Inventory")}>
@@ -497,7 +572,7 @@ function Inventory() {
           <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <CollapsibleTrigger asChild>
-                <Button variant="outline" size="sm">
+                <Button variant="outline" size="sm" className="hidden md:inline-flex">
                   <Filter className="mr-1 h-4 w-4" />
                   {t("Filters")}
                   {filtersActive > 0 && (
@@ -510,6 +585,15 @@ function Inventory() {
                   />
                 </Button>
               </CollapsibleTrigger>
+              <FilterDrawer
+                open={drawerOpen}
+                onOpenChange={setDrawerOpen}
+                title={t("Filters")}
+                activeFilterCount={filtersActive}
+                onClearAll={clearItemFilters}
+              >
+                {renderFilterControls()}
+              </FilterDrawer>
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <Button
                   variant="outline"
@@ -526,75 +610,7 @@ function Inventory() {
                 )}
               </div>
             </div>
-            <CollapsibleContent>
-              <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Brand</Label>
-                  <Select value={brandFilter} onValueChange={setBrandFilter}>
-                    <SelectTrigger className="w-40 bg-card">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="any">All brands</SelectItem>
-                      {brandOptions.map((b) => (
-                        <SelectItem key={b} value={b}>
-                          {b}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Min price ৳</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    className="w-32 bg-card"
-                    value={minPrice}
-                    onChange={(e) => setMinPrice(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Max price ৳</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    className="w-32 bg-card"
-                    value={maxPrice}
-                    onChange={(e) => setMaxPrice(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Min cost ৳</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    className="w-32 bg-card"
-                    value={minCost}
-                    onChange={(e) => setMinCost(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Max cost ৳</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    className="w-32 bg-card"
-                    value={maxCost}
-                    onChange={(e) => setMaxCost(e.target.value)}
-                  />
-                </div>
-                <label className="flex cursor-pointer items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={lowStockOnly}
-                    onChange={(e) => setLowStockOnly(e.target.checked)}
-                    className="h-4 w-4 accent-primary"
-                  />
-                  Low stock only
-                </label>
-              </div>
-            </CollapsibleContent>
+            <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
           </Collapsible>
           {itemChips.length > 0 && (
             <div className="mb-3">

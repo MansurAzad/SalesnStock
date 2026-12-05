@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Select,
   SelectContent,
@@ -187,6 +188,7 @@ function Sales() {
   const [filtersOpen, setFiltersOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const { data: branches = [] } = useBranches();
 
   // Shared link reopens the same filters: URL -> local state.
@@ -533,6 +535,209 @@ function Sales() {
       else next.add(id);
       return next;
     });
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Search</Label>
+        <Input
+          className="w-64 bg-card"
+          placeholder="Search invoice, customer, phone, model or IMEI"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          ref={searchInputRef}
+        />
+      </div>
+      <ScanButton
+        label={t("Scan IMEI")}
+        onScan={(code) => {
+          setSearch(code);
+          setPreset("all");
+          setTypeFilter("any");
+          setStatusFilter("any");
+        }}
+      />
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Sale type</Label>
+        <Select value={typeFilter} onValueChange={setTypeFilter}>
+          <SelectTrigger className="w-40 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All sale types</SelectItem>
+            <SelectItem value="cash">Cash</SelectItem>
+            <SelectItem value="installment">Installment</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Status</Label>
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="w-40 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All statuses</SelectItem>
+            <SelectItem value="completed">Completed</SelectItem>
+            <SelectItem value="returned">Returned</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Payment method</Label>
+        <Select value={methodFilter} onValueChange={setMethodFilter}>
+          <SelectTrigger className="w-40 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All methods</SelectItem>
+            {PAYMENT_METHODS.map((m) => (
+              <SelectItem key={m} value={m} className="capitalize">
+                {methodLabel(m)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Partner</Label>
+        <Select value={partnerFilter} onValueChange={setPartnerFilter}>
+          <SelectTrigger className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All partners</SelectItem>
+            <SelectItem value="direct">Direct (no partner)</SelectItem>
+            {partners.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Date range</Label>
+        <Select
+          value={preset}
+          onValueChange={(v) => {
+            if (isDatePreset(v)) setPreset(v);
+          }}
+        >
+          <SelectTrigger className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="today">Today</SelectItem>
+            <SelectItem value="yesterday">Yesterday</SelectItem>
+            <SelectItem value="week">This week</SelectItem>
+            <SelectItem value="month">This month</SelectItem>
+            <SelectItem value="30">Last 30 days</SelectItem>
+            <SelectItem value="custom">Custom range</SelectItem>
+            <SelectItem value="all">All time</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      {preset === "custom" && (
+        <>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">From</Label>
+            <Input
+              type="date"
+              className="w-40 bg-card"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">To</Label>
+            <Input
+              type="date"
+              className="w-40 bg-card"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </div>
+        </>
+      )}
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Customer phone</Label>
+        <Input
+          className="w-40 bg-card"
+          placeholder="01XXXXXXXXX"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Min total ৳</Label>
+        <Input
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={minAmt}
+          onChange={(e) => setMinAmt(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Max total ৳</Label>
+        <Input
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={maxAmt}
+          onChange={(e) => setMaxAmt(e.target.value)}
+        />
+      </div>
+      <div className="w-full space-y-1 border-t pt-3">
+        <Label className="text-xs text-muted-foreground">Saved filters</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            className="w-48 bg-card"
+            placeholder="Name this filter set"
+            value={savedName}
+            onChange={(e) => setSavedName(e.target.value)}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={saveCurrentFilter}
+            disabled={!savedName.trim()}
+          >
+            Save
+          </Button>
+          {savedFilters.map((sf) => (
+            <span
+              key={sf.id}
+              className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs"
+            >
+              <button
+                type="button"
+                className="hover:underline"
+                onClick={() => applyFilters(sf.filters)}
+              >
+                {sf.name}
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete saved filter ${sf.name}`}
+                className="text-muted-foreground hover:text-destructive"
+                onClick={() => {
+                  deleteSavedFilter("sales", sf.id);
+                  setSavedTick((n) => n + 1);
+                }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div>
       <PageHeader title={t("Sales")}>
@@ -541,7 +746,7 @@ function Sales() {
       <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <CollapsibleTrigger asChild>
-            <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" className="hidden md:inline-flex">
               <Filter className="mr-1 h-4 w-4" />
               {t("Filters")}
               {filtersActive > 0 && (
@@ -554,6 +759,15 @@ function Sales() {
               />
             </Button>
           </CollapsibleTrigger>
+          <FilterDrawer
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            title={t("Filters")}
+            activeFilterCount={filtersActive}
+            onClearAll={clearAll}
+          >
+            {renderFilterControls()}
+          </FilterDrawer>
           <span className="text-sm text-muted-foreground">
             {shown.length} of {data.length} {t("sales")}
           </span>
@@ -579,205 +793,7 @@ function Sales() {
             )}
           </div>
         </div>
-        <CollapsibleContent>
-          <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Search</Label>
-              <Input
-                className="w-64 bg-card"
-                placeholder="Search invoice, customer, phone, model or IMEI"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                ref={searchInputRef}
-              />
-            </div>
-            <ScanButton
-              label={t("Scan IMEI")}
-              onScan={(code) => {
-                setSearch(code);
-                setPreset("all");
-                setTypeFilter("any");
-                setStatusFilter("any");
-              }}
-            />
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Sale type</Label>
-              <Select value={typeFilter} onValueChange={setTypeFilter}>
-                <SelectTrigger className="w-40 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All sale types</SelectItem>
-                  <SelectItem value="cash">Cash</SelectItem>
-                  <SelectItem value="installment">Installment</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Status</Label>
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-40 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All statuses</SelectItem>
-                  <SelectItem value="completed">Completed</SelectItem>
-                  <SelectItem value="returned">Returned</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Payment method</Label>
-              <Select value={methodFilter} onValueChange={setMethodFilter}>
-                <SelectTrigger className="w-40 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All methods</SelectItem>
-                  {PAYMENT_METHODS.map((m) => (
-                    <SelectItem key={m} value={m} className="capitalize">
-                      {methodLabel(m)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Partner</Label>
-              <Select value={partnerFilter} onValueChange={setPartnerFilter}>
-                <SelectTrigger className="w-44 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All partners</SelectItem>
-                  <SelectItem value="direct">Direct (no partner)</SelectItem>
-                  {partners.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Date range</Label>
-              <Select
-                value={preset}
-                onValueChange={(v) => {
-                  if (isDatePreset(v)) setPreset(v);
-                }}
-              >
-                <SelectTrigger className="w-44 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="today">Today</SelectItem>
-                  <SelectItem value="yesterday">Yesterday</SelectItem>
-                  <SelectItem value="week">This week</SelectItem>
-                  <SelectItem value="month">This month</SelectItem>
-                  <SelectItem value="30">Last 30 days</SelectItem>
-                  <SelectItem value="custom">Custom range</SelectItem>
-                  <SelectItem value="all">All time</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {preset === "custom" && (
-              <>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">From</Label>
-                  <Input
-                    type="date"
-                    className="w-40 bg-card"
-                    value={from}
-                    onChange={(e) => setFrom(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">To</Label>
-                  <Input
-                    type="date"
-                    className="w-40 bg-card"
-                    value={to}
-                    onChange={(e) => setTo(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Customer phone</Label>
-              <Input
-                className="w-40 bg-card"
-                placeholder="01XXXXXXXXX"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Min total ৳</Label>
-              <Input
-                type="number"
-                min="0"
-                className="w-32 bg-card"
-                value={minAmt}
-                onChange={(e) => setMinAmt(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Max total ৳</Label>
-              <Input
-                type="number"
-                min="0"
-                className="w-32 bg-card"
-                value={maxAmt}
-                onChange={(e) => setMaxAmt(e.target.value)}
-              />
-            </div>
-            <div className="w-full space-y-1 border-t pt-3">
-              <Label className="text-xs text-muted-foreground">Saved filters</Label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  className="w-48 bg-card"
-                  placeholder="Name this filter set"
-                  value={savedName}
-                  onChange={(e) => setSavedName(e.target.value)}
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={saveCurrentFilter}
-                  disabled={!savedName.trim()}
-                >
-                  Save
-                </Button>
-                {savedFilters.map((sf) => (
-                  <span
-                    key={sf.id}
-                    className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs"
-                  >
-                    <button
-                      type="button"
-                      className="hover:underline"
-                      onClick={() => applyFilters(sf.filters)}
-                    >
-                      {sf.name}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete saved filter ${sf.name}`}
-                      className="text-muted-foreground hover:text-destructive"
-                      onClick={() => {
-                        deleteSavedFilter("sales", sf.id);
-                        setSavedTick((n) => n + 1);
-                      }}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </CollapsibleContent>
+        <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
       </Collapsible>
       {chips.length > 0 && (
         <div className="mb-3">

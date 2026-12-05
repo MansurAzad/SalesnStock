@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Dialog,
   DialogContent,
@@ -86,6 +87,7 @@ function Transfers() {
   const [filtersOpen, setFiltersOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
 
   // Shared link reopens the same filters: URL -> local state.
@@ -236,6 +238,87 @@ function Transfers() {
       return next;
     });
 
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Search</Label>
+        <Input
+          className="w-64 bg-card"
+          placeholder="Search transfer number or branch"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">From branch</Label>
+        <Select value={fromBranch} onValueChange={setFromBranch}>
+          <SelectTrigger className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All branches</SelectItem>
+            {branches.map((b) => (
+              <SelectItem key={b.id} value={b.id}>
+                {b.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">To branch</Label>
+        <Select value={toBranch} onValueChange={setToBranch}>
+          <SelectTrigger className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All branches</SelectItem>
+            {branches.map((b) => (
+              <SelectItem key={b.id} value={b.id}>
+                {b.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Status</Label>
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="w-40 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All statuses</SelectItem>
+            <SelectItem value="in_transit">In transit</SelectItem>
+            <SelectItem value="received">Received</SelectItem>
+            <SelectItem value="cancelled">Cancelled</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">From</Label>
+        <Input
+          type="date"
+          className="w-40 bg-card"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">To</Label>
+        <Input
+          type="date"
+          className="w-40 bg-card"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+        />
+      </div>
+    </div>
+  );
+
   return (
     <div>
       <PageHeader title={t("Transfers")}>
@@ -244,7 +327,7 @@ function Transfers() {
       <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <CollapsibleTrigger asChild>
-            <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" className="hidden md:inline-flex">
               <Filter className="mr-1 h-4 w-4" />
               Filters
               {filtersActive > 0 && (
@@ -257,6 +340,15 @@ function Transfers() {
               />
             </Button>
           </CollapsibleTrigger>
+          <FilterDrawer
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            title={t("Filters")}
+            activeFilterCount={filtersActive}
+            onClearAll={clearAll}
+          >
+            {renderFilterControls()}
+          </FilterDrawer>
           <span className="text-sm text-muted-foreground">
             {shown.length} of {list.length} transfers
           </span>
@@ -282,83 +374,7 @@ function Transfers() {
             )}
           </div>
         </div>
-        <CollapsibleContent>
-          <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Search</Label>
-              <Input
-                className="w-64 bg-card"
-                placeholder="Search transfer number or branch"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">From branch</Label>
-              <Select value={fromBranch} onValueChange={setFromBranch}>
-                <SelectTrigger className="w-44 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All branches</SelectItem>
-                  {branches.map((b) => (
-                    <SelectItem key={b.id} value={b.id}>
-                      {b.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">To branch</Label>
-              <Select value={toBranch} onValueChange={setToBranch}>
-                <SelectTrigger className="w-44 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All branches</SelectItem>
-                  {branches.map((b) => (
-                    <SelectItem key={b.id} value={b.id}>
-                      {b.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Status</Label>
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-40 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All statuses</SelectItem>
-                  <SelectItem value="in_transit">In transit</SelectItem>
-                  <SelectItem value="received">Received</SelectItem>
-                  <SelectItem value="cancelled">Cancelled</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">From</Label>
-              <Input
-                type="date"
-                className="w-40 bg-card"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">To</Label>
-              <Input
-                type="date"
-                className="w-40 bg-card"
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
-              />
-            </div>
-          </div>
-        </CollapsibleContent>
+        <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
       </Collapsible>
       <Card>
         <Table>

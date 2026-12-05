@@ -433,7 +433,7 @@ export function GlobalSearch() {
               {t("Clear recent searches")}
             </Button>
           ) : (
-            <span className="text-xs text-muted-foreground">
+            <span className="hidden text-xs text-muted-foreground sm:inline">
               {t("Type to search — Ctrl K to open")}
             </span>
           )}

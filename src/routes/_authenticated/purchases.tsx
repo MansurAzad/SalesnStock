@@ -26,6 +26,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Select,
   SelectContent,
@@ -115,6 +116,7 @@ function Purchases() {
   const [branch, setBranch] = useState("");
   const { data: me } = useMe();
   const { t } = useT();
+
   return (
     <div>
       <PageHeader title="Purchases">
@@ -437,6 +439,7 @@ function History({ branch }: { branch: string }) {
   const [filtersOpen, setFiltersOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [paying, setPaying] = useState<{ id: string; amount: string } | null>(null);
   const [payMethod, setPayMethod] = useState("cash");
 
@@ -675,6 +678,130 @@ function History({ branch }: { branch: string }) {
     qc.invalidateQueries();
   }
 
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mx-4 mb-4 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Search</Label>
+        <Input
+          className="w-64 bg-card"
+          placeholder="Search supplier, invoice or IMEI"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          ref={searchInputRef}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Supplier</Label>
+        <Select value={supplierFilter} onValueChange={setSupplierFilter}>
+          <SelectTrigger className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All suppliers</SelectItem>
+            {suppliers.map((s) => (
+              <SelectItem key={s.id} value={s.id}>
+                {s.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Payment status</Label>
+        <Select
+          value={statusFilter}
+          onValueChange={(v) => {
+            if (isHistoryStatus(v)) setStatusFilter(v);
+          }}
+        >
+          <SelectTrigger className="w-36 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All statuses</SelectItem>
+            <SelectItem value="paid">Paid</SelectItem>
+            <SelectItem value="partial">Partial</SelectItem>
+            <SelectItem value="unpaid">Unpaid</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">PO / invoice no.</Label>
+        <Input
+          className="w-40 bg-card font-mono"
+          placeholder="PO no."
+          value={poNo}
+          onChange={(e) => setPoNo(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">From</Label>
+        <Input
+          type="date"
+          className="w-40 bg-card"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">To</Label>
+        <Input
+          type="date"
+          className="w-40 bg-card"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+        />
+      </div>
+      <div className="w-full space-y-1 border-t pt-3">
+        <Label className="text-xs text-muted-foreground">Saved filters</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            className="w-48 bg-card"
+            placeholder="Name this filter set"
+            value={savedName}
+            onChange={(e) => setSavedName(e.target.value)}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={saveCurrentFilter}
+            disabled={!savedName.trim()}
+          >
+            Save
+          </Button>
+          {savedFilters.map((sf) => (
+            <span
+              key={sf.id}
+              className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs"
+            >
+              <button
+                type="button"
+                className="hover:underline"
+                onClick={() => applyFilters(sf.filters)}
+              >
+                {sf.name}
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete saved filter ${sf.name}`}
+                className="text-muted-foreground hover:text-destructive"
+                onClick={() => {
+                  deleteSavedFilter("purchases", sf.id);
+                  setSavedTick((n) => n + 1);
+                }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <Card>
       {error && (
@@ -685,7 +812,7 @@ function History({ branch }: { branch: string }) {
       <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
         <div className="flex flex-wrap items-center gap-2 p-4">
           <CollapsibleTrigger asChild>
-            <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" className="hidden md:inline-flex">
               <Filter className="mr-1 h-4 w-4" />
               Filters
               {filtersActive > 0 && (
@@ -698,6 +825,15 @@ function History({ branch }: { branch: string }) {
               />
             </Button>
           </CollapsibleTrigger>
+          <FilterDrawer
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            title={"Filters"}
+            activeFilterCount={filtersActive}
+            onClearAll={clearAll}
+          >
+            {renderFilterControls()}
+          </FilterDrawer>
           <div className="text-sm">
             Total supplier due: <b>{taka(totalDue)}</b>
             <span className="ml-3 text-muted-foreground">
@@ -726,126 +862,7 @@ function History({ branch }: { branch: string }) {
             )}
           </div>
         </div>
-        <CollapsibleContent>
-          <div className="mx-4 mb-4 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Search</Label>
-              <Input
-                className="w-64 bg-card"
-                placeholder="Search supplier, invoice or IMEI"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                ref={searchInputRef}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Supplier</Label>
-              <Select value={supplierFilter} onValueChange={setSupplierFilter}>
-                <SelectTrigger className="w-44 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All suppliers</SelectItem>
-                  {suppliers.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>
-                      {s.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Payment status</Label>
-              <Select
-                value={statusFilter}
-                onValueChange={(v) => {
-                  if (isHistoryStatus(v)) setStatusFilter(v);
-                }}
-              >
-                <SelectTrigger className="w-36 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All statuses</SelectItem>
-                  <SelectItem value="paid">Paid</SelectItem>
-                  <SelectItem value="partial">Partial</SelectItem>
-                  <SelectItem value="unpaid">Unpaid</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">PO / invoice no.</Label>
-              <Input
-                className="w-40 bg-card font-mono"
-                placeholder="PO no."
-                value={poNo}
-                onChange={(e) => setPoNo(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">From</Label>
-              <Input
-                type="date"
-                className="w-40 bg-card"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">To</Label>
-              <Input
-                type="date"
-                className="w-40 bg-card"
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
-              />
-            </div>
-            <div className="w-full space-y-1 border-t pt-3">
-              <Label className="text-xs text-muted-foreground">Saved filters</Label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  className="w-48 bg-card"
-                  placeholder="Name this filter set"
-                  value={savedName}
-                  onChange={(e) => setSavedName(e.target.value)}
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={saveCurrentFilter}
-                  disabled={!savedName.trim()}
-                >
-                  Save
-                </Button>
-                {savedFilters.map((sf) => (
-                  <span
-                    key={sf.id}
-                    className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs"
-                  >
-                    <button
-                      type="button"
-                      className="hover:underline"
-                      onClick={() => applyFilters(sf.filters)}
-                    >
-                      {sf.name}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete saved filter ${sf.name}`}
-                      className="text-muted-foreground hover:text-destructive"
-                      onClick={() => {
-                        deleteSavedFilter("purchases", sf.id);
-                        setSavedTick((n) => n + 1);
-                      }}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </CollapsibleContent>
+        <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
       </Collapsible>
       {chips.length > 0 && (
         <div className="px-4 pt-3">

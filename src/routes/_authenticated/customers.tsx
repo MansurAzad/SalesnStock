@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Select,
   SelectContent,
@@ -90,6 +91,7 @@ function Customers() {
   const [filtersOpen, setFiltersOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const { data: branches = [] } = useBranches();
   const { data = [], error } = useQuery({
     queryKey: ["customers", branch],
@@ -308,6 +310,59 @@ function Customers() {
     qc.invalidateQueries({ queryKey: ["customers"] });
   }
 
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Search</Label>
+        <Input
+          placeholder={t("Search")}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          className="w-64 bg-card"
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Dues</Label>
+        <Select
+          value={duesFilter}
+          onValueChange={(v) => {
+            if (isDuesFilter(v)) setDuesFilter(v);
+          }}
+        >
+          <SelectTrigger className="w-40 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All customers</SelectItem>
+            <SelectItem value="due">Has dues</SelectItem>
+            <SelectItem value="nodue">No dues</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Kisti</Label>
+        <Select
+          value={kistiFilter}
+          onValueChange={(v) => {
+            if (isKistiFilter(v)) setKistiFilter(v);
+          }}
+        >
+          <SelectTrigger className="w-40 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All customers</SelectItem>
+            <SelectItem value="yes">Has open kisti</SelectItem>
+            <SelectItem value="no">No open kisti</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  );
+
   return (
     <div>
       <PageHeader title={t("Customers")}>
@@ -353,7 +408,7 @@ function Customers() {
       <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <CollapsibleTrigger asChild>
-            <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" className="hidden md:inline-flex">
               <Filter className="mr-1 h-4 w-4" />
               {t("Filters")}
               {filtersActive > 0 && (
@@ -366,6 +421,15 @@ function Customers() {
               />
             </Button>
           </CollapsibleTrigger>
+          <FilterDrawer
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            title={t("Filters")}
+            activeFilterCount={filtersActive}
+            onClearAll={clearAll}
+          >
+            {renderFilterControls()}
+          </FilterDrawer>
           <span className="text-sm text-muted-foreground">
             {shown.length} of {data.length} {t("customers")}
           </span>
@@ -391,55 +455,7 @@ function Customers() {
             )}
           </div>
         </div>
-        <CollapsibleContent>
-          <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Search</Label>
-              <Input
-                placeholder={t("Search")}
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                className="w-64 bg-card"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Dues</Label>
-              <Select
-                value={duesFilter}
-                onValueChange={(v) => {
-                  if (isDuesFilter(v)) setDuesFilter(v);
-                }}
-              >
-                <SelectTrigger className="w-40 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All customers</SelectItem>
-                  <SelectItem value="due">Has dues</SelectItem>
-                  <SelectItem value="nodue">No dues</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Kisti</Label>
-              <Select
-                value={kistiFilter}
-                onValueChange={(v) => {
-                  if (isKistiFilter(v)) setKistiFilter(v);
-                }}
-              >
-                <SelectTrigger className="w-40 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All customers</SelectItem>
-                  <SelectItem value="yes">Has open kisti</SelectItem>
-                  <SelectItem value="no">No open kisti</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </CollapsibleContent>
+        <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
       </Collapsible>
       {error && (
         <p

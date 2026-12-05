@@ -523,8 +523,10 @@ function ImeiDetailBody({
         {timeline.length ? (
           <ol className="space-y-3 p-4">
             {timeline.map((e) => (
-              <li key={e.id} className="flex gap-3 text-sm">
-                <span className="w-36 shrink-0 text-muted-foreground tabular">{dt(e.at)}</span>
+              <li key={e.id} className="flex flex-col gap-1 text-sm sm:flex-row sm:gap-3">
+                <span className="text-xs text-muted-foreground tabular sm:w-36 sm:shrink-0 sm:text-sm">
+                  {dt(e.at)}
+                </span>
                 <span className="min-w-0 flex-1">
                   <span className="font-medium">{e.title}</span>
                   {e.detail && <span className="block text-muted-foreground">{e.detail}</span>}

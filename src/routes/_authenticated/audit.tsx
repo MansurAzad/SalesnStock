@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Select,
   SelectContent,
@@ -77,6 +78,7 @@ function Audit() {
   const [filtersOpen, setFiltersOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Shared link reopens the same filters: URL -> local state.
   useEffect(() => {
@@ -199,6 +201,87 @@ function Audit() {
     );
   }
 
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label htmlFor="audit-from" className="text-xs text-muted-foreground">
+          From
+        </Label>
+        <Input
+          id="audit-from"
+          type="date"
+          className="w-40 bg-card"
+          value={from}
+          onChange={(e) => changePeriod(e.target.value, to)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="audit-to" className="text-xs text-muted-foreground">
+          To
+        </Label>
+        <Input
+          id="audit-to"
+          type="date"
+          className="w-40 bg-card"
+          value={to}
+          onChange={(e) => changePeriod(from, e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="audit-user" className="text-xs text-muted-foreground">
+          User
+        </Label>
+        <Select value={userFilter} onValueChange={setUserFilter}>
+          <SelectTrigger id="audit-user" className="w-44 bg-card">
+            <SelectValue placeholder="All users" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All users</SelectItem>
+            {users.map((u) => (
+              <SelectItem key={u.id} value={u.id}>
+                {u.who}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="audit-action" className="text-xs text-muted-foreground">
+          Action
+        </Label>
+        <Select value={action} onValueChange={setAction}>
+          <SelectTrigger id="audit-action" className="w-44 bg-card">
+            <SelectValue placeholder="All actions" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All actions</SelectItem>
+            {actions.map((a) => (
+              <SelectItem key={a} value={a}>
+                {a}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="audit-search" className="text-xs text-muted-foreground">
+          Search
+        </Label>
+        <Input
+          id="audit-search"
+          aria-label="Search the audit log"
+          className="w-64 bg-card"
+          placeholder="Search action, user, details…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
+    </div>
+  );
+
   return (
     <HqOnly>
       <div>
@@ -206,7 +289,7 @@ function Audit() {
         <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <CollapsibleTrigger asChild>
-              <Button variant="outline" size="sm">
+              <Button variant="outline" size="sm" className="hidden md:inline-flex">
                 <Filter className="mr-1 h-4 w-4" />
                 Filters
                 {filtersActive > 0 && (
@@ -219,6 +302,15 @@ function Audit() {
                 />
               </Button>
             </CollapsibleTrigger>
+            <FilterDrawer
+              open={drawerOpen}
+              onOpenChange={setDrawerOpen}
+              title={"Filters"}
+              activeFilterCount={filtersActive}
+              onClearAll={clearAll}
+            >
+              {renderFilterControls()}
+            </FilterDrawer>
             <span className="text-sm text-muted-foreground">
               Showing {visible.length} of {rows.length} rows
             </span>
@@ -239,83 +331,7 @@ function Audit() {
               )}
             </div>
           </div>
-          <CollapsibleContent>
-            <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
-              <div className="space-y-1">
-                <Label htmlFor="audit-from" className="text-xs text-muted-foreground">
-                  From
-                </Label>
-                <Input
-                  id="audit-from"
-                  type="date"
-                  className="w-40 bg-card"
-                  value={from}
-                  onChange={(e) => changePeriod(e.target.value, to)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="audit-to" className="text-xs text-muted-foreground">
-                  To
-                </Label>
-                <Input
-                  id="audit-to"
-                  type="date"
-                  className="w-40 bg-card"
-                  value={to}
-                  onChange={(e) => changePeriod(from, e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="audit-user" className="text-xs text-muted-foreground">
-                  User
-                </Label>
-                <Select value={userFilter} onValueChange={setUserFilter}>
-                  <SelectTrigger id="audit-user" className="w-44 bg-card">
-                    <SelectValue placeholder="All users" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All users</SelectItem>
-                    {users.map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {u.who}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="audit-action" className="text-xs text-muted-foreground">
-                  Action
-                </Label>
-                <Select value={action} onValueChange={setAction}>
-                  <SelectTrigger id="audit-action" className="w-44 bg-card">
-                    <SelectValue placeholder="All actions" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All actions</SelectItem>
-                    {actions.map((a) => (
-                      <SelectItem key={a} value={a}>
-                        {a}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="audit-search" className="text-xs text-muted-foreground">
-                  Search
-                </Label>
-                <Input
-                  id="audit-search"
-                  aria-label="Search the audit log"
-                  className="w-64 bg-card"
-                  placeholder="Search action, user, details…"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                />
-              </div>
-            </div>
-          </CollapsibleContent>
+          <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
         </Collapsible>
         {error && (
           <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">

@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Select,
   SelectContent,
@@ -88,6 +89,7 @@ function Expenses() {
   const [filtersOpen, setFiltersOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Shared link reopens the same filters: URL -> local state.
   useEffect(() => {
@@ -407,6 +409,122 @@ function Expenses() {
       ? "No expenses match these filters."
       : "No expenses yet.";
 
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground" htmlFor="exp-from">
+          From
+        </Label>
+        <Input
+          id="exp-from"
+          type="date"
+          className="w-40 bg-card"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground" htmlFor="exp-to">
+          To
+        </Label>
+        <Input
+          id="exp-to"
+          type="date"
+          className="w-40 bg-card"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+        />
+      </div>
+      {(from || to) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setFrom("");
+            setTo("");
+          }}
+        >
+          All time
+        </Button>
+      )}
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground" htmlFor="exp-search">
+          Search
+        </Label>
+        <Input
+          id="exp-search"
+          className="w-64 bg-card"
+          placeholder="Search category or note"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground" htmlFor="exp-category">
+          Category
+        </Label>
+        <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+          <SelectTrigger id="exp-category" className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All categories</SelectItem>
+            {CATS.map((c) => (
+              <SelectItem key={c} value={c}>
+                {t(c)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground" htmlFor="exp-status">
+          Status
+        </Label>
+        <select
+          id="exp-status"
+          className="h-9 rounded-md border bg-background px-3 text-sm"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+        >
+          <option value="any">All statuses</option>
+          <option value="pending">Pending</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+        </select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground" htmlFor="exp-min">
+          Min amount ৳
+        </Label>
+        <Input
+          id="exp-min"
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={minAmt}
+          onChange={(e) => setMinAmt(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground" htmlFor="exp-max">
+          Max amount ৳
+        </Label>
+        <Input
+          id="exp-max"
+          type="number"
+          min="0"
+          className="w-32 bg-card"
+          value={maxAmt}
+          onChange={(e) => setMaxAmt(e.target.value)}
+        />
+      </div>
+    </div>
+  );
+
   return (
     <div>
       <PageHeader title={t("Expenses")}>
@@ -547,7 +665,7 @@ function Expenses() {
       <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <CollapsibleTrigger asChild>
-            <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" className="hidden md:inline-flex">
               <Filter className="mr-1 h-4 w-4" />
               Filters
               {filtersActive > 0 && (
@@ -560,6 +678,15 @@ function Expenses() {
               />
             </Button>
           </CollapsibleTrigger>
+          <FilterDrawer
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            title={t("Filters")}
+            activeFilterCount={filtersActive}
+            onClearAll={clearAll}
+          >
+            {renderFilterControls()}
+          </FilterDrawer>
           <span className="text-sm text-muted-foreground">
             {rowCount} of {data.length} expenses
           </span>
@@ -574,118 +701,7 @@ function Expenses() {
             )}
           </div>
         </div>
-        <CollapsibleContent>
-          <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground" htmlFor="exp-from">
-                From
-              </Label>
-              <Input
-                id="exp-from"
-                type="date"
-                className="w-40 bg-card"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground" htmlFor="exp-to">
-                To
-              </Label>
-              <Input
-                id="exp-to"
-                type="date"
-                className="w-40 bg-card"
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
-              />
-            </div>
-            {(from || to) && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setFrom("");
-                  setTo("");
-                }}
-              >
-                All time
-              </Button>
-            )}
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground" htmlFor="exp-search">
-                Search
-              </Label>
-              <Input
-                id="exp-search"
-                className="w-64 bg-card"
-                placeholder="Search category or note"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground" htmlFor="exp-category">
-                Category
-              </Label>
-              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger id="exp-category" className="w-44 bg-card">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="any">All categories</SelectItem>
-                  {CATS.map((c) => (
-                    <SelectItem key={c} value={c}>
-                      {t(c)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground" htmlFor="exp-status">
-                Status
-              </Label>
-              <select
-                id="exp-status"
-                className="h-9 rounded-md border bg-background px-3 text-sm"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-              >
-                <option value="any">All statuses</option>
-                <option value="pending">Pending</option>
-                <option value="approved">Approved</option>
-                <option value="rejected">Rejected</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground" htmlFor="exp-min">
-                Min amount ৳
-              </Label>
-              <Input
-                id="exp-min"
-                type="number"
-                min="0"
-                className="w-32 bg-card"
-                value={minAmt}
-                onChange={(e) => setMinAmt(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground" htmlFor="exp-max">
-                Max amount ৳
-              </Label>
-              <Input
-                id="exp-max"
-                type="number"
-                min="0"
-                className="w-32 bg-card"
-                value={maxAmt}
-                onChange={(e) => setMaxAmt(e.target.value)}
-              />
-            </div>
-          </div>
-        </CollapsibleContent>
+        <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
       </Collapsible>
       {error && (
         <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">

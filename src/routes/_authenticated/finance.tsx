@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { FilterDrawer } from "@/components/FilterDrawer";
 import {
   Dialog,
   DialogContent,
@@ -102,6 +103,7 @@ function Finance() {
   const [filtersOpen, setFiltersOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const { data: branches = [] } = useBranches();
   const { data: partners = [], error: partnersError } = usePartners();
   const [editingCase, setEditingCase] = useState<FinanceCaseRecord | null>(null);
@@ -261,6 +263,72 @@ function Finance() {
     qc.invalidateQueries({ queryKey: ["finance-cases"] });
   }
 
+  // The same filter controls render inline on desktop (inside the
+  // collapsible panel) and inside the mobile FilterDrawer — one source
+  // of truth, no duplicated filter logic.
+  const renderFilterControls = () => (
+    <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Search</Label>
+        <Input
+          className="w-64 bg-card"
+          placeholder="Search case, customer, invoice…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Status</Label>
+        <Select value={status} onValueChange={setStatus}>
+          <SelectTrigger className="w-40 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {["pending", "settled", "cancelled", "any"].map((s) => (
+              <SelectItem key={s} value={s} className="capitalize">
+                {s}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">Partner</Label>
+        <Select value={partnerFilter} onValueChange={setPartnerFilter}>
+          <SelectTrigger className="w-44 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">All partners</SelectItem>
+            {partners.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">From</Label>
+        <Input
+          type="date"
+          className="w-40 bg-card"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs text-muted-foreground">To</Label>
+        <Input
+          type="date"
+          className="w-40 bg-card"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+        />
+      </div>
+    </div>
+  );
+
   return (
     <div>
       <PageHeader title={t("Finance")}>
@@ -281,7 +349,7 @@ function Finance() {
           <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen}>
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <CollapsibleTrigger asChild>
-                <Button variant="outline" size="sm">
+                <Button variant="outline" size="sm" className="hidden md:inline-flex">
                   <Filter className="mr-1 h-4 w-4" />
                   Filters
                   {filtersActive > 0 && (
@@ -294,6 +362,15 @@ function Finance() {
                   />
                 </Button>
               </CollapsibleTrigger>
+              <FilterDrawer
+                open={drawerOpen}
+                onOpenChange={setDrawerOpen}
+                title={t("Filters")}
+                activeFilterCount={filtersActive}
+                onClearAll={clearAll}
+              >
+                {renderFilterControls()}
+              </FilterDrawer>
               <span className="text-sm text-muted-foreground">
                 {shown.length} of {cases.length} cases
               </span>
@@ -311,68 +388,7 @@ function Finance() {
                 </div>
               </div>
             </div>
-            <CollapsibleContent>
-              <div className="mb-3 flex flex-wrap items-end gap-2 rounded-md border bg-card/50 p-3">
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Search</Label>
-                  <Input
-                    className="w-64 bg-card"
-                    placeholder="Search case, customer, invoice…"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Status</Label>
-                  <Select value={status} onValueChange={setStatus}>
-                    <SelectTrigger className="w-40 bg-card">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {["pending", "settled", "cancelled", "any"].map((s) => (
-                        <SelectItem key={s} value={s} className="capitalize">
-                          {s}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Partner</Label>
-                  <Select value={partnerFilter} onValueChange={setPartnerFilter}>
-                    <SelectTrigger className="w-44 bg-card">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="any">All partners</SelectItem>
-                      {partners.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
-                          {p.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">From</Label>
-                  <Input
-                    type="date"
-                    className="w-40 bg-card"
-                    value={from}
-                    onChange={(e) => setFrom(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">To</Label>
-                  <Input
-                    type="date"
-                    className="w-40 bg-card"
-                    value={to}
-                    onChange={(e) => setTo(e.target.value)}
-                  />
-                </div>
-              </div>
-            </CollapsibleContent>
+            <CollapsibleContent>{renderFilterControls()}</CollapsibleContent>
           </Collapsible>
           <Card>
             <Table>
