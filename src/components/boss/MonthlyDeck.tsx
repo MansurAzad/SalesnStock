@@ -10,13 +10,23 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import { BossStat } from "@/components/boss/DailyBranchScreen";
-import { BarList, BOSS_CARD_BORDER, countLabel, Row, Slide } from "@/components/boss/deck-shared";
+import {
+  BarList,
+  BOSS_CARD_BORDER,
+  ComparisonRow,
+  countLabel,
+  Row,
+  Slide,
+} from "@/components/boss/deck-shared";
 import {
   fetchMonthlyBranchData,
+  fetchPeriodTotals,
   monthLabel,
   monthOptions,
   type MonthlyBranchData,
+  type PeriodTotals,
 } from "@/lib/boss-monthly";
+import { compareText, compareToPrevious, previousMonth } from "@/lib/manager-report";
 import type { BossBranch } from "@/lib/boss-daily";
 
 /**
@@ -74,8 +84,9 @@ export function MonthlyDeck({
   slideSwipeEnabled?: boolean;
   embedded?: boolean;
 }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const [data, setData] = useState<MonthlyBranchData | null>(null);
+  const [prev, setPrev] = useState<PeriodTotals | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [api, setApi] = useState<CarouselApi | undefined>(undefined);
@@ -84,8 +95,18 @@ export function MonthlyDeck({
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setPrev(null);
     try {
-      setData(await fetchMonthlyBranchData(branch.id, month));
+      // Previous-month totals load in parallel with the month data.
+      // The comparison must never fail the deck: a failed totals
+      // fetch hides the comparison card, the month's figures still
+      // render.
+      const [monthData, prevTotals] = await Promise.all([
+        fetchMonthlyBranchData(branch.id, month),
+        fetchPeriodTotals(branch.id, previousMonth(month)).catch(() => null),
+      ]);
+      setData(monthData);
+      setPrev(prevTotals);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load this month.");
     } finally {
@@ -108,6 +129,11 @@ export function MonthlyDeck({
   }, [api]);
 
   const goTo = (i: number) => api?.scrollTo(i);
+
+  // Previous-month comparisons, only when the totals fetch succeeded.
+  const salesCmp = data && prev ? compareToPrevious(data.sales.total, prev.salesTotal) : null;
+  const cashCmp =
+    data && prev ? compareToPrevious(data.cashFlow.moneyIn, prev.cashCollected) : null;
 
   return (
     <div className="mx-auto w-full max-w-4xl xl:max-w-5xl">
@@ -177,12 +203,12 @@ export function MonthlyDeck({
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <BossStat
-                      label={t("Provisional profit")}
+                      label={t("Profit (on paper)")}
                       value={taka(data.profit.provisional)}
                       sub={t("Sales in full, incl. partner receivables")}
                     />
                     <BossStat
-                      label={t("Confirmed profit")}
+                      label={t("Profit (cash in hand)")}
                       value={taka(data.profit.confirmed)}
                       sub={t("Only money actually received")}
                     />
@@ -192,6 +218,25 @@ export function MonthlyDeck({
                     {countLabel(data.sales.count, t("invoice"), t("invoices"))} ·{" "}
                     {countLabel(data.sales.phones, t("phone"), t("phones"))}
                   </p>
+                  {salesCmp && cashCmp ? (
+                    <div
+                      className={`space-y-2 rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}
+                    >
+                      <div className="font-display text-base font-bold tracking-tight">
+                        {t("Compared with last month")}
+                      </div>
+                      <ComparisonRow
+                        label={t("Total sales")}
+                        text={compareText(salesCmp, salesCmp.diff, "month", lang)}
+                        direction={salesCmp.direction}
+                      />
+                      <ComparisonRow
+                        label={t("Total cash collected")}
+                        text={compareText(cashCmp, cashCmp.diff, "month", lang)}
+                        direction={cashCmp.direction}
+                      />
+                    </div>
+                  ) : null}
                 </Slide>
               </CarouselItem>
 
@@ -409,10 +454,10 @@ export function MonthlyDeck({
                     <Row
                       label="Net profit"
                       value={taka(data.profit.provisional)}
-                      sub={t("Provisional profit")}
+                      sub={t("Profit (on paper)")}
                     />
                     <Row
-                      label="Confirmed profit"
+                      label="Profit (cash in hand)"
                       value={taka(data.profit.confirmed)}
                       sub={t("Only money actually received")}
                     />

@@ -6,13 +6,26 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { dailyBranchDataToSummary, downloadBranchDailySummaryPng } from "@/lib/boss-nightly";
 import {
+  fetchDailyTotals,
   fetchDealerHouse,
   formatDhakaDate,
   type BossBranchRef,
+  type DailyTotals,
   type DealerHouseData,
 } from "@/lib/boss-daily";
+import {
+  buildDailySummary,
+  compareText,
+  compareToPrevious,
+  previousDay,
+} from "@/lib/manager-report";
 import { BossCashCard, BossDuesCard, BossProfitCards, BossStat } from "./DailyBranchScreen";
-import { BOSS_CARD_BORDER, countLabel } from "@/components/boss/deck-shared";
+import {
+  BOSS_CARD_BORDER,
+  ComparisonRow,
+  SummaryCard,
+  countLabel,
+} from "@/components/boss/deck-shared";
 
 /**
  * Boss dashboard — dealer-house daily view (Phase 1).
@@ -37,8 +50,9 @@ const dhakaTime = new Intl.DateTimeFormat("en-GB", {
 });
 
 export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; date: string }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const [data, setData] = useState<DealerHouseData | null>(null);
+  const [prev, setPrev] = useState<DailyTotals | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -48,11 +62,20 @@ export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; da
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    // Yesterday's totals ride alongside today's fetch but must never
+    // fail the screen: a failed comparison just hides the comparison
+    // card, today's figures still render.
     try {
-      setData(await fetchDealerHouse(branch.id, date));
+      const [today, yesterday] = await Promise.all([
+        fetchDealerHouse(branch.id, date),
+        fetchDailyTotals(branch.id, previousDay(date)).catch(() => null),
+      ]);
+      setData(today);
+      setPrev(yesterday);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setData(null);
+      setPrev(null);
     } finally {
       setLoading(false);
     }
@@ -63,6 +86,9 @@ export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; da
   }, [load]);
 
   const go = (next: number) => setPage(((next % SCREENS.length) + SCREENS.length) % SCREENS.length);
+
+  const salesCmp = data && prev ? compareToPrevious(data.sales.total, prev.salesTotal) : null;
+  const cashCmp = data && prev ? compareToPrevious(data.cashCollected, prev.cashCollected) : null;
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 py-4 xl:max-w-4xl">
@@ -145,24 +171,58 @@ export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; da
       )}
 
       {data && (
-        <div
-          onTouchStart={(e) => {
-            touchX.current = e.touches[0]?.clientX ?? null;
-          }}
-          onTouchEnd={(e) => {
-            if (touchX.current === null) return;
-            const endX = e.changedTouches[0]?.clientX;
-            if (endX === undefined) return;
-            const dx = endX - touchX.current;
-            touchX.current = null;
-            if (dx < -50) go(page + 1);
-            else if (dx > 50) go(page - 1);
-          }}
-        >
-          {page === 0 && <StockInOutScreen data={data} />}
-          {page === 1 && <CashDuesScreen data={data} />}
-          {page === 2 && <StockListBankScreen data={data} />}
-        </div>
+        <>
+          {/* Summary + yesterday comparison, once — above all 3 pages, so
+              it shows on every dealer-house screen, not per page. */}
+          <SummaryCard
+            {...buildDailySummary(
+              {
+                phones: data.sales.phones,
+                invoices: data.sales.count,
+                salesTotal: data.sales.total,
+                cashCollected: data.cashCollected,
+                duesTotal: data.dues.total + data.partnerPending.total,
+                customersOwing: data.dues.customers,
+              },
+              lang,
+            )}
+          />
+
+          {prev && salesCmp && cashCmp && (
+            <Card className={`p-5 ${BOSS_CARD_BORDER}`}>
+              <div className="mb-1 text-sm font-bold">{t("Compared with yesterday")}</div>
+              <ComparisonRow
+                label={t("Today's sales")}
+                text={compareText(salesCmp, salesCmp.diff, "day", lang)}
+                direction={salesCmp.direction}
+              />
+              <ComparisonRow
+                label={t("Cash collected")}
+                text={compareText(cashCmp, cashCmp.diff, "day", lang)}
+                direction={cashCmp.direction}
+              />
+            </Card>
+          )}
+
+          <div
+            onTouchStart={(e) => {
+              touchX.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              if (touchX.current === null) return;
+              const endX = e.changedTouches[0]?.clientX;
+              if (endX === undefined) return;
+              const dx = endX - touchX.current;
+              touchX.current = null;
+              if (dx < -50) go(page + 1);
+              else if (dx > 50) go(page - 1);
+            }}
+          >
+            {page === 0 && <StockInOutScreen data={data} />}
+            {page === 1 && <CashDuesScreen data={data} />}
+            {page === 2 && <StockListBankScreen data={data} />}
+          </div>
+        </>
       )}
     </div>
   );

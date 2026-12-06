@@ -150,6 +150,30 @@ export type DailySalesSummary = {
   cogs: number;
 };
 
+export type DailyTotals = {
+  /** Σ total over non-returned sales (netSalesBreakdown headline). */
+  salesTotal: number;
+  /** Money actually received that day, every method (cash-book moneyIn). */
+  cashCollected: number;
+};
+
+/**
+ * Light previous-day totals for the "compared with yesterday" line:
+ * headline sales + cash collected, nothing else. No sale_items are
+ * needed — totals need no items, so the fetch selects id/total/paid/
+ * status only. A null cash row (no cash book yet) is a zero day, not
+ * an error.
+ */
+export function aggregateDailyTotals(
+  sales: readonly DailySaleRow[],
+  cashRow: DailyCashRow | null | undefined,
+): DailyTotals {
+  return {
+    salesTotal: netSalesBreakdown(sales).total,
+    cashCollected: aggregateCashPosition(cashRow).moneyIn,
+  };
+}
+
 /**
  * One day's sales: headline total, cash taken, partner receivable, phone
  * count and COGS. Returned sales are excluded from every figure, matching
@@ -615,11 +639,164 @@ export async function fetchDailyBranch(branchId: string, date: string): Promise<
 }
 
 /**
+ * Light previous-day totals for the "compared with yesterday" line on
+ * the daily screens: headline sales + cash collected for one branch +
+ * one Dhaka date. Two parallel reads; the sales select carries no
+ * sale_items — totals need no items. Throws on RPC error, like
+ * fetchDailyBranch; callers that must not fail the screen catch it.
+ */
+export async function fetchDailyTotals(branchId: string, date: string): Promise<DailyTotals> {
+  const [salesRows, cashRows] = await Promise.all([
+    fetchAllPages(
+      supabase
+        .from("sales")
+        .select("id,total,paid,status")
+        .eq("branch_id", branchId)
+        .gte("created_at", dhakaDayStartIso(date))
+        .lte("created_at", dhakaDayEndIso(date))
+        .order("created_at", { ascending: false }),
+    ),
+    supabase.rpc("daily_cash_reconciliation", { _branch: branchId, _day: date }),
+  ]);
+  if (cashRows.error) throw cashRows.error;
+  return aggregateDailyTotals(
+    salesRows as unknown as DailySaleRow[],
+    (cashRows.data as DailyCashRow[] | null)?.[0] ?? null,
+  );
+}
+
+/**
  * The dealer-house daily view: the brand-shop figures plus the three
  * screens' lists — per-product movement, the full current stock list,
  * and the day's bank transactions. The stock list and bank list are
  * scoped to the house branch, never filtered by brand or category.
  */
+
+// ---------------------------------------------------------------------------
+// Manager shop report — daily (sales / cash / dues ONLY)
+// ---------------------------------------------------------------------------
+
+/**
+ * Manager mode is a different fetch, not a filtered boss fetch: the
+ * sales select below has NO inventory_items join, so no purchase_price
+ * (and therefore no COGS and no profit) ever reaches the client for a
+ * manager — the values are not hidden, they are never fetched or
+ * computed. No stock RPC, no purchases read, no expenses read: the
+ * manager view shows sales, cash and dues only. Branch scoping is the
+ * caller's branch id (managerReportBranch in src/lib/erp.ts) plus RLS
+ * and the RPCs' own can_access_branch guards.
+ */
+export type ManagerDailySaleRow = {
+  total: number | string;
+  paid: number | string;
+  status: string;
+  sale_items?: readonly { price: number | string }[] | null;
+};
+
+export type ManagerDailySales = {
+  /** Σ total over non-returned sales — includes partner receivables (H-6 headline). */
+  total: number;
+  /** Σ paid — down payments / cash actually taken at sale time. */
+  paid: number;
+  /** Σ (total − paid) — partner receivable created today. */
+  receivable: number;
+  /** Number of non-returned invoices. */
+  count: number;
+  /** Phones sold (sale-item rows on non-returned sales). */
+  phones: number;
+};
+
+/**
+ * One day's sales for a manager: headline total, cash taken, partner
+ * receivable and phone count. Returned sales are excluded from every
+ * figure, matching netSalesBreakdown. There is deliberately NO cogs
+ * field here — the aggregate never sees a purchase price.
+ */
+export function aggregateManagerDailySales(
+  sales: readonly ManagerDailySaleRow[],
+): ManagerDailySales {
+  const breakdown = netSalesBreakdown(sales);
+  const active = sales.filter((s) => s.status !== "returned");
+  let phones = 0;
+  for (const s of active) phones += (s.sale_items ?? []).length;
+  return { ...breakdown, phones };
+}
+
+/** Every figure a manager's daily report shows for one branch + one day. */
+export type ManagerDailyData = {
+  branchId: string;
+  date: string;
+  sales: ManagerDailySales;
+  cash: CashPosition;
+  /** Money actually received today, every method (cash-book moneyIn). */
+  cashCollected: number;
+  /** Partner receivable created by today's sales (== sales.receivable). */
+  partnerReceivableToday: number;
+  /** All pending partner cases — what partners owe us in total. */
+  partnerPending: PartnerPendingSummary;
+  dues: DuesSummary;
+};
+
+async function fetchManagerSalesToday(branchId: string, date: string) {
+  // NOTE: no inventory_items join — purchase_price must never reach a
+  // manager's client. sale_items(price) is only used to count phones.
+  const rows = await fetchAllPages(
+    supabase
+      .from("sales")
+      .select("id,total,paid,status,sale_items(price)")
+      .eq("branch_id", branchId)
+      .gte("created_at", dhakaDayStartIso(date))
+      .lte("created_at", dhakaDayEndIso(date))
+      .order("created_at", { ascending: false }),
+  );
+  return rows as unknown as ManagerDailySaleRow[];
+}
+
+/**
+ * One branch + one Dhaka date, manager scope: sales, cash and dues
+ * only. Three parallel reads; each is the same source the boss daily
+ * screen trusts (sales table, daily_cash_reconciliation RPC,
+ * customer_dues RPC, pending finance_cases). No profit is computed —
+ * the returned type has no profit field, so no component can render
+ * one from this data.
+ */
+export async function fetchManagerDailyBranch(
+  branchId: string,
+  date: string,
+): Promise<ManagerDailyData> {
+  const [salesRows, cashRows, dueRows, caseRows] = await Promise.all([
+    fetchManagerSalesToday(branchId, date),
+    supabase.rpc("daily_cash_reconciliation", { _branch: branchId, _day: date }),
+    supabase.rpc("customer_dues", { _branch: branchId }),
+    fetchAllPages(
+      supabase
+        .from("finance_cases")
+        .select("id,amount,status")
+        .eq("branch_id", branchId)
+        .eq("status", "pending"),
+    ),
+  ]);
+  for (const r of [cashRows, dueRows]) {
+    if (r.error) throw r.error;
+  }
+
+  const sales = aggregateManagerDailySales(salesRows);
+  const cash = aggregateCashPosition((cashRows.data as DailyCashRow[] | null)?.[0] ?? null);
+  const dues = aggregateCustomerDues((dueRows.data ?? []) as CustomerDueRow[]);
+  const partnerPending = aggregatePartnerPending(caseRows as unknown as FinanceCaseRow[]);
+
+  return {
+    branchId,
+    date,
+    sales,
+    cash,
+    cashCollected: cash.moneyIn,
+    partnerReceivableToday: sales.receivable,
+    partnerPending,
+    dues,
+  };
+}
+
 export async function fetchDealerHouse(branchId: string, date: string): Promise<DealerHouseData> {
   const [base, reconRows, onHandRows, bankRows] = await Promise.all([
     fetchDailyBranch(branchId, date),

@@ -4,6 +4,7 @@ import {
   aggregateCashPosition,
   aggregateCustomerDues,
   aggregateDailySales,
+  aggregateDailyTotals,
   aggregatePartnerPending,
   aggregatePurchases,
   aggregateStockMovement,
@@ -61,6 +62,52 @@ describe("aggregateDailySales", () => {
     expect(s.total).toBe(500);
     expect(s.phones).toBe(0);
     expect(s.cogs).toBe(0);
+  });
+});
+
+describe("aggregateDailyTotals", () => {
+  // Same cash book as the aggregateCashPosition fixture below: money in
+  // = cash 20000 + card 10000 + MFS 4800 + collections 3000 + other
+  // income 12199 = 49999.
+  const cashRow = {
+    opening_cash: 50000,
+    cash_sales: 20000,
+    bank_card_sales: 10000,
+    mfs_sales: 4800,
+    collections: 3000,
+    cash_collections: 2000,
+    mfs_collections: 1000,
+    other_income: 12199,
+    cash_other_income: 0,
+    expenses: 5000,
+    cash_expenses: 4000,
+    hq_deposits: 10000,
+    cash_deposits: 10000,
+    closing_cash: 58000,
+    counted_cash: null,
+    variance: null,
+    balanced: false,
+  };
+
+  it("totals headline sales and all-methods cash collected", () => {
+    const t = aggregateDailyTotals(salesRows, cashRow);
+    expect(t).toEqual({ salesTotal: 46999, cashCollected: 49999 });
+  });
+
+  it("excludes returned sales and tolerates a missing cash row", () => {
+    expect(aggregateDailyTotals([returnedSale], cashRow)).toEqual({
+      salesTotal: 0,
+      cashCollected: 49999,
+    });
+    expect(aggregateDailyTotals(salesRows, null)).toEqual({
+      salesTotal: 46999,
+      cashCollected: 0,
+    });
+  });
+
+  it("returns zeros for an empty day", () => {
+    expect(aggregateDailyTotals([], null)).toEqual({ salesTotal: 0, cashCollected: 0 });
+    expect(aggregateDailyTotals([], undefined)).toEqual({ salesTotal: 0, cashCollected: 0 });
   });
 });
 

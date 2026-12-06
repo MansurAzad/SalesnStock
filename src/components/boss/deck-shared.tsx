@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { taka } from "@/lib/erp";
+import { Card } from "@/components/ui/card";
 
 /**
  * Shared presentational blocks for the boss period decks (monthly +
@@ -26,6 +27,54 @@ export const BOSS_CARD_BORDER = "border-slate-300 dark:border-slate-600";
  */
 export function countLabel(n: number, singular: string, plural: string): string {
   return `${n} ${n === 1 ? singular : plural}`;
+}
+
+/**
+ * The daily 2-line plain-language summary, shared by the owner daily
+ * screens (brand shop + dealer house). Same treatment as the manager
+ * report's local SummaryCard — flat card, bold first line, muted
+ * second line — so the summary looks identical on both reports.
+ */
+export function SummaryCard({ line1, line2 }: { line1: string; line2: string }) {
+  return (
+    <Card className={`p-5 ${BOSS_CARD_BORDER}`}>
+      <p className="font-display text-lg leading-snug font-bold">{line1}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{line2}</p>
+    </Card>
+  );
+}
+
+/**
+ * One comparison row: label + a precomputed "৳X more/less than
+ * yesterday" line in a muted semantic colour. Takes text + direction
+ * instead of raw figures so callers can compare against any period
+ * (yesterday, last month) with the same row.
+ */
+export function ComparisonRow({
+  label,
+  text,
+  direction,
+}: {
+  label: string;
+  text: string;
+  direction: "up" | "down" | "same";
+}) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <span
+        className={`font-semibold tabular ${
+          direction === "up"
+            ? "text-emerald-700 dark:text-emerald-400"
+            : direction === "down"
+              ? "text-red-700 dark:text-red-400"
+              : "text-muted-foreground"
+        }`}
+      >
+        {text}
+      </span>
+    </div>
+  );
 }
 
 export function Slide({ title, children }: { title: string; children: ReactNode }) {

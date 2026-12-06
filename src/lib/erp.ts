@@ -34,6 +34,37 @@ export function canAccessBoss(roles: readonly string[]): boolean {
   return roles.some((role) => (BOSS_ROLES as readonly string[]).includes(role));
 }
 
+/**
+ * Manager shop report roles: EXACTLY 'branch_manager'. A brand-shop
+ * manager sees ONLY their own branch's sales/cash/dues report (see
+ * managerReportBranch below) — never the boss dashboard, never another
+ * branch, never profit. HQ writers, auditor, accountant, owner and
+ * sales never qualify: the report is for the person who runs one shop.
+ * It is not grantable through extra_menus either (see canAccessMenu).
+ */
+export const MANAGER_REPORT_ROLES = ["branch_manager"] as const;
+
+export function canAccessManagerReport(roles: readonly string[]): boolean {
+  return roles.some((role) => (MANAGER_REPORT_ROLES as readonly string[]).includes(role));
+}
+
+/**
+ * The one branch a manager's report is scoped to: their own
+ * profiles.branch_id, and only when they hold the branch_manager role.
+ * Returns null for anyone else and for a branch_manager with no branch
+ * assigned — the report page fails closed on null (a clear message, no
+ * data, never another branch). Every manager fetch takes this id and
+ * filters `.eq("branch_id", id)`; RLS (can_access_branch) and the
+ * SECURITY DEFINER RPCs enforce the same bound server-side.
+ */
+export function managerReportBranch(me: {
+  roles: string[];
+  branch_id: string | null;
+}): string | null {
+  if (!canAccessManagerReport(me.roles)) return null;
+  return me.branch_id;
+}
+
 export const MENU_ACCESS_OPTIONS = [
   { key: "dashboard", label: "Dashboard" },
   { key: "pos", label: "POS" },
@@ -59,7 +90,8 @@ export type MenuKey =
   | "users"
   | "audit"
   | "settings"
-  | "boss";
+  | "boss"
+  | "my-shop-report";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -127,6 +159,12 @@ export function canAccessMenu(
   // it is not an HQ-only menu (auditor and accountant are not HQ
   // writers) and it is never granted through extra_menus.
   if (menu === "boss") return canAccessBoss(user.roles);
+  // The manager shop report is role-gated to exactly branch_manager —
+  // it is never granted through extra_menus or canWriteHq, so an HQ
+  // writer or an owner never sees a "my shop" entry for a shop that
+  // is not theirs. The branch itself is enforced on the page
+  // (managerReportBranch fails closed on a missing branch).
+  if (menu === "my-shop-report") return canAccessManagerReport(user.roles);
   // The owner sees ONLY the boss dashboard plus the nightly-settings
   // card inside Settings (reached from the boss dashboard, never from a
   // menu entry). No other menu, no matter what extra_menus rows exist —
@@ -156,9 +194,9 @@ export function menuKeyForPath(path: string): MenuKey | null {
     ({ key }) => path === `/${key}` || path.startsWith(`/${key}/`),
   );
   if (direct) return direct.key;
-  const adminRoute = (["branches", "users", "audit", "settings", "boss"] as const).find(
-    (key) => path === `/${key}` || path.startsWith(`/${key}/`),
-  );
+  const adminRoute = (
+    ["branches", "users", "audit", "settings", "boss", "my-shop-report"] as const
+  ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;
   return null;
 }
