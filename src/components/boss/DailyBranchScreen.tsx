@@ -29,7 +29,9 @@ import {
 // Shared presentational blocks
 // ---------------------------------------------------------------------------
 
-/** One big figure: Bangla-first label, bold iPhone-like number, optional sub-line. */
+/** One big figure: label, bold number, optional sub-line. Flat business
+ * card; the headline figure (`accent`) gets a single primary top rule
+ * and nothing else — no tint, no glow. */
 export function BossStat({
   label,
   value,
@@ -43,10 +45,8 @@ export function BossStat({
 }) {
   return (
     <div
-      className={`rounded-2xl border p-4 ${
-        accent
-          ? "border-primary/40 bg-primary/5 shadow-[0_0_24px_-6px_var(--primary)]"
-          : "border-border bg-card/60 backdrop-blur"
+      className={`rounded-xl border bg-card p-4 shadow-sm ${
+        accent ? "border-t-2 border-t-primary" : ""
       }`}
     >
       <div className="text-sm font-semibold text-muted-foreground">{label}</div>
@@ -59,7 +59,9 @@ export function BossStat({
 /**
  * The two profit numbers. The labels say which is which: provisional
  * counts partner receivables as earned today, confirmed counts only
- * money that actually arrived.
+ * money that actually arrived. Flat neutral cards; the profit figures
+ * stay in muted green text (business-standard semantic colour) and
+ * nothing else is tinted.
  */
 export function BossProfitCards({
   provisional,
@@ -71,22 +73,18 @@ export function BossProfitCards({
   const { t } = useT();
   return (
     <div className="grid grid-cols-2 gap-3">
-      <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 shadow-[0_0_24px_-8px_oklch(0.7_0.14_150)] backdrop-blur">
-        <div className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">
-          {t("Provisional profit")}
-        </div>
-        <div className="font-display mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular dark:text-emerald-300">
+      <div className="rounded-xl border bg-card p-4 shadow-sm">
+        <div className="text-sm font-semibold text-muted-foreground">{t("Provisional profit")}</div>
+        <div className="font-display mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular dark:text-emerald-400">
           {taka(provisional)}
         </div>
         <div className="mt-1 text-xs text-muted-foreground">
           {t("Includes partner receivables — money not yet received")}
         </div>
       </div>
-      <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-4 shadow-[0_0_24px_-8px_oklch(0.6_0.15_230)] backdrop-blur">
-        <div className="text-sm font-semibold text-sky-700 dark:text-sky-300">
-          {t("Confirmed profit")}
-        </div>
-        <div className="font-display mt-1 text-3xl font-bold tracking-tight text-sky-700 tabular dark:text-sky-300">
+      <div className="rounded-xl border bg-card p-4 shadow-sm">
+        <div className="text-sm font-semibold text-muted-foreground">{t("Confirmed profit")}</div>
+        <div className="font-display mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular dark:text-emerald-400">
           {taka(confirmed)}
         </div>
         <div className="mt-1 text-xs text-muted-foreground">
@@ -186,19 +184,13 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
   return (
     <div className="mx-auto w-full max-w-2xl space-y-3 p-4">
       <div className="flex items-start gap-3">
-        <div
-          className="mt-1 h-3 w-3 shrink-0 rounded-full"
-          style={{ backgroundColor: branch.color ?? "#2563eb" }}
-        />
+        <div className="mt-1.5 h-3 w-3 shrink-0 rounded-sm bg-primary" />
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-2xl font-bold tracking-tight">{branch.name}</h1>
           <div className="text-sm text-muted-foreground">{formatDhakaDate(date)}</div>
         </div>
-        <span className="flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-          <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-          </span>
+        <span className="flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+          <span className="h-2 w-2 rounded-full bg-emerald-600" />
           {t("Live")}
         </span>
         <Button
@@ -228,7 +220,7 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
       </div>
 
       {error && (
-        <Card className="border-destructive/40 bg-destructive/10 p-4">
+        <Card className="border-destructive/50 bg-card p-4">
           <p className="text-sm font-semibold text-destructive">
             {t("Could not load today's figures")}
           </p>

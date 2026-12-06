@@ -145,11 +145,11 @@ export function MonthlyDeck({
       </div>
 
       {loading ? (
-        <div className="rounded-2xl border bg-card/60 p-8 text-center backdrop-blur">
+        <div className="rounded-xl border bg-card p-8 text-center shadow-sm">
           <p className="text-sm font-semibold text-muted-foreground">{t("Loading…")}</p>
         </div>
       ) : error ? (
-        <div className="rounded-2xl border border-destructive/50 bg-destructive/10 p-8 text-center">
+        <div className="rounded-xl border border-destructive/50 bg-card p-8 text-center shadow-sm">
           <p className="text-sm font-semibold">{error}</p>
           <Button variant="outline" size="sm" className="mt-4" onClick={() => void load()}>
             {t("Refresh")}
@@ -395,7 +395,7 @@ export function MonthlyDeck({
                       />
                     )}
                   </div>
-                  <div className="space-y-2 rounded-2xl border bg-card/60 p-4 backdrop-blur">
+                  <div className="space-y-2 rounded-xl border bg-card p-4 shadow-sm">
                     <div className="font-display text-base font-bold tracking-tight">
                       {t("Profit & loss")}
                     </div>
