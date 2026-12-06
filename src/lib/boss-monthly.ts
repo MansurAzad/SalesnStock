@@ -3,6 +3,7 @@ import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
 import { fetchAllPages } from "@/lib/paginated-query";
 import {
   aggregateDailySales,
+  aggregateManagerDailySales,
   aggregatePurchases,
   aggregateStockMovement,
   computeDailyProfit,
@@ -613,6 +614,82 @@ export function buildMonthlyPL(o: { revenue: number; cogs: number; expenses: num
 }
 
 // ---------------------------------------------------------------------------
+// Period totals — light previous-period comparison (Worker 2)
+// ---------------------------------------------------------------------------
+
+/** The two figures a previous-period comparison needs: nothing else. */
+export type PeriodTotals = {
+  /** Σ total over non-returned sales in the period (H-6 headline). */
+  salesTotal: number;
+  /** Σ income transactions in the period, every method (cashFlow.moneyIn). */
+  cashCollected: number;
+};
+
+export type PeriodSaleTotalRow = {
+  total: number | string;
+  status: string;
+};
+
+export type PeriodTxRow = {
+  kind: string;
+  amount: number | string;
+};
+
+/**
+ * Σ total over non-returned sales — the same figure as
+ * aggregatePeriodSales' `total` (netSalesBreakdown), without the
+ * sale_items join, buckets or splits. Returned sales are excluded.
+ */
+export function aggregatePeriodSalesTotal(sales: readonly PeriodSaleTotalRow[]): number {
+  return sales.filter((s) => s.status !== "returned").reduce((a, s) => a + Number(s.total), 0);
+}
+
+/**
+ * Σ income transactions — the same figure as aggregateMonthCashFlow's
+ * `moneyIn`. Expense rows are ignored.
+ */
+export function aggregatePeriodCashCollected(tx: readonly PeriodTxRow[]): number {
+  return tx.filter((t) => t.kind === "income").reduce((a, t) => a + Number(t.amount), 0);
+}
+
+/**
+ * Light previous-period totals for one branch + one month: two narrow
+ * selects only (sales "id,total,paid,status", transactions
+ * "kind,amount") — no sale_items, stock, dues or expenses, so this
+ * costs a fraction of a full fetchMonthlyBranchData. Mirrors exactly
+ * the two figures the deck compares: sales.total and
+ * cashFlow.moneyIn.
+ */
+export async function fetchPeriodTotals(
+  branchId: string,
+  month: MonthString,
+): Promise<PeriodTotals> {
+  const range = monthRange(month);
+  const [salesRows, txRows] = await Promise.all([
+    fetchAllPages(
+      supabase
+        .from("sales")
+        .select("id,total,paid,status")
+        .eq("branch_id", branchId)
+        .gte("created_at", range.startIso)
+        .lte("created_at", range.endIso),
+    ),
+    fetchAllPages(
+      supabase
+        .from("transactions")
+        .select("kind,amount")
+        .eq("branch_id", branchId)
+        .gte("created_at", range.startIso)
+        .lte("created_at", range.endIso),
+    ),
+  ]);
+  return {
+    salesTotal: aggregatePeriodSalesTotal(salesRows as unknown as PeriodSaleTotalRow[]),
+    cashCollected: aggregatePeriodCashCollected(txRows as unknown as PeriodTxRow[]),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Fetch — one branch + one month, direct Supabase reads, no cache.
 // ---------------------------------------------------------------------------
 
@@ -916,5 +993,216 @@ export async function fetchMonthlyBranchData(
     stock: p.stock,
     slow: p.slow,
     top: p.top,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Manager shop report — monthly (sales / cash / dues ONLY)
+// ---------------------------------------------------------------------------
+
+/**
+ * Manager mode, monthly: same rule as the daily manager fetch — the
+ * sales select has NO inventory_items join, so no purchase_price, no
+ * COGS and no profit ever reach a manager's client. No purchases, no
+ * expenses, no stock reads. Cash collected is Σ income transactions
+ * for the month (every method). Dues reuse aggregateMonthDues with an
+ * empty purchases list, so no supplier dues are ever computed — the
+ * manager sees customer dues and the partner receivable only.
+ */
+export type ManagerMonthSaleRow = {
+  id: string;
+  total: number | string;
+  paid: number | string;
+  status: string;
+  sale_type: string;
+  created_at: string;
+  sale_items?: readonly { price: number | string }[] | null;
+};
+
+export type ManagerMonthSales = {
+  /** Σ total over non-returned sales — includes partner receivables (H-6 headline). */
+  total: number;
+  /** Σ paid — cash / down payments actually collected at sale time. */
+  paid: number;
+  /** Σ (total − paid) — partner receivable created this month. */
+  receivable: number;
+  count: number;
+  phones: number;
+  /** Cash sales (sale_type cash, no finance case). */
+  cash: number;
+  /** Partner-financed sales (a finance case exists for the sale). */
+  partner: number;
+  /** Kisti sales (sale_type installment). */
+  kisti: number;
+  /** Sales per Dhaka day, ascending. */
+  byDay: { day: string; total: number; count: number }[];
+};
+
+/**
+ * One month's sales for a manager, split cash / partner / kisti. A sale
+ * with a finance case counts under `partner` even when its sale_type is
+ * 'installment' (H-9). There is deliberately NO cogs field here.
+ */
+export function aggregateManagerMonthSales(
+  sales: readonly ManagerMonthSaleRow[],
+  caseSaleIds: ReadonlySet<string>,
+): ManagerMonthSales {
+  const base = aggregateManagerDailySales(sales);
+  const active = sales.filter((s) => s.status !== "returned");
+  let cash = 0;
+  let partner = 0;
+  let kisti = 0;
+  const bucketMap = new Map<string, { total: number; count: number }>();
+  for (const s of active) {
+    const total = Number(s.total);
+    if (caseSaleIds.has(s.id)) partner += total;
+    else if (s.sale_type === "installment") kisti += total;
+    else cash += total;
+    const label = dhakaDate(new Date(s.created_at));
+    const b = bucketMap.get(label) ?? { total: 0, count: 0 };
+    b.total += total;
+    b.count += 1;
+    bucketMap.set(label, b);
+  }
+  return {
+    ...base,
+    cash,
+    partner,
+    kisti,
+    byDay: [...bucketMap.entries()]
+      .map(([day, v]) => ({ day, total: v.total, count: v.count }))
+      .sort((a, b) => (a.day < b.day ? -1 : 1)),
+  };
+}
+
+export type ManagerMonthDues = {
+  /** Legacy kisti dues only (H-9 decision A) — what customers themself owe. */
+  customerDues: number;
+  customersOwing: number;
+  partner: {
+    /** What partners still owe us at month-end (pending cases). */
+    receivable: number;
+    /** Settled in or before this month. */
+    collected: number;
+    /** Pending at month-end. */
+    pending: number;
+  };
+};
+
+/** Every figure a manager's monthly report shows for one branch + one month. */
+export type ManagerMonthlyData = {
+  branchId: string;
+  month: MonthString;
+  range: MonthRange;
+  sales: ManagerMonthSales;
+  /** All money in this month, every method (Σ income transactions). */
+  cashCollected: number;
+  dues: ManagerMonthDues;
+};
+
+/** Every figure a manager's monthly report shows for one branch + one month. */
+export async function fetchManagerMonthlyBranchData(
+  branchId: string,
+  month: MonthString,
+): Promise<ManagerMonthlyData> {
+  const range = monthRange(month);
+  const [salesRows, txRows] = await Promise.all([
+    fetchAllPages(
+      supabase
+        .from("sales")
+        .select("id,total,paid,status,sale_type,created_at,sale_items(price)")
+        .eq("branch_id", branchId)
+        .gte("created_at", range.startIso)
+        .lte("created_at", range.endIso)
+        .order("created_at", { ascending: false }),
+    ),
+    fetchAllPages(
+      supabase
+        .from("transactions")
+        .select("kind,amount,method,category")
+        .eq("branch_id", branchId)
+        .gte("created_at", range.startIso)
+        .lte("created_at", range.endIso),
+    ),
+  ]);
+
+  const sales = salesRows as unknown as ManagerMonthSaleRow[];
+  const saleIds = sales.map((s) => s.id);
+
+  // Finance cases for the month's sales (partner split) + the dues
+  // as-of inputs. These depend on the first batch, so they run second.
+  const [monthCases, duesSales, duesCases, duesPlans, duesInstallments] = await Promise.all([
+    saleIds.length > 0
+      ? fetchAllPages(
+          supabase
+            .from("finance_cases")
+            .select("id,sale_id,amount,status,created_at,settled_at")
+            .in("sale_id", saleIds),
+        )
+      : Promise.resolve([] as unknown[]),
+    fetchAllPages(
+      supabase
+        .from("sales")
+        .select("id,customer_id,total,paid,status,created_at")
+        .eq("branch_id", branchId)
+        .lte("created_at", range.endIso),
+    ),
+    fetchAllPages(
+      supabase
+        .from("finance_cases")
+        .select("sale_id,amount,status,created_at,settled_at")
+        .eq("branch_id", branchId)
+        .lte("created_at", range.endIso),
+    ),
+    fetchAllPages(
+      supabase
+        .from("installment_plans")
+        .select("id,customer_id,created_at")
+        .eq("branch_id", branchId)
+        .lte("created_at", range.endIso),
+    ),
+    fetchAllPages(
+      supabase
+        .from("installments")
+        .select("plan_id,amount,paid_amount,cancelled")
+        .eq("branch_id", branchId),
+    ),
+  ]);
+
+  const caseSaleIds = new Set(
+    (monthCases as { sale_id: string | null }[])
+      .map((c) => c.sale_id)
+      .filter((id): id is string => !!id),
+  );
+  const salesAgg = aggregateManagerMonthSales(sales, caseSaleIds);
+
+  // Cash collected: income transactions only. No expense, purchase or
+  // stock figure is read here at all.
+  const cashCollected = (txRows as MonthTxRow[])
+    .filter((t) => t.kind === "income")
+    .reduce((a, t) => a + Number(t.amount), 0);
+
+  const dues = aggregateMonthDues({
+    sales: duesSales as unknown as DuesSaleRow[],
+    cases: duesCases as unknown as DuesCaseRow[],
+    // No purchases are read for a manager, so supplier dues are never
+    // computed — the manager sees customer + partner dues only.
+    purchases: [],
+    plans: duesPlans as unknown as DuesPlanRow[],
+    installments: duesInstallments as unknown as DuesInstallmentRow[],
+    monthEndIso: range.endIso,
+  });
+
+  return {
+    branchId,
+    month,
+    range,
+    sales: salesAgg,
+    cashCollected,
+    dues: {
+      customerDues: dues.customerDues,
+      customersOwing: dues.customersOwing,
+      partner: dues.partner,
+    },
   };
 }

@@ -10,13 +10,23 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import { BossStat } from "@/components/boss/DailyBranchScreen";
-import { BarList, BOSS_CARD_BORDER, countLabel, Row, Slide } from "@/components/boss/deck-shared";
 import {
+  BarList,
+  BOSS_CARD_BORDER,
+  ComparisonRow,
+  countLabel,
+  Row,
+  Slide,
+} from "@/components/boss/deck-shared";
+import {
+  fetchYearTotals,
   fetchYearlyBranchData,
   yearLabel,
   yearOptions,
+  type PeriodTotals,
   type YearlyBranchData,
 } from "@/lib/boss-yearly";
+import { compareText, compareToPrevious } from "@/lib/manager-report";
 import type { BossBranch } from "@/lib/boss-daily";
 
 /**
@@ -90,8 +100,9 @@ export function YearlyDeck({
   slideSwipeEnabled?: boolean;
   embedded?: boolean;
 }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const [data, setData] = useState<YearlyBranchData | null>(null);
+  const [prev, setPrev] = useState<PeriodTotals | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [api, setApi] = useState<CarouselApi | undefined>(undefined);
@@ -100,8 +111,18 @@ export function YearlyDeck({
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setPrev(null);
     try {
-      setData(await fetchYearlyBranchData(branch.id, year));
+      // Previous-year totals load in parallel with the year data.
+      // The comparison must never fail the deck: a failed totals
+      // fetch hides the comparison card, the year's figures still
+      // render.
+      const [yearData, prevTotals] = await Promise.all([
+        fetchYearlyBranchData(branch.id, year),
+        fetchYearTotals(branch.id, String(Number(year) - 1)).catch(() => null),
+      ]);
+      setData(yearData);
+      setPrev(prevTotals);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load this year.");
     } finally {
@@ -124,6 +145,11 @@ export function YearlyDeck({
   }, [api]);
 
   const goTo = (i: number) => api?.scrollTo(i);
+
+  // Previous-year comparisons, only when the totals fetch succeeded.
+  const salesCmp = data && prev ? compareToPrevious(data.sales.total, prev.salesTotal) : null;
+  const cashCmp =
+    data && prev ? compareToPrevious(data.cashFlow.moneyIn, prev.cashCollected) : null;
 
   return (
     <div className="mx-auto w-full max-w-4xl xl:max-w-5xl">
@@ -193,12 +219,12 @@ export function YearlyDeck({
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <BossStat
-                      label={t("Provisional profit")}
+                      label={t("Profit (on paper)")}
                       value={taka(data.profit.provisional)}
                       sub={t("Sales in full, incl. partner receivables")}
                     />
                     <BossStat
-                      label={t("Confirmed profit")}
+                      label={t("Profit (cash in hand)")}
                       value={taka(data.profit.confirmed)}
                       sub={t("Only money actually received")}
                     />
@@ -208,6 +234,25 @@ export function YearlyDeck({
                     {countLabel(data.sales.count, t("invoice"), t("invoices"))} ·{" "}
                     {countLabel(data.sales.phones, t("phone"), t("phones"))}
                   </p>
+                  {salesCmp && cashCmp ? (
+                    <div
+                      className={`space-y-2 rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}
+                    >
+                      <div className="font-display text-base font-bold tracking-tight">
+                        {t("Compared with last year")}
+                      </div>
+                      <ComparisonRow
+                        label={t("Total sales")}
+                        text={compareText(salesCmp, salesCmp.diff, "year", lang)}
+                        direction={salesCmp.direction}
+                      />
+                      <ComparisonRow
+                        label={t("Total cash collected")}
+                        text={compareText(cashCmp, cashCmp.diff, "year", lang)}
+                        direction={cashCmp.direction}
+                      />
+                    </div>
+                  ) : null}
                 </Slide>
               </CarouselItem>
 
@@ -425,10 +470,10 @@ export function YearlyDeck({
                     <Row
                       label="Net profit"
                       value={taka(data.profit.provisional)}
-                      sub={t("Provisional profit")}
+                      sub={t("Profit (on paper)")}
                     />
                     <Row
-                      label="Confirmed profit"
+                      label="Profit (cash in hand)"
                       value={taka(data.profit.confirmed)}
                       sub={t("Only money actually received")}
                     />

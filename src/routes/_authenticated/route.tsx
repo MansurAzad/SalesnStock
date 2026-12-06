@@ -65,6 +65,11 @@ export const Route = createFileRoute("/_authenticated")({
 
 const nav = [
   { key: "dashboard", to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  // Manager shop report: visible to branch_manager only (canAccessMenu
+  // gates "my-shop-report" to exactly that role). Placed first so a
+  // shop manager finds their own report immediately; it is also in the
+  // mobile bottom nav (first three visible items) for the same reason.
+  { key: "my-shop-report", to: "/my-shop-report", label: "My shop report", icon: Store },
   { key: "pos", to: "/pos", label: "POS", icon: ShoppingCart },
   { key: "inventory", to: "/inventory", label: "Inventory", icon: Boxes },
   { key: "inventory", to: "/service", label: "Service history", icon: Wrench },

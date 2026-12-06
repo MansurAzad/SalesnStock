@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  aggregatePeriodCashCollected,
+  aggregatePeriodSalesTotal,
   aggregateYearSales,
   currentYear,
   isValidYear,
@@ -99,5 +101,76 @@ describe("aggregateYearSales", () => {
       phones: 0,
       byMonth: [],
     });
+  });
+});
+
+describe("year totals (previous-year comparison)", () => {
+  it("sums a full year's non-returned sales", () => {
+    expect(
+      aggregatePeriodSalesTotal([
+        { total: 500000, status: "completed" },
+        { total: "1200000", status: "active" },
+        { total: 300000, status: "returned" },
+      ]),
+    ).toBe(1700000);
+  });
+
+  it("a returned-only year totals zero", () => {
+    expect(
+      aggregatePeriodSalesTotal([
+        { total: 9999, status: "returned" },
+        { total: 8888, status: "returned" },
+      ]),
+    ).toBe(0);
+  });
+
+  it("an empty year totals zero", () => {
+    expect(aggregatePeriodSalesTotal([])).toBe(0);
+    expect(aggregatePeriodCashCollected([])).toBe(0);
+  });
+
+  it("sums income transactions only, expenses ignored", () => {
+    expect(
+      aggregatePeriodCashCollected([
+        { kind: "income", amount: 1500000 },
+        { kind: "income", amount: "250000" },
+        { kind: "expense", amount: 800000 },
+      ]),
+    ).toBe(1750000);
+  });
+
+  it("matches the full year aggregate on the same rows", () => {
+    // The light totals must agree with sales.total of the full year
+    // fetch — same rows, same returned-sale rule.
+    const sales = [
+      {
+        id: "a",
+        total: 100000,
+        paid: 100000,
+        status: "completed",
+        sale_type: "cash",
+        created_at: "2026-03-05T10:00:00.000Z",
+        sale_items: [],
+      },
+      {
+        id: "b",
+        total: 60000,
+        paid: 20000,
+        status: "completed",
+        sale_type: "installment",
+        created_at: "2026-11-06T10:00:00.000Z",
+        sale_items: [],
+      },
+      {
+        id: "c",
+        total: 45000,
+        paid: 45000,
+        status: "returned",
+        sale_type: "cash",
+        created_at: "2026-12-07T10:00:00.000Z",
+        sale_items: [],
+      },
+    ];
+    expect(aggregatePeriodSalesTotal(sales)).toBe(aggregateYearSales(sales, new Set()).total);
   });
 });

@@ -1,10 +1,28 @@
+import { supabase } from "@/integrations/supabase/client";
 import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
+import { fetchAllPages } from "@/lib/paginated-query";
 import {
+  aggregatePeriodCashCollected,
+  aggregatePeriodSalesTotal,
   aggregatePeriodSales,
   fetchPeriodBranchData,
   type MonthSaleRow,
   type PeriodBranchData,
   type PeriodRange,
+  type PeriodSaleTotalRow,
+  type PeriodTotals,
+  type PeriodTxRow,
+} from "@/lib/boss-monthly";
+
+// The previous-year comparison reuses the monthly deck's light totals
+// helpers — same two figures (sales.total, cashFlow.moneyIn), same
+// returned-sale and income-only rules.
+export {
+  aggregatePeriodCashCollected,
+  aggregatePeriodSalesTotal,
+  type PeriodSaleTotalRow,
+  type PeriodTotals,
+  type PeriodTxRow,
 } from "@/lib/boss-monthly";
 
 /**
@@ -150,5 +168,38 @@ export async function fetchYearlyBranchData(
     stock: p.stock,
     slow: p.slow,
     top: p.top,
+  };
+}
+
+/**
+ * Light previous-year totals for one branch + one year — the same two
+ * narrow selects as fetchPeriodTotals, over the year range: no
+ * sale_items, stock, dues or expenses. Mirrors exactly the two figures
+ * the deck compares: sales.total and cashFlow.moneyIn of
+ * fetchYearlyBranchData.
+ */
+export async function fetchYearTotals(branchId: string, year: YearString): Promise<PeriodTotals> {
+  const range = yearRange(year);
+  const [salesRows, txRows] = await Promise.all([
+    fetchAllPages(
+      supabase
+        .from("sales")
+        .select("id,total,paid,status")
+        .eq("branch_id", branchId)
+        .gte("created_at", range.startIso)
+        .lte("created_at", range.endIso),
+    ),
+    fetchAllPages(
+      supabase
+        .from("transactions")
+        .select("kind,amount")
+        .eq("branch_id", branchId)
+        .gte("created_at", range.startIso)
+        .lte("created_at", range.endIso),
+    ),
+  ]);
+  return {
+    salesTotal: aggregatePeriodSalesTotal(salesRows as unknown as PeriodSaleTotalRow[]),
+    cashCollected: aggregatePeriodCashCollected(txRows as unknown as PeriodTxRow[]),
   };
 }

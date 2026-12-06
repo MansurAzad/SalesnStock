@@ -6,6 +6,8 @@ import {
   aggregateMonthDues,
   aggregateMonthSales,
   aggregateMonthStock,
+  aggregatePeriodCashCollected,
+  aggregatePeriodSalesTotal,
   buildMonthlyPL,
   currentMonth,
   isValidMonth,
@@ -313,5 +315,80 @@ describe("buildMonthlyPL", () => {
       expenses: 12000,
       netProfit: 18000,
     });
+  });
+});
+
+describe("period totals (previous-month comparison)", () => {
+  it("sums non-returned sales, string totals included", () => {
+    expect(
+      aggregatePeriodSalesTotal([
+        { total: 20000, status: "completed" },
+        { total: "15490", status: "active" },
+        { total: 80000, status: "returned" },
+      ]),
+    ).toBe(35490);
+  });
+
+  it("excludes returned sales from every figure — a returned-only period is zero", () => {
+    expect(aggregatePeriodSalesTotal([{ total: 9999, status: "returned" }])).toBe(0);
+  });
+
+  it("an empty period totals zero", () => {
+    expect(aggregatePeriodSalesTotal([])).toBe(0);
+    expect(aggregatePeriodCashCollected([])).toBe(0);
+  });
+
+  it("sums income transactions only, every method", () => {
+    expect(
+      aggregatePeriodCashCollected([
+        { kind: "income", amount: 20000 },
+        { kind: "income", amount: "5000" },
+        { kind: "expense", amount: 90000 },
+        { kind: "expense", amount: 3000 },
+      ]),
+    ).toBe(25000);
+  });
+
+  it("matches the full aggregates on the same rows", () => {
+    // The light totals must agree with sales.total / cashFlow.moneyIn
+    // of the full month fetch — same rows, same rules.
+    const sales = [
+      {
+        id: "a",
+        total: 20000,
+        paid: 20000,
+        status: "completed",
+        sale_type: "cash",
+        created_at: "2026-12-05T10:00:00.000Z",
+        sale_items: [],
+      },
+      {
+        id: "b",
+        total: 15490,
+        paid: 5000,
+        status: "completed",
+        sale_type: "installment",
+        created_at: "2026-12-06T10:00:00.000Z",
+        sale_items: [],
+      },
+      {
+        id: "c",
+        total: 80000,
+        paid: 80000,
+        status: "returned",
+        sale_type: "cash",
+        created_at: "2026-12-07T10:00:00.000Z",
+        sale_items: [],
+      },
+    ];
+    const tx = [
+      { kind: "income", amount: 20000, method: "cash", category: "" },
+      { kind: "income", amount: 5000, method: "bkash", category: "" },
+      { kind: "expense", amount: 3000, method: "cash", category: "Rent" },
+    ];
+    expect(aggregatePeriodSalesTotal(sales)).toBe(aggregateMonthSales(sales, new Set()).total);
+    expect(aggregatePeriodCashCollected(tx)).toBe(
+      aggregateMonthCashFlow({ opening: 0, tx }).moneyIn,
+    );
   });
 });

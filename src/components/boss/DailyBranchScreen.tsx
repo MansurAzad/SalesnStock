@@ -5,16 +5,29 @@ import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { dailyBranchDataToSummary, downloadBranchDailySummaryPng } from "@/lib/boss-nightly";
-import { BOSS_CARD_BORDER, countLabel } from "@/components/boss/deck-shared";
+import {
+  BOSS_CARD_BORDER,
+  ComparisonRow,
+  SummaryCard,
+  countLabel,
+} from "@/components/boss/deck-shared";
 import {
   fetchDailyBranch,
+  fetchDailyTotals,
   formatDhakaDate,
   type BossBranchRef,
   type CashPosition,
   type DailyBranchData,
+  type DailyTotals,
   type DuesSummary,
   type PartnerPendingSummary,
 } from "@/lib/boss-daily";
+import {
+  buildDailySummary,
+  compareText,
+  compareToPrevious,
+  previousDay,
+} from "@/lib/manager-report";
 
 /**
  * Boss dashboard — brand-shop daily screen (Phase 1).
@@ -61,7 +74,7 @@ export function BossProfitCards({
   return (
     <div className="grid grid-cols-2 gap-4">
       <div className={`rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}>
-        <div className="text-sm font-semibold text-muted-foreground">{t("Provisional profit")}</div>
+        <div className="text-sm font-semibold text-muted-foreground">{t("Profit (on paper)")}</div>
         <div className="font-display mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular dark:text-emerald-400">
           {taka(provisional)}
         </div>
@@ -70,7 +83,9 @@ export function BossProfitCards({
         </div>
       </div>
       <div className={`rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}>
-        <div className="text-sm font-semibold text-muted-foreground">{t("Confirmed profit")}</div>
+        <div className="text-sm font-semibold text-muted-foreground">
+          {t("Profit (cash in hand)")}
+        </div>
         <div className="font-display mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular dark:text-emerald-400">
           {taka(confirmed)}
         </div>
@@ -145,8 +160,9 @@ export function BossDuesCard({
 // ---------------------------------------------------------------------------
 
 export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; date: string }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const [data, setData] = useState<DailyBranchData | null>(null);
+  const [prev, setPrev] = useState<DailyTotals | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -154,11 +170,20 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    // Yesterday's totals ride alongside today's fetch but must never
+    // fail the screen: a failed comparison just hides the comparison
+    // card, today's figures still render.
     try {
-      setData(await fetchDailyBranch(branch.id, date));
+      const [today, yesterday] = await Promise.all([
+        fetchDailyBranch(branch.id, date),
+        fetchDailyTotals(branch.id, previousDay(date)).catch(() => null),
+      ]);
+      setData(today);
+      setPrev(yesterday);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setData(null);
+      setPrev(null);
     } finally {
       setLoading(false);
     }
@@ -167,6 +192,9 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
   useEffect(() => {
     void load();
   }, [load]);
+
+  const salesCmp = data && prev ? compareToPrevious(data.sales.total, prev.salesTotal) : null;
+  const cashCmp = data && prev ? compareToPrevious(data.cashCollected, prev.cashCollected) : null;
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 py-4 xl:max-w-4xl">
@@ -226,6 +254,36 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
 
       {data && (
         <>
+          <SummaryCard
+            {...buildDailySummary(
+              {
+                phones: data.sales.phones,
+                invoices: data.sales.count,
+                salesTotal: data.sales.total,
+                cashCollected: data.cashCollected,
+                duesTotal: data.dues.total + data.partnerPending.total,
+                customersOwing: data.dues.customers,
+              },
+              lang,
+            )}
+          />
+
+          {prev && salesCmp && cashCmp && (
+            <Card className={`p-5 ${BOSS_CARD_BORDER}`}>
+              <div className="mb-1 text-sm font-bold">{t("Compared with yesterday")}</div>
+              <ComparisonRow
+                label={t("Today's sales")}
+                text={compareText(salesCmp, salesCmp.diff, "day", lang)}
+                direction={salesCmp.direction}
+              />
+              <ComparisonRow
+                label={t("Cash collected")}
+                text={compareText(cashCmp, cashCmp.diff, "day", lang)}
+                direction={cashCmp.direction}
+              />
+            </Card>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
             <BossStat
               label={t("Today's sales")}
