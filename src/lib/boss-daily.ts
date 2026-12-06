@@ -42,15 +42,12 @@ export type BossBranch = {
   brand: string | null;
   is_dealer_house: boolean;
   active: boolean;
-  /** Deterministic palette colour (branches has no colour column). */
-  color: string;
 };
 
 /** The minimal branch reference the daily screens take as a prop. */
 export type BossBranchRef = {
   id: string;
   name: string;
-  color?: string;
   /** Brand the shop sells (from branches.brand); null for the dealer house. */
   brand?: string | null;
 };
@@ -73,24 +70,6 @@ export function bossScreenKind(
   return isDealerHouseBranch(b) ? "dealer-house" : "brand-shop";
 }
 
-const BRANCH_PALETTE = [
-  "#2563eb", // blue
-  "#16a34a", // green
-  "#dc2626", // red
-  "#d97706", // amber
-  "#7c3aed", // violet
-  "#0891b2", // cyan
-  "#db2777", // pink
-  "#65a30d", // lime
-];
-
-/** Stable colour for a branch id, so the boss shell's 3D buttons and the screens agree. */
-export function branchColor(branchId: string): string {
-  let h = 0;
-  for (let i = 0; i < branchId.length; i++) h = (h * 31 + branchId.charCodeAt(i)) >>> 0;
-  return BRANCH_PALETTE[h % BRANCH_PALETTE.length] ?? BRANCH_PALETTE[0] ?? "#2563eb";
-}
-
 /** All active branches, dealer house first — the boss's branch list. Never hardcoded. */
 export async function fetchBossBranches(): Promise<BossBranch[]> {
   const rows = await fetchAllPages(
@@ -107,7 +86,6 @@ export async function fetchBossBranches(): Promise<BossBranch[]> {
     brand: (b.brand as string | null) ?? null,
     is_dealer_house: !!(b.is_dealer_house as boolean | null),
     active: true,
-    color: branchColor(b.id as string),
   }));
 }
 

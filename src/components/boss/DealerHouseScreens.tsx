@@ -66,19 +66,13 @@ export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; da
   return (
     <div className="mx-auto w-full max-w-2xl space-y-3 p-4">
       <div className="flex items-start gap-3">
-        <div
-          className="mt-1 h-3 w-3 shrink-0 rounded-full"
-          style={{ backgroundColor: branch.color ?? "#2563eb" }}
-        />
+        <div className="mt-1.5 h-3 w-3 shrink-0 rounded-sm bg-primary" />
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-2xl font-bold tracking-tight">{branch.name}</h1>
           <div className="text-sm text-muted-foreground">{formatDhakaDate(date)}</div>
         </div>
-        <span className="flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-          <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-          </span>
+        <span className="flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+          <span className="h-2 w-2 rounded-full bg-emerald-600" />
           {t("Live")}
         </span>
         <Button
@@ -132,7 +126,7 @@ export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; da
       <div className="text-center text-sm font-bold">{t(SCREENS[page] ?? "Stock in-out")}</div>
 
       {error && (
-        <Card className="border-destructive/40 bg-destructive/10 p-4">
+        <Card className="border-destructive/50 bg-card p-4">
           <p className="text-sm font-semibold text-destructive">
             {t("Could not load today's figures")}
           </p>

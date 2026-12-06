@@ -85,9 +85,9 @@ export const Route = createFileRoute("/_authenticated/boss")({
  *
  * Views:
  * - home: one line with all branches' combined today sales, then a
- *   grid of 3D branch buttons (one per branch from the branches table —
- *   never hardcoded) with brand colour, today's sales and a live dot.
- *   Tapping a button opens that branch's daily view; the small calendar
+ *   grid of branch cards (one per branch from the branches table —
+ *   never hardcoded) with today's sales and a live dot.
+ *   Tapping a card opens that branch's daily view; the small calendar
  *   button on a card opens that branch's monthly deck directly.
  * - daily: a swipeable carousel, one screen per branch (dealer house
  *   gets its 3 screens via DealerHouseScreens). A screen stays until
@@ -236,7 +236,7 @@ function BossDashboard() {
 
   if (!allowed) {
     return (
-      <div className="mx-auto mt-24 max-w-md rounded-2xl border bg-card p-8 text-center">
+      <div className="mx-auto mt-24 max-w-md rounded-xl border bg-card p-8 text-center shadow-sm">
         <Crown className="mx-auto h-8 w-8 text-primary" />
         <h2 className="font-display mt-4 text-xl font-bold tracking-tight">
           {t("Not authorized")}
@@ -307,7 +307,7 @@ function BossDashboard() {
               {t("Loading…")}
             </p>
           ) : error ? (
-            <div className="rounded-2xl border border-destructive/50 bg-destructive/10 p-8 text-center">
+            <div className="rounded-xl border border-destructive/50 bg-card p-8 text-center shadow-sm">
               <p className="text-sm font-semibold">{error}</p>
               <Button variant="outline" size="sm" className="mt-4" onClick={() => void loadHome()}>
                 {t("Refresh")}
@@ -315,7 +315,7 @@ function BossDashboard() {
             </div>
           ) : (
             <div>
-              <div className="mb-4 rounded-2xl border border-primary/40 bg-primary/5 p-4 shadow-[0_0_24px_-6px_var(--primary)] backdrop-blur">
+              <div className="mb-4 rounded-xl border bg-card p-4 shadow-sm">
                 <div className="text-sm font-semibold text-muted-foreground">
                   {t("All branches today")}
                 </div>
@@ -437,7 +437,7 @@ function BossDashboard() {
                   <CarouselItem key={b.id}>
                     {period === "daily" ? (
                       <DailyBranchScreens
-                        branch={{ id: b.id, name: b.name, color: b.color }}
+                        branch={{ id: b.id, name: b.name }}
                         date={today}
                         isDealerHouse={b.is_dealer_house}
                       />
@@ -494,7 +494,7 @@ function BossDashboard() {
   );
 }
 
-/** One 3D branch button: brand colour, name, today's sales, live dot. */
+/** One branch card: name, today's sales, live dot. Flat business card — no brand colour, no gradient, no gloss. */
 function BranchButton({
   branch,
   todaySales,
@@ -520,19 +520,11 @@ function BranchButton({
           onOpen();
         }
       }}
-      className="relative min-h-32 cursor-pointer overflow-hidden rounded-3xl p-4 text-left text-white transition-transform duration-150 active:translate-y-0.5"
-      style={{
-        background: `linear-gradient(150deg, ${branch.color} 0%, ${branch.color} 55%, #0f172a 135%)`,
-        boxShadow: `0 14px 28px -12px ${branch.color}cc, inset 0 1px 0 rgba(255,255,255,0.35), inset 0 -10px 18px rgba(0,0,0,0.28)`,
-      }}
+      className="min-h-32 cursor-pointer rounded-xl border bg-card p-4 text-left shadow-sm transition-colors hover:border-primary/50 hover:shadow"
     >
-      <span className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-white/25 to-transparent" />
-      <span className="relative flex items-start justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-white/85">
-          <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-300 opacity-75" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-300" />
-          </span>
+      <span className="flex items-start justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+          <span className="h-2 w-2 rounded-full bg-emerald-600" />
           {t("Live")}
         </span>
         <button
@@ -542,21 +534,19 @@ function BranchButton({
             e.stopPropagation();
             onMonthly();
           }}
-          className="rounded-full bg-white/20 p-1.5 backdrop-blur transition-colors hover:bg-white/35"
+          className="rounded-md border bg-card p-1.5 text-muted-foreground transition-colors hover:text-foreground"
         >
           <CalendarDays className="h-4 w-4" />
         </button>
       </span>
-      <span className="font-display relative mt-3 block text-lg leading-tight font-bold">
-        {branch.name}
-      </span>
-      <span className="relative block text-xs font-semibold text-white/80">
+      <span className="font-display mt-3 block text-lg leading-tight font-bold">{branch.name}</span>
+      <span className="block text-xs font-semibold text-muted-foreground">
         {branch.is_dealer_house ? t("Dealer house") : (branch.brand ?? t("Branch"))}
       </span>
-      <span className="font-display relative mt-2 block text-2xl font-bold tracking-tight tabular">
+      <span className="font-display mt-2 block text-2xl font-bold tracking-tight tabular">
         {taka(todaySales)}
       </span>
-      <span className="relative block text-[11px] font-semibold text-white/75">
+      <span className="block text-[11px] font-semibold text-muted-foreground">
         {t("Today's sales")} · {invoiceCount} {t("invoices")}
       </span>
     </div>

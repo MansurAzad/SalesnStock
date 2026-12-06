@@ -223,9 +223,9 @@ export function renderBranchDailySummarySvg(summary: BranchDailySummary): string
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${IMAGE_WIDTH}" height="${height}" viewBox="0 0 ${IMAGE_WIDTH} ${height}">` +
     `<rect width="${IMAGE_WIDTH}" height="${height}" fill="#ffffff"/>` +
-    `<rect width="${IMAGE_WIDTH}" height="170" fill="#14532d"/>` +
+    `<rect width="${IMAGE_WIDTH}" height="170" fill="#0f172a"/>` +
     `<text x="48" y="72" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="44" font-weight="800" fill="#ffffff">${escapeXml(summary.branchName)}</text>` +
-    `<text x="48" y="122" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="32" fill="#bbf7d0">${escapeXml(title)} · Daily summary · ${escapeXml(summary.date)}</text>` +
+    `<text x="48" y="122" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="32" fill="#cbd5e1">${escapeXml(title)} · Daily summary · ${escapeXml(summary.date)}</text>` +
     body +
     `<text x="48" y="${height - 34}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" fill="#94a3b8">SalesnStock · Figures up to the send time; sales after that appear in the next nightly summary.</text>` +
     `</svg>`

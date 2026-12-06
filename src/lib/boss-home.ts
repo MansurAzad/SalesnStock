@@ -14,9 +14,8 @@ import {
  * Direct Supabase reads held in plain component state, never useQuery /
  * the persisted TanStack cache — the same rule as src/lib/boss-daily.ts
  * (audit H-1: the IndexedDB-persisted cache can serve last week's money
- * rows as today's). Branch list and branch colours come from
- * src/lib/boss-daily.ts (fetchBossBranches / branchColor) so the shell's
- * 3D buttons and the daily screens always agree.
+ * rows as today's). Branch list comes from src/lib/boss-daily.ts
+ * (fetchBossBranches).
  *
  * All day boundaries are Dhaka calendar days (M-8).
  */

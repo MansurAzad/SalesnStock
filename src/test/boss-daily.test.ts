@@ -9,7 +9,6 @@ import {
   aggregateStockMovement,
   aggregateStockOnHand,
   bossScreenKind,
-  branchColor,
   computeDailyProfit,
   dhakaWeekday,
   formatDhakaDate,
@@ -322,10 +321,5 @@ describe("dealer-house vs brand-shop selection", () => {
     expect(bossScreenKind({ is_dealer_house: true })).toBe("dealer-house");
     expect(bossScreenKind({ is_dealer_house: false })).toBe("brand-shop");
     expect(bossScreenKind({ name: "Konabari Dealer House" } as never)).toBe("brand-shop");
-  });
-
-  it("gives a branch a stable colour from its id", () => {
-    expect(branchColor("abc-123")).toBe(branchColor("abc-123"));
-    expect(typeof branchColor("abc-123")).toBe("string");
   });
 });

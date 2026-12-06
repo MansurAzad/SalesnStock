@@ -21,7 +21,7 @@ export function Slide({ title, children }: { title: string; children: ReactNode 
 export function Row({ label, value, sub }: { label: string; value: string; sub?: string }) {
   const { t } = useT();
   return (
-    <div className="flex items-baseline justify-between gap-3 rounded-xl border bg-card/60 px-4 py-3 backdrop-blur">
+    <div className="flex items-baseline justify-between gap-3 rounded-lg border bg-card px-4 py-3 shadow-sm">
       <div>
         <div className="text-sm font-semibold">{t(label)}</div>
         {sub ? <div className="text-xs text-muted-foreground">{sub}</div> : null}
