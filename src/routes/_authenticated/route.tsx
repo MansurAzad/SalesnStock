@@ -80,7 +80,7 @@ const nav = [
   { key: "labels", to: "/labels", label: "Labels", icon: Barcode },
   { key: "reports", to: "/reports", label: "Reports", icon: FileBarChart },
   { key: "insights", to: "/insights", label: "AI insights", icon: Sparkles },
-  { key: "boss", to: "/boss", label: "Boss dashboard", icon: Crown },
+  { key: "boss", to: "/boss", label: "Owner dashboard", icon: Crown },
   { key: "branches", to: "/branches", label: "Branches", icon: Store, hq: true },
   { key: "users", to: "/users", label: "Users", icon: ShieldCheck, hq: true },
   { key: "sync", to: "/sync", label: "Offline sync", icon: RefreshCw },

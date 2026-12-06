@@ -914,7 +914,7 @@ function SettingsPage() {
               <h2 className="font-semibold">{t("Nightly summary")}</h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 {t(
-                  "Every night each branch's daily summary is rendered as an image at the time below and sent through the channels you enable. The boss can also download the image in the app with no setup.",
+                  "Every night each branch's daily summary is rendered as an image at the time below and sent through the channels you enable. The owner can also download the image in the app with no setup.",
                 )}
               </p>
               {isOwner && (
@@ -944,7 +944,7 @@ function SettingsPage() {
                   <Input
                     id="nightly-email"
                     type="email"
-                    placeholder="boss@example.com"
+                    placeholder="owner@example.com"
                     value={nightlyEmail}
                     onChange={(e) => setNightlyEmail(e.target.value)}
                   />
