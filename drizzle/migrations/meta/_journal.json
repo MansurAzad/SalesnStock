@@ -414,6 +414,20 @@
       "when": 1796493946111,
       "tag": "0058_boss_nightly_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796500292100,
+      "tag": "0059_owner_role_enum",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796500293105,
+      "tag": "0060_owner_role_functions",
+      "breakpoints": true
     }
   ]
 }

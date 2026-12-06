@@ -57,14 +57,27 @@ function AuthPage() {
     }
   }
 
+  // The owner account lands on its fullscreen boss dashboard, not the
+  // staff dashboard (which it cannot see anyway). Any other role, or a
+  // role lookup that fails, lands on /dashboard as before.
+  async function isOwnerAccount(userId: string) {
+    const { data } = await supabase.from("user_roles").select("role").eq("user_id", userId);
+    return (data ?? []).some((r) => r.role === "owner");
+  }
+
   async function submit(e: { preventDefault(): void }) {
     e.preventDefault();
     setBusy(true);
     try {
       if (mode === "in") {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        const { data: signedIn, error } = await supabase.auth.signInWithPassword({
+          email,
+          password,
+        });
         if (error) throw error;
-        nav({ to: "/dashboard" });
+        const to =
+          signedIn.user && (await isOwnerAccount(signedIn.user.id)) ? "/boss" : "/dashboard";
+        nav({ to });
       } else if (mode === "up") {
         const { error } = await supabase.auth.signUp({
           email,
@@ -78,7 +91,11 @@ function AuthPage() {
         const { error } = await supabase.auth.updateUser({ password });
         if (error) throw error;
         toast.success("Password updated");
-        nav({ to: "/dashboard" });
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        const to = user && (await isOwnerAccount(user.id)) ? "/boss" : "/dashboard";
+        nav({ to });
       }
     } catch (err) {
       toast.error((err as Error).message);

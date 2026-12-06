@@ -12,14 +12,14 @@ const user = (roles: string[], canWriteHq: boolean) => ({
 });
 
 describe("boss dashboard role gate", () => {
-  it("BOSS_ROLES is exactly the four boss roles", () => {
+  it("BOSS_ROLES is exactly the five boss roles", () => {
     expect([...BOSS_ROLES].sort()).toEqual(
-      ["accountant", "auditor", "dealer_admin", "super_admin"].sort(),
+      ["accountant", "auditor", "dealer_admin", "owner", "super_admin"].sort(),
     );
   });
 
-  it("allows exactly super_admin, dealer_admin, auditor, accountant", () => {
-    for (const role of ["super_admin", "dealer_admin", "auditor", "accountant"]) {
+  it("allows exactly super_admin, dealer_admin, auditor, accountant, owner", () => {
+    for (const role of ["super_admin", "dealer_admin", "auditor", "accountant", "owner"]) {
       expect(canAccessBoss([role])).toBe(true);
     }
   });
@@ -29,15 +29,15 @@ describe("boss dashboard role gate", () => {
     expect(canAccessBoss(["sales"])).toBe(false);
     expect(canAccessBoss([])).toBe(false);
     expect(canAccessBoss(["dealer_house_admin"])).toBe(false);
-    expect(canAccessBoss(["owner"])).toBe(false);
   });
 
-  it("canAccessMenu('boss') allows the four roles and no others", () => {
-    // HQ writers get it through canWriteHq; auditor/accountant through the role list.
+  it("canAccessMenu('boss') allows the five roles and no others", () => {
+    // HQ writers get it through canWriteHq; auditor/accountant/owner through the role list.
     expect(canAccessMenu("boss", user(["super_admin"], true))).toBe(true);
     expect(canAccessMenu("boss", user(["dealer_admin"], true))).toBe(true);
     expect(canAccessMenu("boss", user(["auditor"], false))).toBe(true);
     expect(canAccessMenu("boss", user(["accountant"], false))).toBe(true);
+    expect(canAccessMenu("boss", user(["owner"], false))).toBe(true);
     expect(canAccessMenu("boss", user(["branch_manager"], false))).toBe(false);
     expect(canAccessMenu("boss", user(["sales"], false))).toBe(false);
     expect(canAccessMenu("boss", user([], false))).toBe(false);

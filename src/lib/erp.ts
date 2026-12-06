@@ -9,13 +9,21 @@ export const HQ_WRITE = ["super_admin", "dealer_admin"];
 
 /**
  * Boss dashboard roles (verified against the app_role enum in
- * drizzle/migrations/0000_migration.sql: 'super_admin','dealer_admin',
- * 'branch_manager','sales','accountant','auditor'). There is no
- * 'dealer_house_admin' role — the Dealer House Admin is 'dealer_admin'
- * (see roleLabel below). Exactly these four roles may see the boss
- * dashboard; branch_manager and sales never do.
+ * drizzle/migrations/0000_migration.sql, extended by 0059 with 'owner':
+ * 'super_admin','dealer_admin','branch_manager','sales','accountant',
+ * 'auditor','owner'). There is no 'dealer_house_admin' role — the Dealer
+ * House Admin is 'dealer_admin' (see roleLabel below). Exactly these five
+ * roles may see the boss dashboard; branch_manager and sales never do.
+ * The owner is read-only by construction (see canAccessMenu below and
+ * migration 0060: the owner is in no write-side role list).
  */
-export const BOSS_ROLES = ["super_admin", "dealer_admin", "auditor", "accountant"] as const;
+export const BOSS_ROLES = [
+  "super_admin",
+  "dealer_admin",
+  "auditor",
+  "accountant",
+  "owner",
+] as const;
 
 export function canAccessBoss(roles: readonly string[]): boolean {
   return roles.some((role) => (BOSS_ROLES as readonly string[]).includes(role));
@@ -98,6 +106,10 @@ export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
     "insights",
     "sync",
   ],
+  // The owner sees the boss dashboard and nothing else — no clutter.
+  // (The nightly settings page is reached from the boss dashboard, not
+  // from a menu entry; see canAccessMenu below.)
+  owner: ["boss"],
 };
 
 const ADMIN_ONLY_MENUS: readonly MenuKey[] = ["branches", "users", "audit", "settings"];
@@ -106,10 +118,15 @@ export function canAccessMenu(
   menu: MenuKey,
   user: Pick<Me, "roles" | "canWriteHq" | "menuGrants">,
 ) {
-  // The boss dashboard is role-gated to exactly the four boss roles —
+  // The boss dashboard is role-gated to exactly the five boss roles —
   // it is not an HQ-only menu (auditor and accountant are not HQ
   // writers) and it is never granted through extra_menus.
   if (menu === "boss") return canAccessBoss(user.roles);
+  // The owner sees ONLY the boss dashboard plus the nightly-settings
+  // card inside Settings (reached from the boss dashboard, never from a
+  // menu entry). No other menu, no matter what extra_menus rows exist —
+  // the owner is read-only by construction (migration 0060).
+  if (user.roles.includes("owner")) return menu === "settings";
   if (user.canWriteHq) return true;
   if (ADMIN_ONLY_MENUS.includes(menu)) return false;
   return (
@@ -154,6 +171,9 @@ export function navPathForLocation(path: string) {
 export function isHqUser(roles: string[], branchId: string | null) {
   return (
     roles.some((role) => HQ_WRITE.includes(role)) ||
+    // The owner reads every branch (SQL is_hq, migration 0060) — HQ-read
+    // regardless of branch, exactly like the HQ writers.
+    roles.includes("owner") ||
     (!branchId && roles.some((role) => ["accountant", "auditor"].includes(role)))
   );
 }
@@ -315,6 +335,7 @@ export const roleLabel: Record<string, string> = {
   sales: "Sales / Cashier",
   accountant: "Accountant",
   auditor: "Auditor",
+  owner: "Owner",
 };
 
 export function useSettings() {

@@ -87,15 +87,19 @@ function monthParts(month: MonthString): { y: number; mo: number } {
   return { y: m ? Number(m[1]) : 1970, mo: m ? Number(m[2]) : 1 };
 }
 
-export type MonthRange = {
-  month: MonthString;
-  /** First day, 'YYYY-MM-01'. */
+/** A date range a period fetch runs over (a month or a year). */
+export type PeriodRange = {
+  /** First day, 'YYYY-MM-DD'. */
   start: string;
   /** Last day, 'YYYY-MM-DD'. */
   end: string;
   /** Dhaka day-start / day-end instants for timestamptz filters. */
   startIso: string;
   endIso: string;
+};
+
+export type MonthRange = PeriodRange & {
+  month: MonthString;
 };
 
 /** First/last day of a month plus Dhaka ISO bounds for range filters. */
@@ -155,32 +159,57 @@ export type MonthSalesAgg = {
   byDay: { day: string; total: number; count: number }[];
 };
 
+/** One period's sales, bucketed by a caller-chosen label (day or month). */
+export type PeriodSalesAgg = {
+  /** Σ total over non-returned sales — includes partner receivables (H-6 headline). */
+  total: number;
+  /** Σ paid — cash / down payments actually collected at sale time. */
+  paid: number;
+  /** Σ (total − paid) — partner receivable created in the period. */
+  receivable: number;
+  count: number;
+  phones: number;
+  /** Σ purchase_price of the phones sold — COGS. */
+  cogs: number;
+  /** Cash sales (sale_type cash, no finance case). */
+  cash: number;
+  /** Partner-financed sales (a finance case exists for the sale). */
+  partner: number;
+  /** Kisti sales (sale_type installment). */
+  kisti: number;
+  /** Buckets ascending by label. */
+  byBucket: { label: string; total: number; count: number }[];
+};
+
 /**
- * One month's sales. Returned sales are excluded from every figure.
+ * Shared sales split for a month or a year. `bucket` labels each sale —
+ * a Dhaka day ('YYYY-MM-DD') for the monthly deck, a month ('YYYY-MM')
+ * for the yearly deck. Returned sales are excluded from every figure.
  * A sale with a finance case counts under `partner` even when its
  * sale_type is 'installment' — the partner, not the customer, owes that
  * share (H-9).
  */
-export function aggregateMonthSales(
+export function aggregatePeriodSales(
   sales: readonly MonthSaleRow[],
   caseSaleIds: ReadonlySet<string>,
-): MonthSalesAgg {
+  bucket: (sale: MonthSaleRow) => string,
+): PeriodSalesAgg {
   const base = aggregateDailySales(sales);
   const active = sales.filter((s) => s.status !== "returned");
   let cash = 0;
   let partner = 0;
   let kisti = 0;
-  const dayMap = new Map<string, { total: number; count: number }>();
+  const bucketMap = new Map<string, { total: number; count: number }>();
   for (const s of active) {
     const total = Number(s.total);
     if (caseSaleIds.has(s.id)) partner += total;
     else if (s.sale_type === "installment") kisti += total;
     else cash += total;
-    const day = dhakaDate(new Date(s.created_at));
-    const bucket = dayMap.get(day) ?? { total: 0, count: 0 };
-    bucket.total += total;
-    bucket.count += 1;
-    dayMap.set(day, bucket);
+    const label = bucket(s);
+    const b = bucketMap.get(label) ?? { total: 0, count: 0 };
+    b.total += total;
+    b.count += 1;
+    bucketMap.set(label, b);
   }
   return {
     total: base.total,
@@ -192,9 +221,28 @@ export function aggregateMonthSales(
     cash,
     partner,
     kisti,
-    byDay: [...dayMap.entries()]
-      .map(([day, v]) => ({ day, total: v.total, count: v.count }))
-      .sort((a, b) => (a.day < b.day ? -1 : 1)),
+    byBucket: [...bucketMap.entries()]
+      .map(([label, v]) => ({ label, total: v.total, count: v.count }))
+      .sort((a, b) => (a.label < b.label ? -1 : 1)),
+  };
+}
+
+/**
+ * One month's sales. Returned sales are excluded from every figure.
+ * A sale with a finance case counts under `partner` even when its
+ * sale_type is 'installment' — the partner, not the customer, owes that
+ * share (H-9).
+ */
+export function aggregateMonthSales(
+  sales: readonly MonthSaleRow[],
+  caseSaleIds: ReadonlySet<string>,
+): MonthSalesAgg {
+  const { byBucket, ...rest } = aggregatePeriodSales(sales, caseSaleIds, (s) =>
+    dhakaDate(new Date(s.created_at)),
+  );
+  return {
+    ...rest,
+    byDay: byBucket.map((b) => ({ day: b.label, total: b.total, count: b.count })),
   };
 }
 
@@ -568,6 +616,26 @@ export function buildMonthlyPL(o: { revenue: number; cogs: number; expenses: num
 // Fetch — one branch + one month, direct Supabase reads, no cache.
 // ---------------------------------------------------------------------------
 
+/** Every figure a period deck shows for one branch + one range (a month or a year). */
+export type PeriodBranchData = {
+  branchId: string;
+  range: PeriodRange;
+  sales: PeriodSalesAgg;
+  /** Same labelled split as the daily profit (computeDailyProfit). */
+  profit: DailyProfit;
+  purchases: { count: number; total: number; paid: number };
+  expenses: ExpensesAgg;
+  cashFlow: MonthCashFlow;
+  /** The day the opening figure comes from (null when no record exists). */
+  openingDay: string | null;
+  /** False when no daily_cash record exists on or before period start. */
+  openingKnown: boolean;
+  dues: MonthDues;
+  stock: MonthStock;
+  slow: SlowStockRow[];
+  top: TopModelRow[];
+};
+
 export type MonthlyBranchData = {
   branchId: string;
   month: MonthString;
@@ -597,19 +665,20 @@ const productLabel = (
 ) => (p ? `${p.brand ?? ""} ${p.model ?? ""}${p.variant ? " " + p.variant : ""}`.trim() : "—");
 
 /**
- * Every figure the monthly deck shows for one branch + one month.
- * Parallel reads; each is the same source the matching app screen
- * already trusts (Reports for sales/COGS, the transactions ledger for
- * cash, stock_reconciliation for movement, the expenses book for
- * categories). Throws on any RPC/query error so the deck shows the
- * failure instead of silently wrong numbers.
+ * Every figure a period deck shows for one branch + one range (a month
+ * or a year). Parallel reads; each is the same source the matching app
+ * screen already trusts (Reports for sales/COGS, the transactions
+ * ledger for cash, stock_reconciliation for movement, the expenses book
+ * for categories). Throws on any RPC/query error so the deck shows the
+ * failure instead of silently wrong numbers. `bucketBy` groups the
+ * sales chart by Dhaka day ("day", monthly deck) or by month ("month",
+ * yearly deck).
  */
-export async function fetchMonthlyBranchData(
+export async function fetchPeriodBranchData(
   branchId: string,
-  month: MonthString,
-): Promise<MonthlyBranchData> {
-  const range = monthRange(month);
-
+  range: PeriodRange,
+  bucketBy: "day" | "month",
+): Promise<PeriodBranchData> {
   const [salesRows, purchasesToDate, expensesRows, txRows, openingRows, reconRows] =
     await Promise.all([
       fetchAllPages(
@@ -748,7 +817,13 @@ export async function fetchMonthlyBranchData(
       .map((c) => c.sale_id)
       .filter((id): id is string => !!id),
   );
-  const salesAgg = aggregateMonthSales(sales, caseSaleIds);
+  const salesAgg = aggregatePeriodSales(
+    sales,
+    caseSaleIds,
+    bucketBy === "day"
+      ? (s) => dhakaDate(new Date(s.created_at))
+      : (s) => dhakaDate(new Date(s.created_at)).slice(0, 7),
+  );
 
   const purchasesMonth = (purchasesToDate as DuesPurchaseRow[]).filter(
     (p) => p.created_at >= range.startIso,
@@ -795,7 +870,6 @@ export async function fetchMonthlyBranchData(
 
   return {
     branchId,
-    month,
     range,
     sales: salesAgg,
     profit: computeDailyProfit({
@@ -813,5 +887,34 @@ export async function fetchMonthlyBranchData(
     stock,
     slow,
     top,
+  };
+}
+
+/** Every figure the monthly deck shows for one branch + one month. */
+export async function fetchMonthlyBranchData(
+  branchId: string,
+  month: MonthString,
+): Promise<MonthlyBranchData> {
+  const range = monthRange(month);
+  const p = await fetchPeriodBranchData(branchId, range, "day");
+  const { byBucket, ...salesRest } = p.sales;
+  return {
+    branchId,
+    month,
+    range,
+    sales: {
+      ...salesRest,
+      byDay: byBucket.map((b) => ({ day: b.label, total: b.total, count: b.count })),
+    },
+    profit: p.profit,
+    purchases: p.purchases,
+    expenses: p.expenses,
+    cashFlow: p.cashFlow,
+    openingDay: p.openingDay,
+    openingKnown: p.openingKnown,
+    dues: p.dues,
+    stock: p.stock,
+    slow: p.slow,
+    top: p.top,
   };
 }
