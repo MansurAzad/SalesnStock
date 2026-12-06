@@ -56,12 +56,13 @@ sends nothing.
 runs immediately, ignoring the time check. `?date=YYYY-MM-DD` re-sends a
 past day. Useful for testing after setup.
 
-### Test + verify from Settings (Super Admin only)
+### Test + verify from Settings (Super Admin + Owner)
 
 The Nightly summary card in Settings → Nightly summary is visible only
-to `super_admin` (other HQ roles never see it; the endpoints below enforce
-the same gate server-side). Everything for the nightly summary lives in
-that one card:
+to `super_admin` and `owner` (other HQ roles never see it; the endpoints
+below enforce the same gate server-side). The owner sees ONLY this card —
+every other settings card is hidden from the owner account. Everything
+for the nightly summary lives in that one card:
 
 1. **Edit + save** — send time (Dhaka), email + switch, Telegram chat id
    + switch, then "Save nightly settings" (same validation as before:
@@ -173,6 +174,104 @@ stock = current in-stock count and cost value. The image is labelled with
 the Dhaka date and notes that sales after the send time appear in the next
 night's summary.
 
+## The Owner account (role `owner` — migrations 0059/0060)
+
+The boss's own login is `owner@firoza.com`, role `owner` — **not** Super
+Admin. The owner account follows five conditions:
+
+1. A separate login, labelled Boss/Owner.
+2. **Read-only** — view only, no create/edit/delete anywhere.
+3. **No clutter** — the boss dashboard only.
+4. Daily per-branch live screens + the monthly deck (+ the yearly deck).
+5. Sees **all** branches.
+
+### How to add the account (exact steps)
+
+The Users page cannot create an Auth user — there is no invite/create
+flow in the app. So the account is created by signing up first, then
+assigned the role by a Super Admin:
+
+1. Apply migrations **0059 and 0060 in that order** in the Supabase SQL
+   Editor (each file is one transaction; 0059 must be committed before
+   0060 runs — the two cannot be pasted as one statement).
+2. Open the live app and **sign up** at `/auth` as `owner@firoza.com`
+   with a password (use "New staff member? Create an account"). The
+   account is created with no role and cannot see anything yet.
+3. Sign in as the Super Admin, open **Users**, find
+   `owner@firoza.com`, set the role to **Owner** and the branch to
+   **None** (the owner must have no branch — the form refuses a branch
+   for this role). Save.
+4. Sign out and sign in as `owner@firoza.com`. The owner lands straight
+   on the fullscreen boss dashboard.
+
+Only a Super Admin can grant, change or revoke the owner role (enforced
+in `admin_set_user` / `admin_revoke_user_access`, migration 0060); a
+Dealer House Admin who tries gets "Only super admin can grant owner".
+
+### What the owner sees
+
+- **Fullscreen, always.** On `/boss` the layout renders no sidebar, top
+  bar or bottom nav for the owner — the boss screens are the whole app.
+  The only way out is on the boss screens themselves: a settings icon
+  (→ the Nightly summary card) and a sign-out button, top right. On
+  `/settings` the owner keeps the normal layout, but sees only the
+  Nightly summary card.
+- **Only the boss screens.** `ROLE_MENU_DEFAULTS["owner"]` is `["boss"]`
+  and `canAccessMenu` lets the owner into `boss` + `settings` only — no
+  other menu, no matter what extra-menu grants exist. The owner is in no
+  write-side list anywhere: `can_write_hq`, `can_operate_branch` and
+  `can_approve_branch` all exclude `owner` (migration 0060), so the
+  owner cannot write anything. The owner's ONE write path is
+  `set_nightly_settings` — saving their own nightly delivery settings
+  (super_admin or owner only, five `nightly_*` columns only).
+- **All branches, live.** `is_hq()` includes the owner unconditionally,
+  so every read that flows through it (branch access, money-read RLS,
+  reporting RPCs) shows the owner all branches.
+
+### Moving between the screens — all four directions
+
+One showroom at a time, three accounts screens per showroom:
+
+| Move | How |
+| --- | --- |
+| Showroom → / ← Showroom | Swipe **left / right** (the branch carousel), or the branch dots, or ArrowLeft / ArrowRight |
+| Daily → Monthly → Yearly | Swipe **up / down**, or the Daily / Monthly / Yearly tabs, or the up/down chevron buttons, or ArrowUp / ArrowDown |
+
+The vertical swipe is active in the owner fullscreen only — in the
+normal layout (other roles) a vertical swipe scrolls the page, so the
+tabs are the way to change screen there. A vertical swipe that starts
+on content which can still scroll in that direction scrolls instead of
+switching the screen; only a swipe from a scroll edge switches it. The
+deck's own slide-swipe is off inside the navigator (the dots still
+change slides), so a horizontal swipe always means "next showroom".
+
+### Yearly accounts
+
+Beside the daily screens and the monthly 6-slide deck, every showroom
+has a **yearly 6-slide deck** — the monthly deck's mirror at year
+granularity, with a year picker (current year back 6 years; any past
+year with data is viewable):
+
+1. **Year summary** — total sales, purchases, cash collected, expenses,
+   net profit provisional vs confirmed (same labelled split as the daily
+   profit).
+2. **Sales detail** — sales by month (bar chart), cash / partner / kisti
+   split, top-selling models.
+3. **Purchase & stock** — phones received / sold, year-end stock (pcs +
+   value at current cost), slow stock (on shelf 60+ days).
+4. **Cash flow** — opening (from Jan 1) → cash in → cash out → closing
+   cash, plus money in/out across all methods and HQ deposits.
+5. **Dues** — customer dues, partner receivables (collected vs pending),
+   supplier dues, as of Dec 31.
+6. **Expenses & P&L** — expenses by category, full P&L (revenue − COGS
+   − expenses = net profit, provisional vs confirmed).
+
+Same definitions and same labelled approximations as the monthly deck:
+customer dues for a past year use the live `paid_amount` (no
+per-payment history); slow stock excludes phones sold after year-end;
+year-end stock value is at current product cost. An empty year shows
+honest zeros, never a blank.
+
 ## Files
 
 - `src/lib/boss-nightly.ts` — pure: summary type, settings parse/defaults,
@@ -180,13 +279,45 @@ night's summary.
 - `src/lib/boss-nightly.server.ts` — DB fetch + Telegram `sendDocument` +
   Resend email senders.
 - `src/routes/api/boss-nightly.ts` — Vercel Cron GET route.
-- `src/lib/nightly-admin-auth.server.ts` — super_admin session auth for
-  the Settings endpoints (Bearer session token → `auth.getUser` →
-  `user_roles`; never trusts a client role claim).
+- `src/lib/nightly-admin-auth.server.ts` — super_admin + owner session
+  auth for the Settings endpoints (Bearer session token → `auth.getUser`
+  → `user_roles`; never trusts a client role claim).
 - `src/routes/api/boss-nightly-status.ts` — GET readiness (booleans only).
 - `src/routes/api/boss-nightly-test.ts` — POST test send (today, force).
 - `src/routes/_authenticated/settings.tsx` — Nightly summary card
-  (super_admin only: status panel + save + test send + last test).
+  (super_admin + owner: status panel + save + test send + last test;
+  the owner sees only this card).
+- `src/routes/_authenticated/boss.tsx` — boss navigator: one showroom +
+  one period (daily/monthly/yearly), period tabs + chevrons + keyboard,
+  four-direction swipe in the owner fullscreen, owner menu (nightly
+  settings + sign out).
+- `src/routes/_authenticated/route.tsx` — owner fullscreen early-return
+  on `/boss` (no sidebar/top bar/bottom nav for the owner only).
+- `src/routes/auth.tsx` + `src/routes/index.tsx` — after sign-in (and
+  from `/`) the owner lands on `/boss`, everyone else on `/dashboard`.
+- `src/lib/boss-yearly.ts` — year helpers + yearly aggregation (reuses
+  the monthly aggregation generalised to a year).
+- `src/lib/boss-swipe.ts` — swipe classification + period stepping +
+  the scroll-vs-swipe edge rule.
+- `src/components/boss/YearlyDeck.tsx` — the yearly 6-slide deck.
+- `src/components/boss/deck-shared.tsx` — Slide / Row / BarList shared
+  by the monthly and yearly decks.
+- `src/lib/erp.ts` — `BOSS_ROLES` + `ROLE_MENU_DEFAULTS` + `roleLabel` +
+  `isHqUser` + `canAccessMenu` owner entries (owner: boss + settings
+  only, no write access).
+- `drizzle/migrations/0059_owner_role_enum.sql` — `app_role` gains
+  `'owner'` (its own file: PostgreSQL forbids using a new enum value in
+  the same transaction that added it).
+- `drizzle/migrations/0060_owner_role_functions.sql` — `is_hq` owner leg,
+  `admin_set_user` / `admin_revoke_user_access` owner guards,
+  `set_nightly_settings` RPC (the owner's only write path).
+- `src/test/owner-role.test.ts` — owner gating (menu, read-only, HQ-read).
+- `src/test/boss-yearly.test.ts` — year helpers + yearly aggregation.
+- `src/test/boss-swipe.test.ts` — swipe classification + period stepping
+  + scroll-edge rule.
+- `src/test/boss-gating.test.ts` — five boss roles incl. owner.
+- `src/test/boss-nightly-admin.test.ts` — nightly gate allows owner +
+  super_admin, denies dealer_admin/accountant.
 - `drizzle/migrations/0058_boss_nightly_settings.sql` — settings columns.
 - `src/test/boss-nightly.test.ts` — pure-part tests.
 - `src/test/boss-nightly-admin.test.ts` — status/test endpoint tests.

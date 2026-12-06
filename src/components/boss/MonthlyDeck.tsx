@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import { taka } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
@@ -10,6 +10,7 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import { BossStat } from "@/components/boss/DailyBranchScreen";
+import { BarList, Row, Slide } from "@/components/boss/deck-shared";
 import {
   fetchMonthlyBranchData,
   monthLabel,
@@ -53,67 +54,25 @@ const SLIDE_TITLES = [
   "Expenses & P&L",
 ] as const;
 
-function Slide({ title, children }: { title: string; children: ReactNode }) {
-  const { t } = useT();
-  return (
-    <div className="min-h-[26rem]">
-      <h3 className="font-display text-lg font-bold tracking-tight">{t(title)}</h3>
-      <div className="mt-3 space-y-3">{children}</div>
-    </div>
-  );
-}
-
-function Row({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  const { t } = useT();
-  return (
-    <div className="flex items-baseline justify-between gap-3 rounded-xl border bg-card/60 px-4 py-3 backdrop-blur">
-      <div>
-        <div className="text-sm font-semibold">{t(label)}</div>
-        {sub ? <div className="text-xs text-muted-foreground">{sub}</div> : null}
-      </div>
-      <div className="font-display text-lg font-bold tracking-tight tabular">{value}</div>
-    </div>
-  );
-}
-
-function BarList({
-  rows,
-  max,
-}: {
-  rows: { label: string; amount: number; sub?: string }[];
-  max: number;
-}) {
-  return (
-    <div className="space-y-2">
-      {rows.map((r) => (
-        <div key={r.label} className="space-y-1">
-          <div className="flex items-baseline justify-between gap-2 text-sm">
-            <span className="min-w-0 truncate font-semibold">{r.label}</span>
-            <span className="font-display shrink-0 font-bold tabular">{taka(r.amount)}</span>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary"
-              style={{ width: `${max > 0 ? Math.max(2, (r.amount / max) * 100) : 0}%` }}
-            />
-          </div>
-          {r.sub ? <div className="text-xs text-muted-foreground">{r.sub}</div> : null}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export function MonthlyDeck({
   branch,
   month,
   onMonthChange,
   onBack,
+  embedded = false,
+  slideSwipeEnabled = true,
 }: {
   branch: BossBranch;
   month: string;
   onMonthChange: (month: string) => void;
   onBack: () => void;
+  /**
+   * False turns the deck's own drag off (used inside the boss
+   * navigator, where a horizontal swipe switches the showroom
+   * instead); the dots below still change slides.
+   */
+  slideSwipeEnabled?: boolean;
+  embedded?: boolean;
 }) {
   const { t } = useT();
   const [data, setData] = useState<MonthlyBranchData | null>(null);
@@ -153,22 +112,26 @@ export function MonthlyDeck({
   return (
     <div className="mx-auto w-full max-w-3xl">
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onClick={onBack}>
-          <ArrowLeft className="mr-1 h-4 w-4" /> {t("Back to all branches")}
-        </Button>
-        <div className="min-w-0 flex-1">
-          <h2 className="font-display truncate text-xl font-bold tracking-tight">
-            {branch.name} · {t("Monthly deck")}
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            {monthLabel(month)} · {t("All branches")}
-          </p>
-        </div>
+        {!embedded && (
+          <>
+            <Button variant="outline" size="sm" onClick={onBack}>
+              <ArrowLeft className="mr-1 h-4 w-4" /> {t("Back to all branches")}
+            </Button>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display truncate text-xl font-bold tracking-tight">
+                {branch.name} · {t("Monthly deck")}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {monthLabel(month)} · {t("All branches")}
+              </p>
+            </div>
+          </>
+        )}
         <select
           value={month}
           onChange={(e) => onMonthChange(e.target.value)}
           aria-label={t("Monthly deck")}
-          className="rounded-md border bg-card px-2 py-1.5 text-sm font-semibold"
+          className={`rounded-md border bg-card px-2 py-1.5 text-sm font-semibold${embedded ? " ml-auto" : ""}`}
         >
           {monthOptions(24).map((m) => (
             <option key={m} value={m}>
@@ -194,7 +157,7 @@ export function MonthlyDeck({
         </div>
       ) : data ? (
         <div>
-          <Carousel opts={{ align: "start" }} setApi={setApi}>
+          <Carousel opts={{ align: "start", watchDrag: slideSwipeEnabled }} setApi={setApi}>
             <CarouselContent>
               {/* (1) Month summary */}
               <CarouselItem>

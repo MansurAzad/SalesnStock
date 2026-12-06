@@ -32,7 +32,8 @@ export const Route = createFileRoute("/_authenticated/users")({
   component: Users,
 });
 
-type Role = "super_admin" | "dealer_admin" | "branch_manager" | "sales" | "accountant" | "auditor";
+type Role =
+  "super_admin" | "dealer_admin" | "branch_manager" | "sales" | "accountant" | "auditor" | "owner";
 
 /** A pending role change, with the server values it was based on. */
 type Edit = { role: string; branch: string; base: string };
@@ -97,6 +98,12 @@ function Users() {
     // so the admin gets a clear message instead of a raw constraint error.
     if ((e.role === "sales" || e.role === "branch_manager") && e.branch === "none") {
       toast.error("Sales and Branch Manager need a branch");
+      return;
+    }
+    // The owner has no branch — the owner sees all branches (migration 0060
+    // refuses an owner with a branch; catch it here with a clear message).
+    if (e.role === "owner" && e.branch !== "none") {
+      toast.error("Owner has no branch — the owner sees all branches");
       return;
     }
     if (
@@ -181,7 +188,8 @@ function Users() {
         <PageHeader title={t("Users")} />
         <p className="mb-4 text-sm text-muted-foreground">
           Staff sign up themselves, then you assign their role and branch here. Showroom roles need
-          a branch.
+          a branch. The Owner sees every branch, needs no branch, and only ever sees the boss
+          dashboard.
           <br />
           {t(
             "Role determines default menus. Grant extra branch-level menus below when needed; admin menus stay restricted. Changing a role or branch clears extra menus.",
@@ -219,8 +227,10 @@ function Users() {
               {shown.map((u) => {
                 const pending = pendingEdit(u);
                 const e = pending ?? { role: u.role, branch: u.branch_id ?? "none" };
-                // A super admin can only be touched by another super admin.
-                const locked = u.roles.includes("super_admin") && !isSuper;
+                // A super admin — or the owner — can only be touched by
+                // another super admin.
+                const locked =
+                  (u.roles.includes("super_admin") || u.roles.includes("owner")) && !isSuper;
                 const set = (patch: Partial<{ role: string; branch: string }>) =>
                   setEdits((current) => {
                     const base = baseOf(u);
@@ -286,7 +296,11 @@ function Users() {
                     </TableCell>
                     <TableCell>
                       {me?.canWriteHq && u.role && !locked ? (
-                        u.roles.some((role) => ["super_admin", "dealer_admin"].includes(role)) ? (
+                        u.roles.includes("owner") ? (
+                          <span className="text-sm text-muted-foreground">{t("—")}</span>
+                        ) : u.roles.some((role) =>
+                            ["super_admin", "dealer_admin"].includes(role),
+                          ) ? (
                           <span className="text-sm text-muted-foreground">{t("All menus")}</span>
                         ) : (
                           <details className="relative min-w-40">

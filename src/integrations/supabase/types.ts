@@ -2177,6 +2177,18 @@ export type Database = {
         };
         Returns: undefined;
       };
+      set_nightly_settings: {
+        // 0060 (owner role): the owner's ONLY write path — super_admin or
+        // owner saves the five nightly_* columns on app_settings id=1.
+        Args: {
+          _chat_id: string | null;
+          _email: string | null;
+          _email_enabled: boolean;
+          _telegram_enabled: boolean;
+          _time: string;
+        };
+        Returns: undefined;
+      };
       record_installment_follow_up: {
         Args: {
           _contact_channel: string;
@@ -2707,7 +2719,13 @@ export type Database = {
     };
     Enums: {
       app_role:
-        "super_admin" | "dealer_admin" | "branch_manager" | "sales" | "accountant" | "auditor";
+        | "super_admin"
+        | "dealer_admin"
+        | "branch_manager"
+        | "sales"
+        | "accountant"
+        | "auditor"
+        | "owner";
     };
     CompositeTypes: {
       [_ in never]: never;
@@ -2829,7 +2847,15 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      app_role: ["super_admin", "dealer_admin", "branch_manager", "sales", "accountant", "auditor"],
+      app_role: [
+        "super_admin",
+        "dealer_admin",
+        "branch_manager",
+        "sales",
+        "accountant",
+        "auditor",
+        "owner",
+      ],
     },
   },
 } as const;

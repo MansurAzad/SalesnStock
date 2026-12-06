@@ -149,6 +149,25 @@ describe("GET /api/boss-nightly-status", () => {
     expect(mocks.admin.from).not.toHaveBeenCalled();
   });
 
+  it("rejects an accountant with 403", async () => {
+    mocks.userClient.from.mockImplementation(() =>
+      thenableBuilder({ data: [{ role: "accountant" }], error: null }),
+    );
+    const response = await callStatus(USER_JWT);
+    expect(response.status).toBe(403);
+    expect(mocks.admin.from).not.toHaveBeenCalled();
+  });
+
+  it("allows the owner (the nightly summary is the boss's own delivery)", async () => {
+    mocks.userClient.from.mockImplementation(() =>
+      thenableBuilder({ data: [{ role: "owner" }], error: null }),
+    );
+    const response = await callStatus(USER_JWT);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { anyChannelReady: boolean };
+    expect(body.anyChannelReady).toBe(true);
+  });
+
   it("fails closed when the roles query errors", async () => {
     mocks.userClient.from.mockImplementation(() =>
       thenableBuilder({ data: null, error: { message: "boom" } }),
@@ -255,6 +274,17 @@ describe("POST /api/boss-nightly-test", () => {
     const response = await callTest(USER_JWT);
     expect(response.status).toBe(403);
     expect(mocks.fetchSummaries).not.toHaveBeenCalled();
+  });
+
+  it("allows the owner to test-send", async () => {
+    mocks.userClient.from.mockImplementation(() =>
+      thenableBuilder({ data: [{ role: "owner" }], error: null }),
+    );
+    const response = await callTest(USER_JWT);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { sent: number; failed: number };
+    expect(body.sent).toBe(2);
+    expect(body.failed).toBe(0);
   });
 
   it("skips when no channel is ready and builds nothing", async () => {

@@ -151,6 +151,20 @@ function Layout() {
     return () => clearInterval(id);
   }, [online, box.pending, qc]);
 
+  // Owner fullscreen: the boss experience is the owner's whole app — no
+  // sidebar, top bar or bottom nav around it. The boss page itself
+  // carries the only way out (nightly settings + sign out, top right).
+  // Every other role, and the owner on any other page (e.g. /settings),
+  // keeps the normal layout below.
+  const isOwner = (me?.roles ?? []).includes("owner");
+  if (isOwner && path.startsWith("/boss")) {
+    return (
+      <div className="min-h-[100dvh]">
+        <Outlet />
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-[100dvh]">
       {open && (

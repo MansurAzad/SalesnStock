@@ -5,8 +5,11 @@
  * Same pattern as `/api/insights`: the caller sends its Supabase session
  * as a Bearer token, the token is verified with `auth.getUser`, and the
  * role is read from `user_roles` — never from anything the client claims.
- * Only `super_admin` may manage the nightly summary; every other role,
- * every error, and every missing token fails closed with 401/403.
+ * Only `super_admin` and `owner` may manage the nightly summary; every
+ * other role, every error, and every missing token fails closed with
+ * 401/403. The owner is allowed because the nightly summary is the
+ * boss's own delivery — they may set their own email/chat id and
+ * test-send, and nothing else (migration 0060: set_nightly_settings).
  *
  * This module is server-only (`.server.ts`): it must never be imported
  * from client code.
@@ -15,7 +18,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/config";
 
-/** Returns the signed-in super_admin's user id, or a 401/403 Response. */
+/** Returns the signed-in super_admin's or owner's user id, or a 401/403 Response. */
 export async function authenticateNightlyAdmin(request: Request): Promise<string | Response> {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) return new Response("Sign in required", { status: 401 });
@@ -34,10 +37,10 @@ export async function authenticateNightlyAdmin(request: Request): Promise<string
     .select("role")
     .eq("user_id", u.user.id);
   if (rolesError || !roleRows) {
-    return new Response("Nightly settings are only for Super Admin", { status: 403 });
+    return new Response("Nightly settings are only for Super Admin and Owner", { status: 403 });
   }
-  if (!roleRows.some((r) => r.role === "super_admin")) {
-    return new Response("Nightly settings are only for Super Admin", { status: 403 });
+  if (!roleRows.some((r) => r.role === "super_admin" || r.role === "owner")) {
+    return new Response("Nightly settings are only for Super Admin and Owner", { status: 403 });
   }
   return u.user.id;
 }
