@@ -12,6 +12,7 @@ import {
   type DealerHouseData,
 } from "@/lib/boss-daily";
 import { BossCashCard, BossDuesCard, BossProfitCards, BossStat } from "./DailyBranchScreen";
+import { BOSS_CARD_BORDER, countLabel } from "@/components/boss/deck-shared";
 
 /**
  * Boss dashboard — dealer-house daily view (Phase 1).
@@ -64,14 +65,16 @@ export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; da
   const go = (next: number) => setPage(((next % SCREENS.length) + SCREENS.length) % SCREENS.length);
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-3 p-4">
+    <div className="mx-auto w-full max-w-3xl space-y-4 py-4 xl:max-w-4xl">
       <div className="flex items-start gap-3">
         <div className="mt-1.5 h-3 w-3 shrink-0 rounded-sm bg-primary" />
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-2xl font-bold tracking-tight">{branch.name}</h1>
           <div className="text-sm text-muted-foreground">{formatDhakaDate(date)}</div>
         </div>
-        <span className="flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+        <span
+          className={`flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs font-semibold text-muted-foreground ${BOSS_CARD_BORDER}`}
+        >
           <span className="h-2 w-2 rounded-full bg-emerald-600" />
           {t("Live")}
         </span>
@@ -126,7 +129,7 @@ export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; da
       <div className="text-center text-sm font-bold">{t(SCREENS[page] ?? "Stock in-out")}</div>
 
       {error && (
-        <Card className="border-destructive/50 bg-card p-4">
+        <Card className="border-destructive/50 bg-card p-5">
           <p className="text-sm font-semibold text-destructive">
             {t("Could not load today's figures")}
           </p>
@@ -184,15 +187,15 @@ function StockInOutScreen({ data }: { data: DealerHouseData }) {
     .sort((a, b) => `${a.brand} ${a.model}`.localeCompare(`${b.brand} ${b.model}`));
   const m = data.stockMovement;
   return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-4 gap-2 text-center">
+    <div className="space-y-4">
+      <div className="grid grid-cols-4 gap-3 text-center">
         {[
           [t("Opening stock"), m.opening],
           [t("Phones received"), m.received + m.transferredIn],
           [t("Sold today"), m.sold],
           [t("Closing stock"), m.closing],
         ].map(([label, value]) => (
-          <Card key={label as string} className="p-3">
+          <Card key={label as string} className={`p-3 ${BOSS_CARD_BORDER}`}>
             <div className="font-display text-2xl font-bold tabular">{value}</div>
             <div className="text-xs text-muted-foreground">{label}</div>
           </Card>
@@ -204,12 +207,12 @@ function StockInOutScreen({ data }: { data: DealerHouseData }) {
           {t("No stock movement today")}
         </p>
       ) : (
-        <Card className="divide-y">
+        <Card className={`divide-y ${BOSS_CARD_BORDER}`}>
           {rows.map((r) => {
             const inCount = Number(r.receive) + Number(r.transfer_in);
             const outCount = Number(r.sales) + Number(r.transfer_out);
             return (
-              <div key={r.product_id} className="flex items-center gap-2 px-4 py-2.5 text-sm">
+              <div key={r.product_id} className="flex items-center gap-2 px-5 py-3 text-sm">
                 <span className="min-w-0 flex-1 truncate font-medium">
                   {productLabel({ brand: r.brand, model: r.model, variant: r.variant })}
                 </span>
@@ -226,7 +229,7 @@ function StockInOutScreen({ data }: { data: DealerHouseData }) {
               </div>
             );
           })}
-          <div className="flex items-center justify-between px-4 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between px-5 py-2 text-xs text-muted-foreground">
             <span>
               {t("Opening stock")} · +{t("Phones received")} · −{t("Sold today")} ·{" "}
               {t("Closing stock")}
@@ -245,13 +248,12 @@ function StockInOutScreen({ data }: { data: DealerHouseData }) {
 function CashDuesScreen({ data }: { data: DealerHouseData }) {
   const { t } = useT();
   return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-4">
         <BossStat
           label={t("Today's sales")}
           value={taka(data.sales.total)}
-          sub={`${data.sales.count} ${t("Invoices")} · ${data.sales.phones} ${t("phones")}`}
-          accent
+          sub={`${countLabel(data.sales.count, t("invoice"), t("invoices"))} · ${countLabel(data.sales.phones, t("phone"), t("phones"))}`}
         />
         <BossStat
           label={t("Cash collected")}
@@ -266,7 +268,7 @@ function CashDuesScreen({ data }: { data: DealerHouseData }) {
         <BossStat
           label={t("Purchases today")}
           value={taka(data.purchases.total)}
-          sub={`${data.purchases.count} ${t("Purchases")}`}
+          sub={`${countLabel(data.purchases.count, t("purchase"), t("purchases"))}`}
         />
       </div>
       <BossProfitCards provisional={data.profit.provisional} confirmed={data.profit.confirmed} />
@@ -286,19 +288,19 @@ function StockListBankScreen({ data }: { data: DealerHouseData }) {
     `${a.brand} ${a.model}`.localeCompare(`${b.brand} ${b.model}`),
   );
   return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-3 gap-2 text-center">
-        <Card className="p-3">
+    <div className="space-y-4">
+      <div className="grid grid-cols-3 gap-3 text-center">
+        <Card className={`p-3 ${BOSS_CARD_BORDER}`}>
           <div className="font-display text-2xl font-bold tabular">{data.stockOnHand.qty}</div>
           <div className="text-xs text-muted-foreground">{t("In stock")}</div>
         </Card>
-        <Card className="p-3">
+        <Card className={`p-3 ${BOSS_CARD_BORDER}`}>
           <div className="font-display text-2xl font-bold tabular">
             {taka(data.stockOnHand.costValue)}
           </div>
           <div className="text-xs text-muted-foreground">{t("Cost value")}</div>
         </Card>
-        <Card className="p-3">
+        <Card className={`p-3 ${BOSS_CARD_BORDER}`}>
           <div className="font-display text-2xl font-bold tabular">
             {taka(data.stockOnHand.retailValue)}
           </div>
@@ -309,9 +311,9 @@ function StockListBankScreen({ data }: { data: DealerHouseData }) {
       {stock.length === 0 ? (
         <p className="py-4 text-center text-sm text-muted-foreground">{t("No stock right now")}</p>
       ) : (
-        <Card className="divide-y">
+        <Card className={`divide-y ${BOSS_CARD_BORDER}`}>
           {stock.map((r) => (
-            <div key={r.product_id} className="flex items-center gap-2 px-4 py-2.5 text-sm">
+            <div key={r.product_id} className="flex items-center gap-2 px-5 py-3 text-sm">
               <span className="min-w-0 flex-1 truncate font-medium">
                 {productLabel({ brand: r.brand, model: r.model, variant: r.variant })}
               </span>
@@ -335,9 +337,9 @@ function StockListBankScreen({ data }: { data: DealerHouseData }) {
           {t("No bank transactions today")}
         </p>
       ) : (
-        <Card className="divide-y">
+        <Card className={`divide-y ${BOSS_CARD_BORDER}`}>
           {data.bankTransactions.map((tx) => (
-            <div key={tx.id} className="flex items-center gap-2 px-4 py-2.5 text-sm">
+            <div key={tx.id} className="flex items-center gap-2 px-5 py-3 text-sm">
               <span className="w-12 shrink-0 tabular text-muted-foreground">
                 {dhakaTime.format(new Date(tx.created_at))}
               </span>

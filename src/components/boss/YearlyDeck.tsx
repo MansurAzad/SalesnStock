@@ -10,7 +10,7 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import { BossStat } from "@/components/boss/DailyBranchScreen";
-import { BarList, Row, Slide } from "@/components/boss/deck-shared";
+import { BarList, BOSS_CARD_BORDER, countLabel, Row, Slide } from "@/components/boss/deck-shared";
 import {
   fetchYearlyBranchData,
   yearLabel,
@@ -126,7 +126,7 @@ export function YearlyDeck({
   const goTo = (i: number) => api?.scrollTo(i);
 
   return (
-    <div className="mx-auto w-full max-w-3xl">
+    <div className="mx-auto w-full max-w-4xl xl:max-w-5xl">
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {!embedded && (
           <>
@@ -147,7 +147,7 @@ export function YearlyDeck({
           value={year}
           onChange={(e) => onYearChange(e.target.value)}
           aria-label={t("Yearly deck")}
-          className={`rounded-md border bg-card px-2 py-1.5 text-sm font-semibold${embedded ? " ml-auto" : ""}`}
+          className={`rounded-md border bg-card px-2 py-1.5 text-sm font-semibold ${BOSS_CARD_BORDER}${embedded ? " ml-auto" : ""}`}
         >
           {yearOptions(6).map((y) => (
             <option key={y} value={y}>
@@ -161,7 +161,7 @@ export function YearlyDeck({
       </div>
 
       {loading ? (
-        <div className="rounded-xl border bg-card p-8 text-center shadow-sm">
+        <div className={`rounded-xl border bg-card p-8 text-center shadow-sm ${BOSS_CARD_BORDER}`}>
           <p className="text-sm font-semibold text-muted-foreground">{t("Loading…")}</p>
         </div>
       ) : error ? (
@@ -178,12 +178,11 @@ export function YearlyDeck({
               {/* (1) Year summary */}
               <CarouselItem>
                 <Slide title="Year summary">
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-4">
                     <BossStat
                       label={t("Total sales")}
                       value={taka(data.sales.total)}
                       sub={t("incl. partner receivables")}
-                      accent
                     />
                     <BossStat label={t("Total purchases")} value={taka(data.purchases.total)} />
                     <BossStat
@@ -192,12 +191,11 @@ export function YearlyDeck({
                     />
                     <BossStat label={t("Total expenses")} value={taka(data.cashFlow.expenses)} />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-4">
                     <BossStat
                       label={t("Provisional profit")}
                       value={taka(data.profit.provisional)}
                       sub={t("Sales in full, incl. partner receivables")}
-                      accent
                     />
                     <BossStat
                       label={t("Confirmed profit")}
@@ -206,8 +204,9 @@ export function YearlyDeck({
                     />
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    {t("Net profit")}: {taka(data.profit.provisional)} · {data.sales.count}{" "}
-                    {t("invoices")} · {data.sales.phones} {t("phones")}
+                    {t("Net profit")}: {taka(data.profit.provisional)} ·{" "}
+                    {countLabel(data.sales.count, t("invoice"), t("invoices"))} ·{" "}
+                    {countLabel(data.sales.phones, t("phone"), t("phones"))}
                   </p>
                 </Slide>
               </CarouselItem>
@@ -269,7 +268,7 @@ export function YearlyDeck({
                             key={m.label}
                             label={`${i + 1}. ${m.label}`}
                             value={taka(m.amount)}
-                            sub={`${m.count} ${t("phones")}`}
+                            sub={countLabel(m.count, t("phone"), t("phones"))}
                           />
                         ))}
                       </div>
@@ -281,14 +280,13 @@ export function YearlyDeck({
               {/* (3) Purchase & stock */}
               <CarouselItem>
                 <Slide title="Purchase & stock">
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-4">
                     <BossStat label={t("Phones received")} value={String(data.stock.received)} />
                     <BossStat label={t("Phones sold")} value={String(data.stock.sold)} />
                     <BossStat
                       label={t("Year-end stock")}
-                      value={`${data.stock.stockPcs} ${t("phones")}`}
+                      value={countLabel(data.stock.stockPcs, t("phone"), t("phones"))}
                       sub={taka(data.stock.stockValue)}
-                      accent
                     />
                     <BossStat
                       label={t("Slow stock")}
@@ -307,7 +305,7 @@ export function YearlyDeck({
                             key={p.label}
                             label={p.label}
                             value={taka(p.value)}
-                            sub={`${p.pcs} ${t("phones")}`}
+                            sub={countLabel(p.pcs, t("phone"), t("phones"))}
                           />
                         ))}
                       </div>
@@ -321,7 +319,7 @@ export function YearlyDeck({
                           <Row
                             key={s.label}
                             label={s.label}
-                            value={`${s.count} ${t("phones")}`}
+                            value={countLabel(s.count, t("phone"), t("phones"))}
                             sub={t("Oldest") + ` ${s.oldestDays} ${t("days")}`}
                           />
                         ))}
@@ -358,7 +356,7 @@ export function YearlyDeck({
                     value={taka(data.cashFlow.closingCash)}
                     sub={t("Opening + cash in − cash out")}
                   />
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-4">
                     <BossStat
                       label={t("Money in, all methods")}
                       value={taka(data.cashFlow.moneyIn)}
@@ -379,7 +377,6 @@ export function YearlyDeck({
                     label={t("Customer dues")}
                     value={taka(data.dues.customerDues)}
                     sub={`${data.dues.customersOwing} ${t("customers owe")}`}
-                    accent
                   />
                   <BossStat
                     label={t("Partner receivables")}
@@ -411,7 +408,9 @@ export function YearlyDeck({
                       />
                     )}
                   </div>
-                  <div className="space-y-2 rounded-xl border bg-card p-4 shadow-sm">
+                  <div
+                    className={`space-y-2 rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}
+                  >
                     <div className="font-display text-base font-bold tracking-tight">
                       {t("Profit & loss")}
                     </div>

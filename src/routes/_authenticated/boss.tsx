@@ -48,6 +48,7 @@ import {
   type BossPeriod,
 } from "@/lib/boss-swipe";
 import { DailyBranchScreens } from "@/components/boss/daily-screens";
+import { BOSS_CARD_BORDER, countLabel } from "@/components/boss/deck-shared";
 import { MonthlyDeck } from "@/components/boss/MonthlyDeck";
 import { YearlyDeck } from "@/components/boss/YearlyDeck";
 
@@ -226,7 +227,7 @@ function BossDashboard() {
 
   if (meLoading) {
     return (
-      <div className="mx-auto w-full max-w-5xl">
+      <div className="mx-auto w-full max-w-6xl px-4">
         <p className="py-16 text-center text-sm font-semibold text-muted-foreground">
           {t("Loading…")}
         </p>
@@ -236,7 +237,9 @@ function BossDashboard() {
 
   if (!allowed) {
     return (
-      <div className="mx-auto mt-24 max-w-md rounded-xl border bg-card p-8 text-center shadow-sm">
+      <div
+        className={`mx-auto mt-24 max-w-md rounded-xl border bg-card p-8 text-center shadow-sm ${BOSS_CARD_BORDER}`}
+      >
         <Crown className="mx-auto h-8 w-8 text-primary" />
         <h2 className="font-display mt-4 text-xl font-bold tracking-tight">
           {t("Not authorized")}
@@ -262,8 +265,8 @@ function BossDashboard() {
     <div
       className={
         isScreensFullscreen
-          ? "mx-auto flex h-[100dvh] w-full max-w-5xl flex-col"
-          : "mx-auto w-full max-w-5xl"
+          ? "mx-auto flex h-[100dvh] w-full max-w-6xl flex-col px-4 py-4 sm:px-6"
+          : "mx-auto w-full max-w-6xl px-4 py-4 sm:px-6"
       }
     >
       {view.kind === "home" ? (
@@ -315,7 +318,7 @@ function BossDashboard() {
             </div>
           ) : (
             <div>
-              <div className="mb-4 rounded-xl border bg-card p-4 shadow-sm">
+              <div className={`mb-4 rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}>
                 <div className="text-sm font-semibold text-muted-foreground">
                   {t("All branches today")}
                 </div>
@@ -324,11 +327,12 @@ function BossDashboard() {
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground">
                   {t("Cash collected")} {taka(combined.paid)} · {t("Partner receivables")}{" "}
-                  {taka(combined.receivable)} · {combined.count} {t("invoices")}
+                  {taka(combined.receivable)} ·{" "}
+                  {countLabel(combined.count, t("invoice"), t("invoices"))}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
                 {totals.map((bt, i) => (
                   <BranchButton
                     key={bt.branch.id}
@@ -383,9 +387,9 @@ function BossDashboard() {
 
           {/* Period tabs — the non-swipe way to change screen, for every
               role (the owner also swipes up/down; keyboard: ArrowUp/Down). */}
-          <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="mb-4 flex items-center justify-between gap-2">
             <div
-              className="flex rounded-md border bg-card p-0.5"
+              className={`flex rounded-md border bg-card p-0.5 ${BOSS_CARD_BORDER}`}
               role="tablist"
               aria-label={t("Period")}
             >
@@ -520,7 +524,7 @@ function BranchButton({
           onOpen();
         }
       }}
-      className="min-h-32 cursor-pointer rounded-xl border bg-card p-4 text-left shadow-sm transition-colors hover:border-primary/50 hover:shadow"
+      className={`min-h-32 cursor-pointer rounded-xl border bg-card p-5 text-left shadow-sm transition-colors hover:border-primary/50 hover:shadow ${BOSS_CARD_BORDER}`}
     >
       <span className="flex items-start justify-between gap-2">
         <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
@@ -534,12 +538,14 @@ function BranchButton({
             e.stopPropagation();
             onMonthly();
           }}
-          className="rounded-md border bg-card p-1.5 text-muted-foreground transition-colors hover:text-foreground"
+          className={`rounded-md border bg-card p-1.5 text-muted-foreground transition-colors hover:text-foreground ${BOSS_CARD_BORDER}`}
         >
           <CalendarDays className="h-4 w-4" />
         </button>
       </span>
-      <span className="font-display mt-3 block text-lg leading-tight font-bold">{branch.name}</span>
+      <span className="font-display mt-3 block truncate text-lg leading-tight font-bold">
+        {branch.name}
+      </span>
       <span className="block text-xs font-semibold text-muted-foreground">
         {branch.is_dealer_house ? t("Dealer house") : (branch.brand ?? t("Branch"))}
       </span>
@@ -547,7 +553,7 @@ function BranchButton({
         {taka(todaySales)}
       </span>
       <span className="block text-[11px] font-semibold text-muted-foreground">
-        {t("Today's sales")} · {invoiceCount} {t("invoices")}
+        {t("Today's sales")} · {countLabel(invoiceCount, t("invoice"), t("invoices"))}
       </span>
     </div>
   );

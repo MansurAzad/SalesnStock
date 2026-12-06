@@ -2,8 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAllPages } from "@/lib/paginated-query";
 
-export const taka = (n: number | string | null | undefined) =>
-  "৳" + Number(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+export const taka = (n: number | string | null | undefined) => {
+  const v = Number(n ?? 0);
+  // A negative amount reads "-৳31,832.77", never "৳-31,832.77" — the
+  // minus sign goes before the currency sign, as in bookkeeping.
+  const body = Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  return v < 0 ? `-৳${body}` : `৳${body}`;
+};
 
 export const HQ_WRITE = ["super_admin", "dealer_admin"];
 

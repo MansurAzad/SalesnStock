@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { dailyBranchDataToSummary, downloadBranchDailySummaryPng } from "@/lib/boss-nightly";
+import { BOSS_CARD_BORDER, countLabel } from "@/components/boss/deck-shared";
 import {
   fetchDailyBranch,
   formatDhakaDate,
@@ -30,25 +31,11 @@ import {
 // ---------------------------------------------------------------------------
 
 /** One big figure: label, bold number, optional sub-line. Flat business
- * card; the headline figure (`accent`) gets a single primary top rule
- * and nothing else — no tint, no glow. */
-export function BossStat({
-  label,
-  value,
-  sub,
-  accent,
-}: {
-  label: string;
-  value: string;
-  sub?: string;
-  accent?: boolean;
-}) {
+ * card with the shared boss border — every stat card looks identical;
+ * no card gets a special top rule, so the frame never looks partial. */
+export function BossStat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div
-      className={`rounded-xl border bg-card p-4 shadow-sm ${
-        accent ? "border-t-2 border-t-primary" : ""
-      }`}
-    >
+    <div className={`rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}>
       <div className="text-sm font-semibold text-muted-foreground">{label}</div>
       <div className="font-display mt-1 text-3xl font-bold tracking-tight tabular">{value}</div>
       {sub ? <div className="mt-1 text-xs text-muted-foreground">{sub}</div> : null}
@@ -72,8 +59,8 @@ export function BossProfitCards({
 }) {
   const { t } = useT();
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <div className="rounded-xl border bg-card p-4 shadow-sm">
+    <div className="grid grid-cols-2 gap-4">
+      <div className={`rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}>
         <div className="text-sm font-semibold text-muted-foreground">{t("Provisional profit")}</div>
         <div className="font-display mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular dark:text-emerald-400">
           {taka(provisional)}
@@ -82,7 +69,7 @@ export function BossProfitCards({
           {t("Includes partner receivables — money not yet received")}
         </div>
       </div>
-      <div className="rounded-xl border bg-card p-4 shadow-sm">
+      <div className={`rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}>
         <div className="text-sm font-semibold text-muted-foreground">{t("Confirmed profit")}</div>
         <div className="font-display mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular dark:text-emerald-400">
           {taka(confirmed)}
@@ -107,7 +94,7 @@ export function BossCashCard({ cash }: { cash: CashPosition }) {
     </div>
   );
   return (
-    <Card className="p-4">
+    <Card className={`p-5 ${BOSS_CARD_BORDER}`}>
       <div className="mb-1 text-sm font-bold">{t("Cash position")}</div>
       {row(t("Opening cash"), cash.openingCash)}
       {row(t("Money in today"), cash.cashIn)}
@@ -131,7 +118,7 @@ export function BossDuesCard({
 }) {
   const { t } = useT();
   return (
-    <Card className="p-4">
+    <Card className={`p-5 ${BOSS_CARD_BORDER}`}>
       <div className="mb-1 text-sm font-bold">{t("Who owes us")}</div>
       <div className="flex items-baseline justify-between gap-3 py-1 text-sm">
         <span className="text-muted-foreground">
@@ -182,14 +169,16 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
   }, [load]);
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-3 p-4">
+    <div className="mx-auto w-full max-w-3xl space-y-4 py-4 xl:max-w-4xl">
       <div className="flex items-start gap-3">
         <div className="mt-1.5 h-3 w-3 shrink-0 rounded-sm bg-primary" />
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-2xl font-bold tracking-tight">{branch.name}</h1>
           <div className="text-sm text-muted-foreground">{formatDhakaDate(date)}</div>
         </div>
-        <span className="flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+        <span
+          className={`flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs font-semibold text-muted-foreground ${BOSS_CARD_BORDER}`}
+        >
           <span className="h-2 w-2 rounded-full bg-emerald-600" />
           {t("Live")}
         </span>
@@ -220,7 +209,7 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
       </div>
 
       {error && (
-        <Card className="border-destructive/50 bg-card p-4">
+        <Card className="border-destructive/50 bg-card p-5">
           <p className="text-sm font-semibold text-destructive">
             {t("Could not load today's figures")}
           </p>
@@ -237,12 +226,11 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
 
       {data && (
         <>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-4">
             <BossStat
               label={t("Today's sales")}
               value={taka(data.sales.total)}
-              sub={`${data.sales.count} ${t("Invoices")} · ${data.sales.phones} ${t("phones")}`}
-              accent
+              sub={`${countLabel(data.sales.count, t("invoice"), t("invoices"))} · ${countLabel(data.sales.phones, t("phone"), t("phones"))}`}
             />
             <BossStat
               label={t("Cash collected")}
@@ -257,7 +245,7 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
             <BossStat
               label={t("Purchases today")}
               value={taka(data.purchases.total)}
-              sub={`${data.purchases.count} ${t("Purchases")} · ${data.stockMovement.received} ${t("phones")}`}
+              sub={`${countLabel(data.purchases.count, t("purchase"), t("purchases"))} · ${countLabel(data.stockMovement.received, t("phone"), t("phones"))}`}
             />
           </div>
 
@@ -266,9 +254,9 @@ export function DailyBranchScreen({ branch, date }: { branch: BossBranchRef; dat
             confirmed={data.profit.confirmed}
           />
 
-          <Card className="p-4">
+          <Card className={`p-5 ${BOSS_CARD_BORDER}`}>
             <div className="mb-1 text-sm font-bold">{t("Stock today")}</div>
-            <div className="grid grid-cols-4 gap-2 text-center">
+            <div className="grid grid-cols-4 gap-3 text-center">
               {[
                 [t("Opening stock"), data.stockMovement.opening],
                 [t("Phones received"), data.stockMovement.received],
