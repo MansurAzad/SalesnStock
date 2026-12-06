@@ -8,12 +8,32 @@ import { taka } from "@/lib/erp";
  * same way — the same figure looks the same on every deck.
  */
 
+/**
+ * The boss card border. The app default `--border` is a very light
+ * warm grey that all but disappears on a white card against the warm
+ * off-white page — the live check (2026-12-06) found boss cards
+ * defined only by their soft shadow, which reads as a broken frame.
+ * Every boss card surface uses this visibly darker neutral border
+ * instead, light and dark mode alike. Business standard: one border
+ * treatment on every card, no exceptions.
+ */
+export const BOSS_CARD_BORDER = "border-slate-300 dark:border-slate-600";
+
+/**
+ * "1 phone" / "2 phones" — the same for invoices and purchases.
+ * Bangla needs no plural form (the dictionary maps the singular and
+ * plural keys to the same word), English does.
+ */
+export function countLabel(n: number, singular: string, plural: string): string {
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
 export function Slide({ title, children }: { title: string; children: ReactNode }) {
   const { t } = useT();
   return (
     <div className="min-h-[26rem]">
       <h3 className="font-display text-lg font-bold tracking-tight">{t(title)}</h3>
-      <div className="mt-3 space-y-3">{children}</div>
+      <div className="mt-4 space-y-4">{children}</div>
     </div>
   );
 }
@@ -21,7 +41,9 @@ export function Slide({ title, children }: { title: string; children: ReactNode 
 export function Row({ label, value, sub }: { label: string; value: string; sub?: string }) {
   const { t } = useT();
   return (
-    <div className="flex items-baseline justify-between gap-3 rounded-lg border bg-card px-4 py-3 shadow-sm">
+    <div
+      className={`flex items-baseline justify-between gap-3 rounded-lg border bg-card px-5 py-4 shadow-sm ${BOSS_CARD_BORDER}`}
+    >
       <div>
         <div className="text-sm font-semibold">{t(label)}</div>
         {sub ? <div className="text-xs text-muted-foreground">{sub}</div> : null}
