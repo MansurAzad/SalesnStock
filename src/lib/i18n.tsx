@@ -573,8 +573,8 @@ const dict: Record<string, string> = {
   "Slip or reference": "স্লিপ / রেফারেন্স",
   "Record deposit": "জমা লিখুন",
   "Nightly summary": "রাতের সারাংশ",
-  "Every night each branch's daily summary is rendered as an image at the time below and sent through the channels you enable. The boss can also download the image in the app with no setup.":
-    "প্রতি রাতে প্রতিটি শোরুমের দিনের সারাংশ ছবি হিসেবে তৈরি হয়ে নিচের সময়ে আপনার চালু করা চ্যানেলে পাঠানো হবে। বস অ্যাপ থেকেই কোনো সেটআপ ছাড়া ছবিটি ডাউনলোড করতে পারবেন।",
+  "Every night each branch's daily summary is rendered as an image at the time below and sent through the channels you enable. The owner can also download the image in the app with no setup.":
+    "প্রতি রাতে প্রতিটি শোরুমের দিনের সারাংশ ছবি হিসেবে তৈরি হয়ে নিচের সময়ে আপনার চালু করা চ্যানেলে পাঠানো হবে। মালিক অ্যাপ থেকেই কোনো সেটআপ ছাড়া ছবিটি ডাউনলোড করতে পারবেন।",
   "Send time (Dhaka)": "পাঠানোর সময় (ঢাকা)",
   "If you change the send time, the scheduled job in vercel.json must move to the same time (UTC = Dhaka time minus 6 hours) and be redeployed.":
     "পাঠানোর সময় বদলালে vercel.json-এর নির্ধারিত কাজটিও একই সময়ে (UTC = ঢাকার সময় থেকে ৬ ঘণ্টা কম) বদলে আবার ডেপ্লয় করতে হবে।",
@@ -628,7 +628,8 @@ const dict: Record<string, string> = {
     "ইমেইল সার্ভিসে পৌঁছানো যায়নি — সংযোগ দেখে আবার চেষ্টা করুন",
   "Delivery failed": "পাঠানো যায়নি",
   Today: "আজ",
-  "Boss dashboard": "বস ড্যাশবোর্ড",
+  "Owner dashboard": "মালিকের ড্যাশবোর্ড",
+  Language: "ভাষা",
   "All branches today": "আজ সব শোরুমে",
   "Monthly report": "মাসিক রিপোর্ট",
   "Monthly deck": "মাসিক ডেক",
@@ -676,15 +677,15 @@ const dict: Record<string, string> = {
   "Dealer house": "ডিলার হাউস",
   Live: "লাইভ",
   "Daily screens": "দিনের স্ক্রিন",
-  "Could not load the boss dashboard.": "বস ড্যাশবোর্ড লোড করা যায়নি।",
+  "Could not load the owner dashboard.": "মালিকের ড্যাশবোর্ড লোড করা যায়নি।",
   "No branches yet": "এখনো কোনো শোরুম নেই",
   "incl. partner receivables": "পার্টনার পাওনাসহ",
   "Back to all branches": "সব শোরুমে ফিরুন",
   "Not authorized": "অনুমতি নেই",
-  "Boss dashboard is only for Super Admin, Dealer House Admin, Auditor and Accountant.":
-    "বস ড্যাশবোর্ড শুধু সুপার অ্যাডমিন, ডিলার হাউস অ্যাডমিন, অডিটর ও অ্যাকাউন্ট্যান্টের জন্য।",
-  "Boss dashboard is only for Super Admin, Dealer House Admin, Auditor, Accountant and Owner.":
-    "বস ড্যাশবোর্ড শুধু সুপার অ্যাডমিন, ডিলার হাউস অ্যাডমিন, অডিটর, অ্যাকাউন্ট্যান্ট ও মালিকের জন্য।",
+  "Owner dashboard is only for Super Admin, Dealer House Admin, Auditor and Accountant.":
+    "মালিকের ড্যাশবোর্ড শুধু সুপার অ্যাডমিন, ডিলার হাউস অ্যাডমিন, অডিটর ও অ্যাকাউন্ট্যান্টের জন্য।",
+  "Owner dashboard is only for Super Admin, Dealer House Admin, Auditor, Accountant and Owner.":
+    "মালিকের ড্যাশবোর্ড শুধু সুপার অ্যাডমিন, ডিলার হাউস অ্যাডমিন, অডিটর, অ্যাকাউন্ট্যান্ট ও মালিকের জন্য।",
   "Only the nightly summary settings are shown for the Owner account.":
     "মালিকের অ্যাকাউন্টে শুধু রাতের সারাংশের সেটিংস দেখানো হয়।",
   Daily: "দৈনিক",

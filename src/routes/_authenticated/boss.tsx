@@ -53,7 +53,7 @@ import { MonthlyDeck } from "@/components/boss/MonthlyDeck";
 import { YearlyDeck } from "@/components/boss/YearlyDeck";
 
 export const Route = createFileRoute("/_authenticated/boss")({
-  head: () => ({ meta: [{ title: "Boss dashboard — Dealer ERP" }] }),
+  head: () => ({ meta: [{ title: "Owner dashboard — Dealer ERP" }] }),
   component: BossDashboard,
 });
 
@@ -105,7 +105,7 @@ export const Route = createFileRoute("/_authenticated/boss")({
 type View = { kind: "home" } | { kind: "screens"; branchIndex: number; period: BossPeriod };
 
 function BossDashboard() {
-  const { t } = useT();
+  const { t, lang, setLang } = useT();
   const { data: me, isLoading: meLoading } = useMe();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -133,7 +133,7 @@ function BossDashboard() {
       setBranches(bs);
       setTotals(todayTotalsByBranch(bs, rows));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load the boss dashboard.");
+      setError(e instanceof Error ? e.message : "Could not load the owner dashboard.");
     } finally {
       setLoading(false);
     }
@@ -246,7 +246,7 @@ function BossDashboard() {
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">
           {t(
-            "Boss dashboard is only for Super Admin, Dealer House Admin, Auditor, Accountant and Owner.",
+            "Owner dashboard is only for Super Admin, Dealer House Admin, Auditor, Accountant and Owner.",
           )}
         </p>
         <Button variant="outline" className="mt-6" asChild>
@@ -269,12 +269,42 @@ function BossDashboard() {
           : "mx-auto w-full max-w-6xl px-4 py-4 sm:px-6"
       }
     >
+      {/* Owner fullscreen has no app chrome, so the language switch lives
+          here, at the top of the shell, on every owner screen (home,
+          daily, monthly, yearly). Same switch as the sidebar: setLang
+          from useT, persisted to localStorage, so the choice sticks
+          across the whole app. Non-owner roles already have the sidebar
+          switch, so they never see this row. */}
+      {isOwner && (
+        <div className="mb-3 flex justify-end">
+          <div
+            className={`flex rounded-md border bg-card p-0.5 ${BOSS_CARD_BORDER}`}
+            role="group"
+            aria-label={t("Language")}
+          >
+            {(["en", "bn"] as const).map((l) => (
+              <button
+                key={l}
+                type="button"
+                onClick={() => setLang(l)}
+                aria-pressed={lang === l}
+                aria-label={l === "en" ? "Switch to English" : "Switch to Bangla"}
+                className={`rounded px-2.5 py-1 text-xs font-semibold ${
+                  lang === l ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {l === "en" ? "English" : "বাংলা"}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {view.kind === "home" ? (
         <div>
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <div className="min-w-0 flex-1">
               <h2 className="font-display flex items-center gap-2 text-2xl font-bold tracking-tight">
-                <Crown className="h-6 w-6 text-primary" /> {t("Boss dashboard")}
+                <Crown className="h-6 w-6 text-primary" /> {t("Owner dashboard")}
               </h2>
               <p className="text-sm text-muted-foreground">{formatDhakaDate(today)}</p>
             </div>
@@ -366,7 +396,7 @@ function BossDashboard() {
             </Button>
             <div className="min-w-0 flex-1">
               <h2 className="font-display truncate text-xl font-bold tracking-tight">
-                {screensBranch?.name ?? t("Boss dashboard")}
+                {screensBranch?.name ?? t("Owner dashboard")}
               </h2>
               <p className="text-xs text-muted-foreground">
                 {period === "daily"
