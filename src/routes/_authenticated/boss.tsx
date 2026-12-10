@@ -15,6 +15,7 @@ import {
   ChevronUp,
   Crown,
   LogOut,
+  MessageSquare,
   RefreshCw,
   Settings,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 import { canAccessBoss, taka, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
+import { openMessenger } from "@/lib/messenger";
 import { Button } from "@/components/ui/button";
 import {
   Carousel,
@@ -276,7 +278,16 @@ function BossDashboard() {
           across the whole app. Non-owner roles already have the sidebar
           switch, so they never see this row. */}
       {isOwner && (
-        <div className="mb-3 flex justify-end">
+        <div className="mb-3 flex justify-end gap-2">
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => openMessenger()}
+            aria-label={t("Messages")}
+            className="bg-card"
+          >
+            <MessageSquare className="h-4 w-4" />
+          </Button>
           <div
             className={`flex rounded-md border bg-card p-0.5 ${BOSS_CARD_BORDER}`}
             role="group"

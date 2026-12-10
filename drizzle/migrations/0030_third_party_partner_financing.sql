@@ -187,7 +187,7 @@ CREATE OR REPLACE FUNCTION public.partner_payment(
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
-AS $
+AS $$
 BEGIN
   IF NOT public.can_operate_branch(auth.uid(), _branch) THEN
     RAISE EXCEPTION 'Not allowed for this branch';
@@ -200,7 +200,7 @@ BEGIN
 
   RAISE EXCEPTION 'Direct partner receipts are disabled; settle the linked finance case in Finance';
 END;
-$;
+$$;
 
 REVOKE ALL ON FUNCTION public.partner_payment(uuid, uuid, text, numeric, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.partner_payment(uuid, uuid, text, numeric, text, text) TO authenticated;
