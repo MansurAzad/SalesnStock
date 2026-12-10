@@ -1,10 +1,20 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Filter, X } from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
-import { taka, useBranches } from "@/lib/erp";
+import { taka, useBranches, useMe } from "@/lib/erp";
+import { askDeleteReason, invalidateAfterCrud } from "@/lib/full-crud-phase1";
+import {
+  deleteKistiPayment,
+  isDeletableKistiPayment,
+  isEditableKistiPayment,
+  previewKistiPaymentDelete,
+  type KistiPaymentRow,
+} from "@/lib/full-crud-phase5";
+import { EditKistiPaymentDialog } from "@/components/FullCrudDialogs";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -70,6 +80,42 @@ function Installments() {
   );
   const { data: branches = [] } = useBranches();
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
+  // Full-CRUD Phase 5 (0078): kisti collection corrections are Super
+  // Admin only — dealer_admin and owner are NOT admitted. The server
+  // RPCs enforce the same gate.
+  const { data: me } = useMe();
+  const isSuperAdmin = !!me && me.roles.includes("super_admin");
+  const qc = useQueryClient();
+  const [editingKisti, setEditingKisti] = useState<{
+    kisti: KistiPaymentRow & { planStatus: string | null };
+    planInstallments: KistiPaymentRow[];
+  } | null>(null);
+
+  // Full-CRUD Phase 5 (0078): Super Admin-only kisti delete — confirm,
+  // then a reason (the delete_sale pattern). The plan goes back to
+  // Active: the deleted kisti is unpaid again, so the recompute
+  // reopens it. Only collected kistis are offered (paid_amount > 0,
+  // not cancelled — the buttons below enforce it, the RPC re-checks).
+  async function deleteKisti(kisti: KistiPaymentRow, planInstallments: KistiPaymentRow[]) {
+    const preview = previewKistiPaymentDelete({
+      installments: planInstallments,
+      deletingId: kisti.id,
+    });
+    if (preview.newPlanStatus === "cancelled") return;
+    const reason = askDeleteReason(
+      t("Delete this kisti payment permanently? The plan goes back to Active."),
+      t("Reason for deleting this payment?"),
+    );
+    if (reason === null) return;
+    try {
+      await deleteKistiPayment(kisti.id, reason);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the kisti payment");
+      return;
+    }
+    toast.success(t("Kisti payment deleted"));
+    void invalidateAfterCrud(qc);
+  }
 
   // Shared link reopens the same filters: URL -> local state.
   useEffect(() => {
@@ -376,6 +422,13 @@ function Installments() {
             {shown.map((plan) => {
               const insts = rowsByPlan.get(plan.id) ?? [];
               const status = derivedStatus(plan);
+              // Full-CRUD Phase 5 (0078): the plan's rows with the plan
+              // status attached, for the edit dialog's status preview
+              // and the delete confirm.
+              const planRows: KistiPaymentRow[] = insts.map((r) => ({
+                ...r,
+                planStatus: plan.status,
+              }));
               return (
                 <Fragment key={plan.id}>
                   <TableRow>
@@ -468,6 +521,41 @@ function Installments() {
                                       paid {new Date(i.paid_at).toLocaleDateString()}
                                     </span>
                                   )}
+                                  {/* Full-CRUD Phase 5 (0078): correct a
+                                  mistyped old collection, or remove it
+                                  entirely. Super Admin only; only
+                                  collected kistis (paid > 0, not from a
+                                  returned sale) — the RPC re-checks. */}
+                                  {isSuperAdmin &&
+                                    isEditableKistiPayment({ ...i, planStatus: plan.status }) && (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() =>
+                                          setEditingKisti({
+                                            kisti: { ...i, planStatus: plan.status },
+                                            planInstallments: planRows,
+                                          })
+                                        }
+                                      >
+                                        Edit
+                                      </Button>
+                                    )}
+                                  {isSuperAdmin &&
+                                    isDeletableKistiPayment({ ...i, planStatus: plan.status }) && (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() =>
+                                          void deleteKisti(
+                                            { ...i, planStatus: plan.status },
+                                            planRows,
+                                          )
+                                        }
+                                      >
+                                        Delete
+                                      </Button>
+                                    )}
                                 </li>
                               );
                             })}
@@ -497,6 +585,11 @@ function Installments() {
           </TableBody>
         </Table>
       </Card>
+      <EditKistiPaymentDialog
+        kisti={editingKisti?.kisti ?? null}
+        planInstallments={editingKisti?.planInstallments ?? []}
+        onClose={() => setEditingKisti(null)}
+      />
     </div>
   );
 }

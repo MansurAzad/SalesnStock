@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
+import { sumKistiCollected } from "@/lib/full-crud-phase5";
 import { methodLabel, isMfs } from "@/lib/payment-methods";
 import { EXPENSE_HEADS } from "@/lib/expense-heads";
 import { matchesImei } from "@/lib/imei";
@@ -887,6 +888,30 @@ function KistiReport({ branch, from, to, bname }: P) {
       return data ?? [];
     },
   });
+  // H-8 (0078): the period's collections are the Installment income
+  // rows whose created_at falls inside the selected Dhaka days — the
+  // per-kisti "Paid" column below is still each kisti's lifetime
+  // paid_amount (what that kisti has had paid so far), but the
+  // "Collected" summary must be the period flow, not that lifetime
+  // sum. A kisti edited or deleted by a Super Admin moves or removes
+  // its cash-book row with it (0078), so this figure follows
+  // corrections without any extra work.
+  const { data: collectedTx = [] } = useQuery({
+    queryKey: ["rep-kisti-collected", branch, from, to],
+    enabled: !!branch,
+    queryFn: async () => {
+      let q = supabase
+        .from("transactions")
+        .select("amount")
+        .eq("kind", "income")
+        .eq("category", "Installment")
+        .gte("created_at", fromTs(from))
+        .lte("created_at", toTs(to));
+      if (branch !== "all") q = q.eq("branch_id", branch);
+      return fetchAllPages(q);
+    },
+  });
+  const collected = sumKistiCollected(collectedTx);
   const todayStr = dhakaDate();
   const rows: Row[] = data.map((i) => {
     const due = Number(i.amount) - Number(i.paid_amount);
@@ -936,7 +961,7 @@ function KistiReport({ branch, from, to, bname }: P) {
         items={[
           ["Kistis due", rows.length],
           ["Expected", taka(sum("Amount"))],
-          ["Collected", taka(sum("Paid"))],
+          ["Collected", taka(collected)],
           ["Outstanding", taka(sum("Due"))],
           ["Overdue count", rows.filter((r) => r["Status"] === "overdue").length],
           ["Overdue amount", taka(sum("Due", (r) => r["Status"] === "overdue"))],
