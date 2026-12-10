@@ -486,6 +486,13 @@
       "breakpoints": true
     },
     {
+      "idx": 69,
+      "version": "7",
+      "when": 1796891085682,
+      "tag": "0069_chat_directory_roles_fix",
+      "breakpoints": true
+    },
+    {
       "idx": 70,
       "version": "7",
       "when": 1796891310224,
