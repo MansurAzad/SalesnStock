@@ -21,6 +21,17 @@ import {
   updatePurchasePayment,
   validatePurchasePaymentAmount,
 } from "@/lib/full-crud-phase2";
+import {
+  lookupSwapCandidate,
+  previewCashSaleEdit,
+  previewCashSaleItemSwap,
+  updateCashSale,
+  updateCashSaleItems,
+  validateCashSaleDiscount,
+  type SwapCandidate,
+} from "@/lib/full-crud-phase3";
+import { taka } from "@/lib/erp";
+import { ScanButton } from "@/components/BarcodeScanner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -820,6 +831,422 @@ export function EditPurchasePaymentDialog({
               {maxPayableAfterEdit(purchase, Number(payment.amount)).toLocaleString("en-IN")}.
             </p>
           )}
+          <Button className="w-full" disabled={!canSave} onClick={() => void save()}>
+            {t("Save changes")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export type CashSaleEntry = {
+  id: string;
+  invoice_no: string;
+  subtotal: number;
+  discount: number;
+  total: number;
+  paid: number;
+  payment_method: string;
+  created_at: string;
+};
+
+/**
+ * Edit a cash sale (0076). Super Admin only — the caller in sales.tsx
+ * hides the button for everyone else, and the RPC refuses anyone
+ * without the super_admin role server-side. Discount, method and
+ * date: total = subtotal − discount, paid = total, and the single
+ * 'Sales' cash-book row moves with the sale (amount, method and
+ * date), so the day book follows. The date moves the money to
+ * another Dhaka day in the day book; the counted drawer for either
+ * day is untouched, so the variance moves with it (plan §8 risk 2).
+ * The branch and the invoice number never change.
+ */
+export function EditCashSaleDialog({
+  sale,
+  onClose,
+  onSaved,
+}: {
+  sale: CashSaleEntry | null;
+  onClose: () => void;
+  onSaved?: () => void;
+}) {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const online = useOnline();
+  const [f, setF] = useState({ discount: "", method: "cash", day: "", reason: "" });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!sale) return;
+    setF({
+      discount: String(Number(sale.discount)),
+      method: sale.payment_method ?? "cash",
+      day: dhakaDayOf(sale.created_at),
+      reason: "",
+    });
+  }, [sale]);
+
+  const discount = Number(f.discount);
+  const discountError = sale ? validateCashSaleDiscount(discount, Number(sale.subtotal)) : null;
+  const dayError = validateCrudDay(f.day);
+  const preview =
+    sale && !discountError && Number.isFinite(discount)
+      ? previewCashSaleEdit(Number(sale.subtotal), discount)
+      : null;
+  const canSave =
+    !!sale &&
+    online &&
+    !saving &&
+    !discountError &&
+    !dayError &&
+    !!preview &&
+    !!trimmedReason(f.reason);
+
+  async function save() {
+    if (!sale || !canSave || !preview) return;
+    setSaving(true);
+    try {
+      await updateCashSale({
+        sale: sale.id,
+        discount,
+        method: f.method,
+        day: f.day || null,
+        reason: f.reason,
+        subtotal: Number(sale.subtotal),
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update the sale");
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
+    toast.success(t("Cash sale updated"));
+    onClose();
+    onSaved?.();
+    void invalidateAfterCrud(qc);
+  }
+
+  return (
+    <Dialog
+      open={!!sale}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {t("Edit cash sale")}
+            {sale ? ` ${sale.invoice_no}` : ""}
+          </DialogTitle>
+          <DialogDescription>{t("Only Super Admin can edit or delete entries")}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <OfflineNote />
+          <div className="space-y-1">
+            <Label htmlFor="fcp-sale-discount">{t("Discount")} ৳</Label>
+            <Input
+              id="fcp-sale-discount"
+              type="number"
+              min="0"
+              step="0.01"
+              value={f.discount}
+              onChange={(e) => setF({ ...f, discount: e.target.value })}
+            />
+            {discountError && <p className="text-xs text-destructive">{discountError}</p>}
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="fcp-sale-method">{t("Method")}</Label>
+            <MethodSelect
+              id="fcp-sale-method"
+              value={f.method}
+              onChange={(method) => setF({ ...f, method })}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="fcp-sale-day">{t("Sale date")}</Label>
+            <Input
+              id="fcp-sale-day"
+              type="date"
+              value={f.day}
+              onChange={(e) => setF({ ...f, day: e.target.value })}
+            />
+            {dayError && <p className="text-xs text-destructive">{dayError}</p>}
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="fcp-sale-reason">{t("Reason")} *</Label>
+            <Textarea
+              id="fcp-sale-reason"
+              value={f.reason}
+              onChange={(e) => setF({ ...f, reason: e.target.value })}
+            />
+            {!trimmedReason(f.reason) && (
+              <p className="text-xs text-destructive">{t("Reason is required")}</p>
+            )}
+          </div>
+          {sale && preview && (
+            <dl className="space-y-1 border-t pt-2 text-xs">
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Subtotal")}</dt>
+                <dd className="tabular">{taka(sale.subtotal)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Total")}</dt>
+                <dd className="tabular font-medium">{taka(preview.total)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Paid")}</dt>
+                <dd className="tabular font-medium">{taka(preview.paid)}</dd>
+              </div>
+            </dl>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "The sale and its cash-book entry move to the new date together — the counted cash for either day does not change.",
+            )}
+          </p>
+          <Button className="w-full" disabled={!canSave} onClick={() => void save()}>
+            {t("Save changes")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export type CashSaleLine = {
+  item_id: string;
+  imei: string | null;
+  price: number;
+  label: string;
+};
+
+/**
+ * Swap one IMEI on a cash sale (0076). Super Admin only — the caller
+ * in sales.tsx hides the button for everyone else, and the RPC
+ * refuses anyone without the super_admin role server-side. The old
+ * phone goes back in stock (adjustment movement, SWP- voucher), the
+ * new phone is sold, the warranty row moves to the new phone, and
+ * subtotal/total/paid follow the catalogue price difference with the
+ * discount carried over unchanged. The replacement is found by IMEI
+ * (typed or scanned) in the same branch and must be in stock.
+ */
+export function SwapCashSaleItemDialog({
+  sale,
+  line,
+  onClose,
+  onSaved,
+}: {
+  sale: (CashSaleEntry & { branch_id: string }) | null;
+  line: CashSaleLine | null;
+  onClose: () => void;
+  onSaved?: () => void;
+}) {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const online = useOnline();
+  const [newImei, setNewImei] = useState("");
+  const [candidate, setCandidate] = useState<SwapCandidate | null>(null);
+  const [oldCandidate, setOldCandidate] = useState<SwapCandidate | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!sale || !line) {
+      setOldCandidate(null);
+      setCandidate(null);
+      setLookupError(null);
+      setNewImei("");
+      setReason("");
+      return;
+    }
+    setNewImei("");
+    setCandidate(null);
+    setLookupError(null);
+    setReason("");
+    if (line.imei) {
+      lookupSwapCandidate(line.imei, sale.branch_id)
+        .then(setOldCandidate)
+        .catch(() => setOldCandidate(null));
+    } else {
+      setOldCandidate(null);
+    }
+  }, [sale, line]);
+
+  async function lookup(imei: string) {
+    if (!sale) return;
+    const code = imei.trim();
+    if (!code) return;
+    setLookingUp(true);
+    setLookupError(null);
+    setCandidate(null);
+    try {
+      const found = await lookupSwapCandidate(code, sale.branch_id);
+      if (!found) {
+        setLookupError(t("No phone with this IMEI in this branch"));
+      } else if (found.id === line?.item_id) {
+        setLookupError(t("The replacement phone is the same as the current one"));
+      } else if (found.status !== "in_stock") {
+        setLookupError(t("That phone is not in stock"));
+      } else {
+        setCandidate(found);
+      }
+    } catch (error) {
+      setLookupError(error instanceof Error ? error.message : "Could not look up the phone");
+    } finally {
+      setLookingUp(false);
+    }
+  }
+
+  const preview =
+    sale && line && candidate && oldCandidate
+      ? previewCashSaleItemSwap({
+          subtotal: Number(sale.subtotal),
+          discount: Number(sale.discount),
+          oldListPrice: oldCandidate.listPrice,
+          newListPrice: candidate.listPrice,
+          otherLinesTotal: Number(sale.total) - Number(line.price),
+        })
+      : null;
+  const canSave =
+    !!sale &&
+    !!line &&
+    !!candidate &&
+    !!preview &&
+    !preview.error &&
+    online &&
+    !saving &&
+    !!trimmedReason(reason);
+
+  async function save() {
+    if (!sale || !line || !candidate || !canSave) return;
+    setSaving(true);
+    try {
+      await updateCashSaleItems({
+        sale: sale.id,
+        oldItem: line.item_id,
+        newItem: candidate.id,
+        reason,
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not swap the item");
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
+    toast.success(t("Sale item swapped"));
+    onClose();
+    onSaved?.();
+    void invalidateAfterCrud(qc);
+  }
+
+  return (
+    <Dialog
+      open={!!sale && !!line}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {t("Swap sale item")}
+            {sale ? ` ${sale.invoice_no}` : ""}
+          </DialogTitle>
+          <DialogDescription>{t("Only Super Admin can edit or delete entries")}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <OfflineNote />
+          {line && (
+            <p className="text-sm">
+              {line.label}{" "}
+              <span className="font-mono text-muted-foreground">{line.imei ?? "—"}</span>{" "}
+              <span className="tabular text-muted-foreground">{taka(line.price)}</span>
+            </p>
+          )}
+          <div className="space-y-1">
+            <Label htmlFor="fcp-swap-imei">{t("New IMEI")}</Label>
+            <div className="flex gap-2">
+              <Input
+                id="fcp-swap-imei"
+                className="font-mono"
+                value={newImei}
+                onChange={(e) => {
+                  setNewImei(e.target.value);
+                  setCandidate(null);
+                  setLookupError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void lookup(newImei);
+                }}
+              />
+              <ScanButton
+                label={t("Scan IMEI")}
+                onScan={(code) => {
+                  setNewImei(code);
+                  void lookup(code);
+                }}
+              />
+            </div>
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!newImei.trim() || lookingUp}
+                onClick={() => void lookup(newImei)}
+              >
+                {lookingUp ? t("Checking…") : t("Check phone")}
+              </Button>
+            </div>
+            {lookupError && <p className="text-xs text-destructive">{lookupError}</p>}
+            {candidate && (
+              <p className="text-xs">
+                {candidate.label}{" "}
+                <span className="font-mono text-muted-foreground">{candidate.imei}</span>{" "}
+                <span className="tabular">{taka(candidate.listPrice)}</span>
+              </p>
+            )}
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="fcp-swap-reason">{t("Reason")} *</Label>
+            <Textarea
+              id="fcp-swap-reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            {!trimmedReason(reason) && (
+              <p className="text-xs text-destructive">{t("Reason is required")}</p>
+            )}
+          </div>
+          {preview && !preview.error && (
+            <dl className="space-y-1 border-t pt-2 text-xs">
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Subtotal")}</dt>
+                <dd className="tabular">{taka(preview.newSubtotal)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Total")}</dt>
+                <dd className="tabular font-medium">{taka(preview.newTotal)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Paid")}</dt>
+                <dd className="tabular font-medium">{taka(preview.newPaid)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("New line price")}</dt>
+                <dd className="tabular">{taka(preview.newLinePrice)}</dd>
+              </div>
+            </dl>
+          )}
+          {preview?.error && <p className="text-xs text-destructive">{preview.error}</p>}
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "The old phone goes back in stock and the warranty moves to the new phone. The discount stays the same — the total moves only by the price difference.",
+            )}
+          </p>
           <Button className="w-full" disabled={!canSave} onClick={() => void save()}>
             {t("Save changes")}
           </Button>

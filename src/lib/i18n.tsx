@@ -914,6 +914,26 @@ const dict: Record<string, string> = {
     "মোট, পরিশোধিত ও ফেরত এখানে বদলায় না — এগুলো আইটেম ও পেমেন্ট থেকে আসে।",
   "Total paid on this purchase is currently": "এই কেনায় এখন মোট পরিশোধিত",
   "after this edit at most": "এই এডিটের পর সর্বোচ্চ",
+  // Full-CRUD Phase 3 (0076): cash-sale edits + one-IMEI swaps.
+  "Edit cash sale": "নগদ বিক্রি সম্পাদনা",
+  "Cash sale updated": "নগদ বিক্রি আপডেট হয়েছে",
+  "Swap sale item": "বিক্রির আইটেম বদলান",
+  "Sale item swapped": "বিক্রির আইটেম বদলানো হয়েছে",
+  Swap: "বদলান",
+  "New IMEI": "নতুন IMEI",
+  "Check phone": "ফোন যাচাই করুন",
+  "Checking…": "যাচাই হচ্ছে…",
+  "No phone with this IMEI in this branch": "এই শাখায় এই IMEI-র কোনো ফোন নেই",
+  "That phone is not in stock": "ওই ফোনটি স্টকে নেই",
+  "The replacement phone is the same as the current one": "বদলি ফোনটি বর্তমান ফোনটির মতোই",
+  "New line price": "নতুন লাইন মূল্য",
+  "Could not update the sale": "বিক্রিটি আপডেট করা যায়নি",
+  "Could not swap the item": "আইটেমটি বদলানো যায়নি",
+  "Could not look up the phone": "ফোনটি খুঁজে পাওয়া যায়নি",
+  "The sale and its cash-book entry move to the new date together — the counted cash for either day does not change.":
+    "বিক্রি ও তার ক্যাশবুক এন্ট্রি একসাথে নতুন তারিখে যাবে — কোনো দিনের গোনা নগদ বদলাবে না।",
+  "The old phone goes back in stock and the warranty moves to the new phone. The discount stays the same — the total moves only by the price difference.":
+    "পুরনো ফোনটি আবার স্টকে যাবে আর ওয়ারেন্টি নতুন ফোনে চলে যাবে। ডিসকাউন্ট একই থাকবে — মোট শুধু দামের পার্থক্য অনুযায়ী বদলাবে।",
 };
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (s: string) => string }>({
