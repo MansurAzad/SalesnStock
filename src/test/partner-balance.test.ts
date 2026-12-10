@@ -68,4 +68,42 @@ describe("partner balance", () => {
       ),
     ).toBe(40000);
   });
+  it("pending case after a settlement reversal owes the full amount again (H-4, 0077)", () => {
+    // Settle -> reverse_finance_settlement leaves the case pending
+    // (commission reset to 0) with received = paid = 120,000. The
+    // partner owes the whole 129,997 again — the old formula showed
+    // amount - received = 9,997 because it credited 'paid' only for
+    // reversed cases.
+    expect(
+      partnerBalance(
+        [{ id: "case-1", amount: 129997, commission: 0, status: "pending" }],
+        [
+          { kind: "received", amount: 120000, case_id: "case-1" },
+          { kind: "paid", amount: 120000, case_id: "case-1" },
+        ],
+      ),
+    ).toBe(129997);
+  });
+  it("pending case after a full-settlement reversal owes the full amount again (H-4, 0077)", () => {
+    expect(
+      partnerBalance(
+        [{ id: "case-1", amount: 50000, commission: 0, status: "pending" }],
+        [
+          { kind: "received", amount: 50000, case_id: "case-1" },
+          { kind: "paid", amount: 50000, case_id: "case-1" },
+        ],
+      ),
+    ).toBe(50000);
+  });
+  it("cancelled case after a settlement reversal nets to zero (H-4, 0077)", () => {
+    expect(
+      partnerBalance(
+        [{ id: "case-1", amount: 129997, commission: 0, status: "cancelled" }],
+        [
+          { kind: "received", amount: 120000, case_id: "case-1" },
+          { kind: "paid", amount: 120000, case_id: "case-1" },
+        ],
+      ),
+    ).toBe(0);
+  });
 });

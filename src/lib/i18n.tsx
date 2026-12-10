@@ -934,6 +934,16 @@ const dict: Record<string, string> = {
     "বিক্রি ও তার ক্যাশবুক এন্ট্রি একসাথে নতুন তারিখে যাবে — কোনো দিনের গোনা নগদ বদলাবে না।",
   "The old phone goes back in stock and the warranty moves to the new phone. The discount stays the same — the total moves only by the price difference.":
     "পুরনো ফোনটি আবার স্টকে যাবে আর ওয়ারেন্টি নতুন ফোনে চলে যাবে। ডিসকাউন্ট একই থাকবে — মোট শুধু দামের পার্থক্য অনুযায়ী বদলাবে।",
+  // Full-CRUD Phase 4 (0077): partner-sale edits incl. settled cases + one-IMEI swaps.
+  "Edit sale": "বিক্রি সম্পাদনা",
+  "Swap item": "আইটেম বদলান",
+  "Choose the item to swap": "কোন আইটেমটি বদলাবেন তা বেছে নিন",
+  "This finance case is already settled. Saving will move its settlement ledger and cash-book rows to the new partner receivable. Continue?":
+    "এই ফাইন্যান্স কেসটি ইতিমধ্যে নিষ্পত্তি হয়েছে। সংরক্ষণ করলে তার সেটেলমেন্ট লেজার ও ক্যাশবুকের সারি নতুন পার্টনার পাওনায় চলে যাবে। এগিয়ে যাবেন?",
+  "This finance case is already settled. Saving will move its settlement ledger and cash-book rows to the new partner receivable. The case stays settled.":
+    "এই ফাইন্যান্স কেসটি ইতিমধ্যে নিষ্পত্তি হয়েছে। সংরক্ষণ করলে তার সেটেলমেন্ট লেজার ও ক্যাশবুকের সারি নতুন পার্টনার পাওনায় চলে যাবে। কেসটি নিষ্পত্তি অবস্থাতেই থাকবে।",
+  "The old phone goes back in stock and the warranty moves to the new phone. The down payment stays the same — the total and the partner receivable move only by the price difference.":
+    "পুরনো ফোনটি আবার স্টকে যাবে আর ওয়ারেন্টি নতুন ফোনে চলে যাবে। ডাউন পেমেন্ট একই থাকবে — মোট ও পার্টনারের পাওনা শুধু দামের পার্থক্য অনুযায়ী বদলাবে।",
 };
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (s: string) => string }>({

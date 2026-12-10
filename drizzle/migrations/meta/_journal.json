@@ -540,6 +540,13 @@
       "when": 1796921219077,
       "tag": "0076_full_crud_cash_sale_edit",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796926591183,
+      "tag": "0077_full_crud_partner_sale_finance",
+      "breakpoints": true
     }
   ]
 }

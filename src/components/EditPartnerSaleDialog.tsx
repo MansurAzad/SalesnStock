@@ -6,7 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { calculatePartnerFinancing } from "@/lib/partner-financing";
 import { taka } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
-import { invalidateMoneyQueries } from "@/lib/query-invalidation";
+import { invalidateAfterCrud } from "@/lib/full-crud-phase1";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -130,8 +130,11 @@ export function EditPartnerSaleDialog({
           }
         })()
       : null;
-  const caseBlocked = !!financeCase && financeCase.status !== "pending";
-  const reasonRequired = discount > 0;
+  const caseBlocked = !!financeCase && !["pending", "settled"].includes(financeCase.status);
+  const caseSettled = !!financeCase && financeCase.status === "settled";
+  // 0077: a reason is required on every partner-sale edit now (the
+  // RPC refuses a blank reason even when no discount is typed).
+  const reasonRequired = true;
   const canSave =
     !!sale &&
     !caseLoading &&
@@ -140,10 +143,22 @@ export function EditPartnerSaleDialog({
     !saving &&
     !!preview &&
     !!f.partner_id &&
-    !(reasonRequired && !f.reason.trim());
+    !!f.reason.trim();
 
   async function save() {
     if (!sale || !canSave || !preview) return;
+    // 0077: a settled case's settlement ledger + cash-book rows move
+    // to the new receivable, so the Super Admin confirms that move
+    // explicitly before saving.
+    if (
+      caseSettled &&
+      !window.confirm(
+        t(
+          "This finance case is already settled. Saving will move its settlement ledger and cash-book rows to the new partner receivable. Continue?",
+        ),
+      )
+    )
+      return;
     setSaving(true);
     const { error } = await db.rpc("update_partner_financed_sale", {
       _sale: sale.id,
@@ -161,7 +176,7 @@ export function EditPartnerSaleDialog({
     }
     toast.success(t("Partner sale updated"));
     onClose();
-    void invalidateMoneyQueries(qc);
+    void invalidateAfterCrud(qc);
   }
 
   return (
@@ -187,6 +202,13 @@ export function EditPartnerSaleDialog({
           {caseBlocked && (
             <p className="text-sm text-destructive">
               {t("This finance case is no longer pending and cannot be edited")}
+            </p>
+          )}
+          {caseSettled && (
+            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm">
+              {t(
+                "This finance case is already settled. Saving will move its settlement ledger and cash-book rows to the new partner receivable. The case stays settled.",
+              )}
             </p>
           )}
           <div className="space-y-1">
