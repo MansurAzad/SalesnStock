@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   fetchConversations,
   fetchUserDirectory,
+  setConversationMuted,
+  touchPresence,
   type ChatConversation,
   type ChatUser,
 } from "@/lib/chat";
@@ -54,6 +56,21 @@ export function Messenger() {
   const pendingConversationId = useRef<string | null>(null);
 
   const { onlineUserIds } = useChatPresence(myId, myName);
+
+  // Last-seen heartbeat (v2 feature 2): stamp my presence once when
+  // the app opens, then every minute while the Messenger panel is
+  // open. A failure is swallowed — presence must never break chat.
+  useEffect(() => {
+    if (!myId) return;
+    void touchPresence().catch(() => {});
+  }, [myId]);
+  useEffect(() => {
+    if (!open || !myId) return;
+    const id = setInterval(() => {
+      void touchPresence().catch(() => {});
+    }, 60_000);
+    return () => clearInterval(id);
+  }, [open, myId]);
 
   const refreshConversations = useCallback(async () => {
     setListLoading(true);
@@ -163,6 +180,15 @@ export function Messenger() {
             onNewChat={() => setShowNewChat(true)}
             onRetry={() => void refreshConversations()}
             onClose={() => setOpen(false)}
+            onToggleMute={(conv) => {
+              if (!myId) return;
+              const mine = (conv.participants ?? []).find((p) => p.user_id === myId);
+              void setConversationMuted(conv.id, !(mine?.muted ?? false))
+                .then(() => void refreshConversations())
+                .catch(() => {
+                  // The list keeps the old mute state; retry from the row.
+                });
+            }}
           />
         ) : (
           <ChatView

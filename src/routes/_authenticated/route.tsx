@@ -49,6 +49,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { ChatFab } from "@/components/ChatFab";
+import { ChatBell } from "@/components/ChatBell";
 import { Messenger } from "@/components/Messenger";
 import { openMessenger } from "@/lib/messenger";
 import { useEffect, useState } from "react";
@@ -263,6 +264,7 @@ function Layout() {
       <main className="min-w-0 flex-1 p-3 pb-24 sm:p-5 sm:pb-24 md:p-8 print:p-0">
         <header className="print:hidden mb-4 flex items-center gap-2">
           <GlobalSearch />
+          <ChatBell />
         </header>
         {(!online || box.pending > 0 || box.conflicts > 0) && (
           <Link

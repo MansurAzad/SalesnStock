@@ -60,11 +60,45 @@ export function useChatMessageSubscription(
 }
 
 /**
- * Typing indicator for one conversation, over a broadcast channel
- * `chat-typing-${conversationId}`. Returns the names currently typing
- * (never my own) and `sendTyping()` to announce that I am typing — the
- * caller decides how often to call it (e.g. on keystroke, throttled).
+ * Subscribe to delivery rows for messages I sent (v2 feature 1).
+ * `onDelivery` is kept in a ref so the caller can pass a fresh
+ * callback without resubscribing. Fires on INSERT into
+ * chat_message_deliveries; Realtime honours RLS, so I only receive
+ * rows for conversations I participate in. There is no per-message
+ * filter (deliveries carry no conversation id) — the caller ignores
+ * rows for messages it is not showing.
  */
+export function useChatDeliverySubscription(
+  onDelivery: (delivery: { message_id: string; user_id: string }) => void,
+): void {
+  const onDeliveryRef = useRef(onDelivery);
+  onDeliveryRef.current = onDelivery;
+
+  useEffect(() => {
+    const channel = supabase.channel("chat-deliveries");
+    channel.on(
+      "postgres_changes",
+      {
+        event: "INSERT",
+        schema: "public",
+        table: "chat_message_deliveries",
+      },
+      (payload) => {
+        const row = payload.new as { message_id?: unknown; user_id?: unknown };
+        if (typeof row.message_id !== "string" || typeof row.user_id !== "string") return;
+        onDeliveryRef.current({ message_id: row.message_id, user_id: row.user_id });
+      },
+    );
+    channel.subscribe((status, err) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        console.warn(`[realtime-chat] chat-deliveries ${status}`, err);
+      }
+    });
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, []);
+}
 export function useTypingBroadcast(
   conversationId: string | null,
   userId: string | null,

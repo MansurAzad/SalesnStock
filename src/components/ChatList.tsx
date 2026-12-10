@@ -1,8 +1,10 @@
-import { Plus, Users, VolumeX, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Plus, Users, Volume2, VolumeX, X } from "lucide-react";
 import {
+  CHAT_MEDIA_BUCKET,
   formatChatTime,
-  formatVoiceSeconds,
-  messagePreview,
+  getSignedChatUrl,
+  listPreview,
   type ChatConversation,
   type ChatUser,
 } from "@/lib/chat";
@@ -49,6 +51,58 @@ export function avatarColorFor(name: string): string {
   return AVATAR_COLORS[hash % AVATAR_COLORS.length] ?? AVATAR_COLORS[0]!;
 }
 
+/**
+ * Chat avatar (v2 feature 7): a group photo when the group has one
+ * (signed URL from the private chat-media bucket, fetched on demand),
+ * otherwise the initials+colour circle — Users icon for groups,
+ * initials for direct chats. Direct chats never have a photo in v1.
+ */
+export function ChatAvatar({
+  conversation,
+  myId,
+  usersById,
+  className,
+}: {
+  conversation: ChatConversation;
+  myId: string;
+  usersById: Map<string, ChatUser>;
+  className: string;
+}) {
+  const { t } = useT();
+  const [url, setUrl] = useState<string | null>(null);
+  const isGroup = conversation.kind === "group";
+  const title = chatTitle(conversation, myId, usersById, t("Chat"));
+
+  useEffect(() => {
+    if (!isGroup || !conversation.avatar_url) return;
+    let cancelled = false;
+    void getSignedChatUrl(CHAT_MEDIA_BUCKET, conversation.avatar_url)
+      .then((signed) => {
+        if (!cancelled) setUrl(signed);
+      })
+      .catch(() => {
+        // Fall back to the initials circle; the photo is optional.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isGroup, conversation.avatar_url]);
+
+  if (isGroup && url) {
+    return (
+      <img src={url} alt={title} className={`${className} shrink-0 rounded-full object-cover`} />
+    );
+  }
+  return (
+    <span
+      aria-hidden
+      className={`flex shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${avatarColorFor(title)} ${className}`}
+    >
+      {isGroup ? <Users className="h-5 w-5" /> : initialsFor(title)}
+    </span>
+  );
+}
+
 export function ChatList({
   conversations,
   myId,
@@ -59,6 +113,7 @@ export function ChatList({
   onNewChat,
   onRetry,
   onClose,
+  onToggleMute,
 }: {
   conversations: ChatConversation[];
   myId: string;
@@ -69,6 +124,7 @@ export function ChatList({
   onNewChat: () => void;
   onRetry: () => void;
   onClose?: () => void;
+  onToggleMute?: (conv: ChatConversation) => void;
 }) {
   const { t, lang } = useT();
 
@@ -129,58 +185,65 @@ export function ChatList({
             const title = chatTitle(conv, myId, usersById, t("Chat"));
             const myParticipant = (conv.participants ?? []).find((p) => p.user_id === myId);
             const last = conv.lastMessage;
-            const preview = !last
-              ? ""
-              : last.deleted_at
-                ? t("This message was deleted")
-                : last.kind === "voice"
-                  ? `${t("Voice message")} • ${formatVoiceSeconds(last.voice_seconds)}`
-                  : messagePreview(last);
+            const preview = !last ? "" : listPreview(last, t);
             const timeSource = conv.last_message_at ?? conv.created_at;
             const unread = conv.unreadCount ?? 0;
+            const muted = myParticipant?.muted ?? false;
             return (
               <li key={conv.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelect(conv)}
-                  aria-label={`${title}${unread > 0 ? `, ${unread} ${t("unread messages")}` : ""}`}
-                  className="flex w-full items-center gap-3 border-b px-4 py-3 text-left hover:bg-accent/50"
-                >
-                  <span
-                    aria-hidden
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${avatarColorFor(title)}`}
+                <div className="flex items-center border-b">
+                  <button
+                    type="button"
+                    onClick={() => onSelect(conv)}
+                    aria-label={`${title}${unread > 0 ? `, ${unread} ${t("unread messages")}` : ""}`}
+                    className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left hover:bg-accent/50"
                   >
-                    {conv.kind === "group" ? <Users className="h-5 w-5" /> : initialsFor(title)}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-baseline gap-2">
-                      <span className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {formatChatTime(timeSource, lang)}
-                      </span>
-                    </span>
-                    <span className="mt-0.5 flex items-center gap-1.5">
-                      <span
-                        className={`min-w-0 flex-1 truncate text-sm ${
-                          unread > 0 ? "font-semibold text-foreground" : "text-muted-foreground"
-                        }`}
-                      >
-                        {preview}
-                      </span>
-                      {myParticipant?.muted && (
-                        <VolumeX
-                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                          aria-label={t("Muted")}
-                        />
-                      )}
-                      {unread > 0 && (
-                        <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-primary-foreground">
-                          {unread > 99 ? "99+" : unread}
+                    <ChatAvatar
+                      conversation={conv}
+                      myId={myId}
+                      usersById={usersById}
+                      className="h-11 w-11"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2">
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+                          {title}
                         </span>
-                      )}
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {formatChatTime(timeSource, lang)}
+                        </span>
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-1.5">
+                        <span
+                          className={`min-w-0 flex-1 truncate text-sm ${
+                            unread > 0 ? "font-semibold text-foreground" : "text-muted-foreground"
+                          }`}
+                        >
+                          {preview}
+                        </span>
+                        {unread > 0 && (
+                          <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-primary-foreground">
+                            {unread > 99 ? "99+" : unread}
+                          </span>
+                        )}
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                  {onToggleMute && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleMute(conv)}
+                      aria-label={muted ? t("Unmute conversation") : t("Mute conversation")}
+                      aria-pressed={muted}
+                      title={muted ? t("Unmute conversation") : t("Mute conversation")}
+                      className={`mr-2 shrink-0 rounded-md p-2 hover:bg-accent ${
+                        muted ? "text-muted-foreground" : "text-muted-foreground/50"
+                      }`}
+                    >
+                      {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                    </button>
+                  )}
+                </div>
               </li>
             );
           })}

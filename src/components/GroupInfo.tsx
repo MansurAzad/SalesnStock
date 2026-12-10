@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
-import { UserMinus, UserPlus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ImagePlus, UserMinus, UserPlus, Volume2, VolumeX } from "lucide-react";
 import {
   addGroupMembers,
   fetchUserDirectory,
   leaveGroup,
   removeGroupMember,
   renameGroup,
+  setConversationMuted,
+  uploadGroupAvatar,
   type ChatConversation,
   type ChatUser,
 } from "@/lib/chat";
@@ -14,7 +16,7 @@ import { useT } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { avatarColorFor, initialsFor } from "./ChatList";
+import { ChatAvatar, avatarColorFor, initialsFor } from "./ChatList";
 
 /**
  * Group details: title, member list with roles, rename / add / remove
@@ -49,8 +51,10 @@ export function GroupInfo({
 
   const myRole = (conversation.participants ?? []).find((p) => p.user_id === myId)?.role;
   const isAdmin = myRole === "admin";
+  const myMuted = (conversation.participants ?? []).find((p) => p.user_id === myId)?.muted ?? false;
   const memberIds = new Set((conversation.participants ?? []).map((p) => p.user_id));
   const addCandidates = directory.filter((u) => !memberIds.has(u.id) && u.id !== myId);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -92,6 +96,68 @@ export function GroupInfo({
 
         {error && <p className="text-sm text-destructive">{error}</p>}
         {notice && <p className="text-sm text-emerald-600">{notice}</p>}
+
+        <div className="flex items-center gap-3">
+          <ChatAvatar
+            conversation={conversation}
+            myId={myId}
+            usersById={usersById}
+            className="h-14 w-14"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-base font-semibold">
+              {conversation.title ?? t("Group chat")}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {(conversation.participants ?? []).length} {t("members")}
+            </p>
+          </div>
+          {isAdmin && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => avatarInputRef.current?.click()}
+            >
+              <ImagePlus className="mr-1 h-4 w-4" /> {t("Group photo")}
+            </Button>
+          )}
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            aria-hidden
+            tabIndex={-1}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              void run(
+                async () => {
+                  await uploadGroupAvatar(conversation.id, file);
+                },
+                t("Group photo updated"),
+                t("Could not upload the group photo"),
+              );
+            }}
+          />
+        </div>
+
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() =>
+            void run(
+              () => setConversationMuted(conversation.id, !myMuted),
+              myMuted ? t("Conversation unmuted") : t("Conversation muted"),
+              t("Could not change the mute setting"),
+            )
+          }
+        >
+          {myMuted ? <Volume2 className="mr-1 h-4 w-4" /> : <VolumeX className="mr-1 h-4 w-4" />}
+          {myMuted ? t("Unmute conversation") : t("Mute conversation")}
+        </Button>
 
         {isAdmin ? (
           <form

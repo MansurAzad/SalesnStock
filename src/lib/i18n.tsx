@@ -831,6 +831,38 @@ const dict: Record<string, string> = {
     "মাইক্রোফোনের অনুমতি দেওয়া হয়নি — ভয়েস মেসেজ পাঠাতে মাইক্রোফোনের অনুমতি দিন",
   "Voice storage is not set up yet — ask an admin to create the chat-voice bucket":
     "ভয়েস সংরক্ষণের ব্যবস্থা এখনো হয়নি — অ্যাডমিনকে chat-voice বাকেট তৈরি করতে বলুন",
+  // Chat messenger v2
+  Read: "পড়া হয়েছে",
+  Delivered: "পৌঁছেছে",
+  Edited: "সম্পাদিত",
+  "Edit message": "মেসেজ এডিট করুন",
+  "Could not edit the message": "মেসেজটি এডিট করা যায়নি",
+  "Could not load delivery status": "ডেলিভারির অবস্থা লোড করা যায়নি",
+  "Could not load presence": "উপস্থিতি লোড করা যায়নি",
+  "Last seen": "সর্বশেষ দেখা",
+  "Last seen today at": "আজ দেখা",
+  "Chat options": "চ্যাটের অপশন",
+  "Mute conversation": "চ্যাট নীরব করুন",
+  "Unmute conversation": "চ্যাটের নীরবতা তুলুন",
+  "Conversation muted": "চ্যাট নীরব করা হয়েছে",
+  "Conversation unmuted": "চ্যাটের নীরবতা তোলা হয়েছে",
+  "Could not change the mute setting": "নীরবতার সেটিং বদলানো যায়নি",
+  Notifications: "নোটিফিকেশন",
+  "No unread messages": "কোনো অপঠিত মেসেজ নেই",
+  Photo: "ছবি",
+  File: "ফাইল",
+  "Attach a photo or file": "ছবি বা ফাইল যুক্ত করুন",
+  "View photo": "ছবি দেখুন",
+  "Download file": "ফাইল ডাউনলোড করুন",
+  "Could not load the file": "ফাইলটি লোড করা যায়নি",
+  "Could not send the file": "ফাইলটি পাঠানো যায়নি",
+  "Choose a file first": "আগে একটি ফাইল বেছে নিন",
+  "Choose a photo": "একটি ছবি বেছে নিন",
+  "Media storage is not set up yet — ask an admin to create the chat-media bucket":
+    "মিডিয়া সংরক্ষণের ব্যবস্থা এখনো হয়নি — অ্যাডমিনকে chat-media বাকেট তৈরি করতে বলুন",
+  "Group photo": "গ্রুপের ছবি",
+  "Group photo updated": "গ্রুপের ছবি আপডেট হয়েছে",
+  "Could not upload the group photo": "গ্রুপের ছবি আপলোড করা যায়নি",
 };
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (s: string) => string }>({
