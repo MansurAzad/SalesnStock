@@ -898,6 +898,22 @@ const dict: Record<string, string> = {
     "এই দিনের রেকর্ডটি স্থায়ীভাবে মুছে ফেলবেন? পরের দিনের শুরুর নগদ আগের রেকর্ড থেকে আবার হিসাব করা হবে।",
   "The cash-book entry stays on the day the expense was approved — only the expense date on the record changes.":
     "ক্যাশবুকের এন্ট্রি খরচ অনুমোদনের দিনেই থাকবে — শুধু রেকর্ডের খরচের তারিখ বদলাবে।",
+  // Full-CRUD Phase 2 (0074–0075): purchases + supplier payments.
+  "Edit purchase": "কেনা সম্পাদনা",
+  "Purchase updated": "কেনা আপডেট হয়েছে",
+  "Edit supplier payment": "সাপ্লায়ার পেমেন্ট সম্পাদনা",
+  "Supplier payment updated": "সাপ্লায়ার পেমেন্ট আপডেট হয়েছে",
+  "Supplier payment deleted": "সাপ্লায়ার পেমেন্ট মোছা হয়েছে",
+  "Delete supplier payment": "সাপ্লায়ার পেমেন্ট মুছুন",
+  "Delete this supplier payment permanently?": "এই সাপ্লায়ার পেমেন্টটি স্থায়ীভাবে মুছে ফেলবেন?",
+  "Reason for deleting this payment?": "এই পেমেন্টটি মোছার কারণ?",
+  "Supplier refund": "সাপ্লায়ার ফেরত",
+  "Purchase date": "কেনার তারিখ",
+  "Payment date": "পেমেন্টের তারিখ",
+  "Total, paid and returned never change here — they come from the items and payments.":
+    "মোট, পরিশোধিত ও ফেরত এখানে বদলায় না — এগুলো আইটেম ও পেমেন্ট থেকে আসে।",
+  "Total paid on this purchase is currently": "এই কেনায় এখন মোট পরিশোধিত",
+  "after this edit at most": "এই এডিটের পর সর্বোচ্চ",
 };
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (s: string) => string }>({

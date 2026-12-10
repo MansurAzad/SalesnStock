@@ -20,6 +20,18 @@ import { findBlockingImeiRow, isValidImei, matchesImei } from "@/lib/imei";
 import { isPaidDeleteRefusal, paidAmountFromRefusal } from "@/lib/force-delete";
 import { useT } from "@/lib/i18n";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
+import { askDeleteReason, invalidateAfterCrud, isSuperAdmin } from "@/lib/full-crud-phase1";
+import {
+  deletePurchasePayment,
+  isDeletablePurchasePayment,
+  isEditablePurchasePayment,
+} from "@/lib/full-crud-phase2";
+import {
+  EditPurchaseDialog,
+  EditPurchasePaymentDialog,
+  type PurchaseEntry,
+  type PurchasePaymentEntry,
+} from "@/components/FullCrudDialogs";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -477,6 +489,9 @@ function History({ branch }: { branch: string }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paying, setPaying] = useState<{ id: string; amount: string } | null>(null);
   const [payMethod, setPayMethod] = useState("cash");
+  // Full-CRUD Phase 2 (0074): Super Admin-only purchase + payment edit.
+  const isSuperAdminUser = isSuperAdmin(me);
+  const [editingPurchase, setEditingPurchase] = useState<PurchaseEntry | null>(null);
   // M-4 force-delete dialog (migration 0053): delete_purchase refuses a
   // paid purchase unless _force_paid is passed. The refusal opens this
   // in-app dialog (never window.confirm) showing the paid amount;
@@ -1029,6 +1044,11 @@ function History({ branch }: { branch: string }) {
                         Print
                       </Link>
                     </Button>
+                    {isSuperAdminUser && (
+                      <Button size="sm" variant="ghost" onClick={() => setEditingPurchase(p)}>
+                        Edit
+                      </Button>
+                    )}
                     {canDeleteBranchRecord(me, p.branch_id) && (
                       <Button
                         size="sm"
@@ -1085,7 +1105,14 @@ function History({ branch }: { branch: string }) {
                           ))}
                         </ul>
                       </div>
-                      <PurchasePayments purchaseId={p.id} />
+                      <PurchasePayments
+                        purchaseId={p.id}
+                        purchase={{
+                          total: Number(p.total),
+                          returned: Number(p.returned),
+                          paid: Number(p.paid),
+                        }}
+                      />
                     </div>
                   </TableCell>
                 </TableRow>
@@ -1183,12 +1210,28 @@ function History({ branch }: { branch: string }) {
           </div>
         </DialogContent>
       </Dialog>
+      <EditPurchaseDialog
+        purchase={editingPurchase}
+        suppliers={suppliers}
+        onClose={() => setEditingPurchase(null)}
+      />
     </Card>
   );
 }
 
 /** Supplier payments for one purchase, loaded only when its row expands. */
-function PurchasePayments({ purchaseId }: { purchaseId: string }) {
+function PurchasePayments({
+  purchaseId,
+  purchase,
+}: {
+  purchaseId: string;
+  purchase: { total: number; returned: number; paid: number };
+}) {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const { data: me } = useMe();
+  const isSuperAdminUser = isSuperAdmin(me);
+  const [editingPayment, setEditingPayment] = useState<PurchasePaymentEntry | null>(null);
   const { data: payments = [] } = useQuery({
     queryKey: ["purchase-payments", purchaseId],
     // H-1: money lists live at most a day in cache (see query-invalidation.ts).
@@ -1202,6 +1245,26 @@ function PurchasePayments({ purchaseId }: { purchaseId: string }) {
           .order("created_at", { ascending: false }),
       ),
   });
+
+  // Full-CRUD Phase 2 (0074): Super Admin-only payment delete — confirm,
+  // then a reason (the delete_sale pattern in this file). Reversal rows
+  // (negative amounts, 0075 L-7) are never offered for edit or delete.
+  async function deletePayment(pay: { id: string; amount: number }) {
+    const reason = askDeleteReason(
+      t("Delete this supplier payment permanently?"),
+      t("Reason for deleting this payment?"),
+    );
+    if (reason === null) return;
+    try {
+      await deletePurchasePayment(pay.id, reason);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the payment");
+      return;
+    }
+    toast.success(t("Supplier payment deleted"));
+    void invalidateAfterCrud(qc);
+  }
+
   return (
     <div>
       <div className="mb-1 text-xs font-semibold text-muted-foreground">Payment history</div>
@@ -1213,11 +1276,35 @@ function PurchasePayments({ purchaseId }: { purchaseId: string }) {
             <li key={pay.id} className="flex flex-wrap items-center gap-x-2 text-xs">
               <span>{new Date(pay.created_at).toLocaleDateString()}</span>
               <span className="tabular font-medium">{taka(pay.amount)}</span>
-              <span className="text-muted-foreground">{methodLabel(pay.method)}</span>
+              {Number(pay.amount) < 0 ? (
+                <span className="text-muted-foreground">{t("Supplier refund")}</span>
+              ) : (
+                <span className="text-muted-foreground">{methodLabel(pay.method)}</span>
+              )}
+              {isSuperAdminUser && isEditablePurchasePayment(pay) && (
+                <Button size="sm" variant="ghost" onClick={() => setEditingPayment(pay)}>
+                  Edit
+                </Button>
+              )}
+              {isSuperAdminUser && isDeletablePurchasePayment(pay) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  onClick={() => void deletePayment(pay)}
+                >
+                  Delete
+                </Button>
+              )}
             </li>
           ))}
         </ul>
       )}
+      <EditPurchasePaymentDialog
+        payment={editingPayment}
+        purchase={purchase}
+        onClose={() => setEditingPayment(null)}
+      />
     </div>
   );
 }
