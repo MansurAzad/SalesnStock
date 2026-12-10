@@ -156,7 +156,9 @@ function PurchasePrint() {
           {pays.map((x) => (
             <div key={x.id} className="flex justify-between">
               <span>
-                Paid {new Date(x.created_at).toLocaleDateString("en-GB")} ({x.method})
+                {/* 0075 L-7: a negative row is a supplier-refund reversal, not a payment. */}
+                {Number(x.amount) < 0 ? "Supplier refund" : "Paid"}{" "}
+                {new Date(x.created_at).toLocaleDateString("en-GB")} ({x.method})
               </span>
               <span>{taka(x.amount)}</span>
             </div>
