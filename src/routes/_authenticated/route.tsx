@@ -44,9 +44,13 @@ import {
   ReceiptText,
   History,
   Wrench,
+  MessageSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
+import { ChatFab } from "@/components/ChatFab";
+import { Messenger } from "@/components/Messenger";
+import { openMessenger } from "@/lib/messenger";
 import { useEffect, useState } from "react";
 import { logoSrc } from "@/lib/brand";
 import { syncNow, useOnline, useOutbox } from "@/lib/offline";
@@ -166,6 +170,9 @@ function Layout() {
     return (
       <div className="min-h-[100dvh]">
         <Outlet />
+        {/* Messenger only — no FAB, no sidebar here: the boss page
+            carries its own messages button in its top bar. */}
+        <Messenger />
       </div>
     );
   }
@@ -210,6 +217,18 @@ function Layout() {
               </Link>
             );
           })}
+          {/* Messages is an action, not a route: it opens the messenger
+              panel (mounted below) instead of navigating. */}
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              openMessenger();
+            }}
+            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          >
+            <MessageSquare className="h-4 w-4" /> {t("Messages")}
+          </button>
         </nav>
         <div className="space-y-3 border-t border-sidebar-border p-4 text-xs">
           <div className="flex rounded-md bg-sidebar-accent p-0.5">
@@ -313,6 +332,10 @@ function Layout() {
           {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />} {t("Menu")}
         </button>
       </nav>
+      {/* In-app chat: the FAB (with the unread badge) and the panel
+          itself, available on every page in the normal layout. */}
+      <ChatFab />
+      <Messenger />
     </div>
   );
 }
