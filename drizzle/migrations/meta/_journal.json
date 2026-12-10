@@ -484,6 +484,13 @@
       "when": 1796886078611,
       "tag": "0068_chat_create_conversation_rpc",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1796891085682,
+      "tag": "0069_chat_directory_roles_fix",
+      "breakpoints": true
     }
   ]
 }
