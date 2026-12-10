@@ -221,6 +221,7 @@ const dict: Record<string, string> = {
   Status: "অবস্থা",
   Price: "মূল্য",
   Total: "মোট",
+  Subtotal: "সাবটোটাল",
   Paid: "পরিশোধিত",
   Due: "বকেয়া",
   "Due date": "পরিশোধের তারিখ",
