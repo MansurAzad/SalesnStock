@@ -484,6 +484,13 @@
       "when": 1796886078611,
       "tag": "0068_chat_create_conversation_rpc",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1796891310224,
+      "tag": "0070_chat_delete_and_clear_history",
+      "breakpoints": true
     }
   ]
 }

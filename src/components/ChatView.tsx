@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  clearChatHistory,
   deleteMessageForEveryone,
   editMessage,
   fetchDeliveries,
@@ -67,6 +68,7 @@ export function ChatView({
   conversation,
   myId,
   myName,
+  isSuperAdmin,
   usersById,
   onlineUserIds,
   onBack,
@@ -77,6 +79,7 @@ export function ChatView({
   conversation: ChatConversation;
   myId: string;
   myName: string;
+  isSuperAdmin: boolean;
   usersById: Map<string, ChatUser>;
   onlineUserIds: Set<string>;
   onBack: () => void;
@@ -311,13 +314,36 @@ export function ChatView({
       setMessages((current) =>
         current.map((m) =>
           m.id === msg.id
-            ? { ...m, deleted_at: new Date().toISOString(), body: "", voice_url: null }
+            ? {
+                ...m,
+                deleted_at: new Date().toISOString(),
+                body: "",
+                voice_url: null,
+                file_url: null,
+                file_name: null,
+                file_size: null,
+              }
             : m,
         ),
       );
       onConversationChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : t("Could not delete the message"));
+    }
+  };
+
+  const clearHistory = async () => {
+    setHeaderMenuOpen(false);
+    if (!window.confirm(t("Clear all messages in this chat for everyone? This cannot be undone.")))
+      return;
+    try {
+      await clearChatHistory(conversation.id);
+      setMessages([]);
+      setHasMore(false);
+      setDeliveries(new Map());
+      onConversationChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("Could not clear the chat history"));
     }
   };
 
@@ -428,6 +454,46 @@ export function ChatView({
                   >
                     {myMuted ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
                     {myMuted ? t("Unmute conversation") : t("Mute conversation")}
+                  </button>
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => void clearHistory()}
+                      className="flex items-center gap-2 rounded px-2 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/10"
+                    >
+                      <Trash2 className="h-4 w-4" /> {t("Clear chat history")}
+                    </button>
+                  )}
+                </span>
+              </>
+            )}
+          </span>
+        )}
+        {isGroup && isSuperAdmin && (
+          <span className="relative">
+            <button
+              type="button"
+              onClick={() => setHeaderMenuOpen((o) => !o)}
+              aria-label={t("Chat options")}
+              aria-expanded={headerMenuOpen}
+              className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <MoreVertical className="h-5 w-5" />
+            </button>
+            {headerMenuOpen && (
+              <>
+                <span
+                  className="fixed inset-0 z-10"
+                  onClick={() => setHeaderMenuOpen(false)}
+                  aria-hidden
+                />
+                <span className="absolute top-10 right-0 z-20 flex w-52 flex-col gap-1 rounded-md border bg-card p-1 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={() => void clearHistory()}
+                    className="flex items-center gap-2 rounded px-2 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/10"
+                  >
+                    <Trash2 className="h-4 w-4" /> {t("Clear chat history")}
                   </button>
                 </span>
               </>
