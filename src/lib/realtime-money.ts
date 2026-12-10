@@ -4,64 +4,87 @@ import { supabase } from "@/integrations/supabase/client";
 import { invalidateMoneyQueries } from "./query-invalidation";
 
 /**
- * H-1 (audit §6/§8), fix (c): Supabase Realtime DELETE subscriptions for
- * the money tables. Invalidation alone (fix (b)) only covers deletes made
- * inside this app; a row deleted in the SQL Editor or on another device
- * fires no mutation here, so without this the lists could show it until
- * the next refetch. A DELETE event on any of these tables marks every
- * money-list query stale — a deleted sale also changes customer dues,
- * stock counts and report aggregates, so scoping the invalidation to one
- * table's own list would leave the derived numbers stale.
+ * H-1 (audit §6/§8), fix (c) — Supabase Realtime subscriptions for the
+ * money tables, completed in full-CRUD Phase 7 (plan §5.2.2).
  *
- * Only DELETE is subscribed: INSERT/UPDATE freshness on other devices is
- * pre-existing behaviour and out of scope for H-1.
+ * What used to be DELETE-only on 9 tables is now INSERT + UPDATE +
+ * DELETE on all 20 money tables: an edit made on another device (or in
+ * the SQL Editor) must reach an open list without a refresh, and a
+ * single-table scope would leave derived numbers stale — an edited sale
+ * also changes customer dues, stock counts and report aggregates, so
+ * every event marks every money-list query stale, exactly like the
+ * post-mutation invalidation in invalidateAfterCrud().
  *
- * LIVE SETUP REQUIRED — postgres_changes only fires for tables in the
- * `supabase_realtime` publication, and no migration enables that (H-1
- * forbids migrations in this round). Run once in the Supabase SQL Editor:
- *
- *   alter publication supabase_realtime add table
- *     sales, customers, inventory_items, purchases, purchase_payments,
- *     transactions, finance_cases, products, suppliers;
- *
- * Until that runs, this hook subscribes but receives no events, and the
- * lists fall back to the 24-hour cache bound (fix (a)) plus mount-refetch
- * and the manual refresh button. Realtime honours RLS, so a user only
- * receives DELETEs for rows their role may read.
+ * LIVE SETUP: postgres_changes only fires for tables in the
+ * `supabase_realtime` publication. Migration 0071 added all 20 tables
+ * to the publication (idempotent DO blocks), so no manual SQL step is
+ * needed after 0071 is applied. Until it is applied, this hook
+ * subscribes but receives no events, and the lists fall back to the
+ * 24-hour cache bound (fix (a)) plus mount-refetch and the manual
+ * refresh button. Realtime honours RLS, so a user only receives events
+ * for rows their role may read.
  */
 
-/** Money tables whose DELETE must clear the money lists on every device. */
+/**
+ * The 20 money tables (plan §5.2.1, migration 0071) — every table whose
+ * rows are money entries or feed a money list/aggregate. This is the
+ * single source of truth; useBossRealtime subscribes to the same list.
+ */
 export const REALTIME_MONEY_TABLES = [
   "sales",
+  "sale_items",
   "customers",
   "inventory_items",
   "purchases",
+  "purchase_items",
   "purchase_payments",
   "transactions",
   "finance_cases",
+  "finance_partner_ledger",
+  "expenses",
+  "installments",
+  "installment_plans",
+  "daily_cash_records",
   "products",
   "suppliers",
+  "service_cases",
+  "stock_transfers",
+  "transfer_items",
+  "purchase_orders",
 ] as const;
 
-export const MONEY_DELETE_CHANNEL = "erp-money-deletes";
+/** Every change that must refresh the money lists — Phase 7 added INSERT/UPDATE. */
+export const REALTIME_MONEY_EVENTS = ["INSERT", "UPDATE", "DELETE"] as const;
+
+export const MONEY_REALTIME_CHANNEL = "erp-money-changes";
+
+/**
+ * Kept for the H-1 tests, which import the old name: the channel used
+ * to carry DELETEs only and was named for them. It now carries all
+ * three events; prefer MONEY_REALTIME_CHANNEL in new code.
+ */
+export const MONEY_DELETE_CHANNEL = MONEY_REALTIME_CHANNEL;
 
 /**
  * Subscribe once (mounted in the root route) and invalidate the money
- * lists whenever a money row is deleted anywhere. The channel is removed
- * on unmount. Takes the QueryClient from the root route context so this
- * hook does not depend on being rendered inside the query provider.
+ * lists whenever a money row is inserted, updated or deleted anywhere.
+ * The channel is removed on unmount. Takes the QueryClient from the
+ * root route context so this hook does not depend on being rendered
+ * inside the query provider.
  */
 export function useMoneyRealtime(queryClient: QueryClient): void {
   useEffect(() => {
-    const channel = supabase.channel(MONEY_DELETE_CHANNEL);
+    const channel = supabase.channel(MONEY_REALTIME_CHANNEL);
     for (const table of REALTIME_MONEY_TABLES) {
-      channel.on("postgres_changes", { event: "DELETE", schema: "public", table }, () => {
-        void invalidateMoneyQueries(queryClient);
-      });
+      for (const event of REALTIME_MONEY_EVENTS) {
+        channel.on("postgres_changes", { event, schema: "public", table }, () => {
+          void invalidateMoneyQueries(queryClient);
+        });
+      }
     }
     channel.subscribe((status, err) => {
       if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        console.warn(`[realtime-money] ${MONEY_DELETE_CHANNEL} ${status}`, err);
+        console.warn(`[realtime-money] ${MONEY_REALTIME_CHANNEL} ${status}`, err);
       }
     });
     return () => {

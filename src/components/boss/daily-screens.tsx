@@ -20,11 +20,19 @@ export function DailyBranchScreens({
   branch,
   date,
   isDealerHouse,
+  refreshToken = 0,
 }: {
   branch: BossBranchRef;
   date: string;
   isDealerHouse: boolean;
+  /**
+   * Full-CRUD Phase 7 (plan §5.2.4): bumped by useBossRealtime whenever
+   * a money row changes anywhere; forwarded to the branch screen so it
+   * re-fetches silently. The initial load (token 0) is not silent.
+   */
+  refreshToken?: number;
 }) {
-  if (isDealerHouse) return <DealerHouseScreens branch={branch} date={date} />;
-  return <DailyBranchScreen branch={branch} date={date} />;
+  if (isDealerHouse)
+    return <DealerHouseScreens branch={branch} date={date} refreshToken={refreshToken} />;
+  return <DailyBranchScreen branch={branch} date={date} refreshToken={refreshToken} />;
 }

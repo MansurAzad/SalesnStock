@@ -33,6 +33,7 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import { bossToday, fetchBossBranches, formatDhakaDate, type BossBranch } from "@/lib/boss-daily";
+import { useBossRealtime } from "@/lib/boss-realtime";
 import {
   combinedTodayTotals,
   fetchTodaySales,
@@ -127,26 +128,35 @@ function BossDashboard() {
   const allowed = !!me && canAccessBoss(me.roles);
   const isOwner = (me?.roles ?? []).includes("owner");
 
-  const loadHome = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [bs, rows] = await Promise.all([fetchBossBranches(), fetchTodaySales(today)]);
-      setBranches(bs);
-      setTotals(todayTotalsByBranch(bs, rows));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load the owner dashboard.");
-    } finally {
-      setLoading(false);
-    }
-  }, [today]);
+  // Full-CRUD Phase 7 (plan §5.2.4): this page reads Supabase directly
+  // into state (no useQuery), so invalidateMoneyQueries() cannot reach
+  // it. The token bumps on any money change anywhere; the home fetch
+  // below and the branch screens re-fetch silently on it.
+  const refreshToken = useBossRealtime(allowed);
+
+  const loadHome = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const [bs, rows] = await Promise.all([fetchBossBranches(), fetchTodaySales(today)]);
+        setBranches(bs);
+        setTotals(todayTotalsByBranch(bs, rows));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not load the owner dashboard.");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [today],
+  );
 
   useEffect(() => {
     if (!allowed) return;
-    void loadHome();
+    void loadHome(refreshToken > 0);
     const id = setInterval(() => void loadHome(), 60_000);
     return () => clearInterval(id);
-  }, [allowed, loadHome]);
+  }, [allowed, loadHome, refreshToken]);
 
   useEffect(() => {
     if (!branchApi) return;
@@ -485,6 +495,7 @@ function BossDashboard() {
                         branch={{ id: b.id, name: b.name }}
                         date={today}
                         isDealerHouse={b.is_dealer_house}
+                        refreshToken={refreshToken}
                       />
                     ) : period === "monthly" ? (
                       <MonthlyDeck
@@ -494,6 +505,7 @@ function BossDashboard() {
                         onBack={goHome}
                         embedded
                         slideSwipeEnabled={false}
+                        refreshToken={refreshToken}
                       />
                     ) : (
                       <YearlyDeck
@@ -503,6 +515,7 @@ function BossDashboard() {
                         onBack={goHome}
                         embedded
                         slideSwipeEnabled={false}
+                        refreshToken={refreshToken}
                       />
                     )}
                   </CarouselItem>

@@ -14,14 +14,16 @@ import { useOnline } from "@/lib/offline";
 import { useT } from "@/lib/i18n";
 import {
   askDeleteReason,
+  deleteHqDeposit,
   deleteManualIncome,
   invalidateAfterCrud,
   isDeletableManualIncome,
   isEditableManualIncome,
+  isHqDepositRow,
   isSuperAdmin,
 } from "@/lib/full-crud-phase1";
 import { invalidateQueryRoots } from "@/lib/query-invalidation";
-import { EditManualIncomeDialog } from "@/components/FullCrudDialogs";
+import { EditHqDepositDialog, EditManualIncomeDialog } from "@/components/FullCrudDialogs";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -447,6 +449,7 @@ function Accounts() {
   const online = useOnline();
   const isSuperAdminUser = isSuperAdmin(me);
   const [editingManualIncome, setEditingManualIncome] = useState<TransactionRow | null>(null);
+  const [editingHqDeposit, setEditingHqDeposit] = useState<TransactionRow | null>(null);
   const [branch, setBranch] = useState("");
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
@@ -600,6 +603,33 @@ function Accounts() {
     toast.success(t("Income entry deleted"));
     await invalidateAfterCrud(qc);
     await invalidateQueryRoots(qc, ["manual-income-transactions"]);
+  }
+
+  // Full-CRUD Phase 7 list audit: HQ deposit rows in this cashbook table
+  // had Edit/Delete only in the DailyCash section below (which needs a
+  // single branch selected). A Super Admin reading the cashbook can now
+  // fix a wrong deposit here too — same dialog and RPC as DailyCash
+  // (0072), same confirm + reason flow as the manual-income delete
+  // above. The DailyCash buttons stay: they are the per-day view of
+  // the same rows.
+  async function deleteHqDepositRow(x: TransactionRow) {
+    if (!online) {
+      toast.error(t("Connect to the internet to edit or delete entries"));
+      return;
+    }
+    const reason = askDeleteReason(
+      `${t("Delete this deposit permanently?")} ${x.category} — ${taka(Number(x.amount))}`,
+      "Reason for deleting this deposit?",
+    );
+    if (!reason) return;
+    try {
+      await deleteHqDeposit(x.id, reason);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the deposit");
+      return;
+    }
+    toast.success(t("Deposit deleted"));
+    await invalidateAfterCrud(qc);
   }
 
   function exportCsv() {
@@ -977,6 +1007,29 @@ function Accounts() {
                           {t("Delete")}
                         </Button>
                       )}
+                    {isSuperAdminUser && isHqDepositRow(x) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!online}
+                        title={offlineTitle}
+                        onClick={() => setEditingHqDeposit(x)}
+                      >
+                        {t("Edit")}
+                      </Button>
+                    )}
+                    {isSuperAdminUser && isHqDepositRow(x) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-destructive"
+                        disabled={!online}
+                        title={offlineTitle}
+                        onClick={() => void deleteHqDepositRow(x)}
+                      >
+                        {t("Delete")}
+                      </Button>
+                    )}
                   </div>
                 </TableCell>
               </TableRow>
@@ -1005,6 +1058,7 @@ function Accounts() {
         onClose={() => setEditingManualIncome(null)}
         onSaved={() => void invalidateQueryRoots(qc, ["manual-income-transactions"])}
       />
+      <EditHqDepositDialog deposit={editingHqDeposit} onClose={() => setEditingHqDeposit(null)} />
     </div>
   );
 }

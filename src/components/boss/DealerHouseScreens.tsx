@@ -49,7 +49,20 @@ const dhakaTime = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Dhaka",
 });
 
-export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; date: string }) {
+export function DealerHouseScreens({
+  branch,
+  date,
+  refreshToken = 0,
+}: {
+  branch: BossBranchRef;
+  date: string;
+  /**
+   * Full-CRUD Phase 7 (plan §5.2.4): bumped by useBossRealtime whenever
+   * a money row changes anywhere. The screen re-fetches silently on it
+   * (no loading spinner) — the initial load (token 0) is not silent.
+   */
+  refreshToken?: number;
+}) {
   const { t, lang } = useT();
   const [data, setData] = useState<DealerHouseData | null>(null);
   const [prev, setPrev] = useState<DailyTotals | null>(null);
@@ -59,31 +72,34 @@ export function DealerHouseScreens({ branch, date }: { branch: BossBranchRef; da
   const [page, setPage] = useState(0);
   const touchX = useRef<number | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    // Yesterday's totals ride alongside today's fetch but must never
-    // fail the screen: a failed comparison just hides the comparison
-    // card, today's figures still render.
-    try {
-      const [today, yesterday] = await Promise.all([
-        fetchDealerHouse(branch.id, date),
-        fetchDailyTotals(branch.id, previousDay(date)).catch(() => null),
-      ]);
-      setData(today);
-      setPrev(yesterday);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setData(null);
-      setPrev(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [branch.id, date]);
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      // Yesterday's totals ride alongside today's fetch but must never
+      // fail the screen: a failed comparison just hides the comparison
+      // card, today's figures still render.
+      try {
+        const [today, yesterday] = await Promise.all([
+          fetchDealerHouse(branch.id, date),
+          fetchDailyTotals(branch.id, previousDay(date)).catch(() => null),
+        ]);
+        setData(today);
+        setPrev(yesterday);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setData(null);
+        setPrev(null);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [branch.id, date],
+  );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(refreshToken > 0);
+  }, [load, refreshToken]);
 
   const go = (next: number) => setPage(((next % SCREENS.length) + SCREENS.length) % SCREENS.length);
 

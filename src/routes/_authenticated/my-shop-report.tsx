@@ -7,6 +7,7 @@ import { useT } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { BOSS_CARD_BORDER } from "@/components/boss/deck-shared";
 import { bossToday, type BossBranchRef } from "@/lib/boss-daily";
+import { useBossRealtime } from "@/lib/boss-realtime";
 import { currentMonth, monthLabel, monthOptions } from "@/lib/boss-monthly";
 import { ManagerDailyView, ManagerMonthlyView } from "@/components/boss/ManagerReport";
 
@@ -47,6 +48,12 @@ function MyShopReport() {
   // managerReportBranch is the ONLY branch this page ever shows: the
   // manager's own, or null (fail closed — no data, no other branch).
   const branchId = me ? managerReportBranch(me) : null;
+
+  // Full-CRUD Phase 7 (plan §5.2.4): this page reads Supabase directly
+  // into state (no useQuery), so invalidateMoneyQueries() cannot reach
+  // it. The token bumps on any money change anywhere; the daily and
+  // monthly views re-fetch silently on it.
+  const refreshToken = useBossRealtime(allowed);
 
   const loadBranch = useCallback(async () => {
     if (!branchId) return;
@@ -181,9 +188,9 @@ function MyShopReport() {
           </Button>
         </div>
       ) : period === "daily" ? (
-        <ManagerDailyView branch={branch} date={today} />
+        <ManagerDailyView branch={branch} date={today} refreshToken={refreshToken} />
       ) : (
-        <ManagerMonthlyView branch={branch} month={month} />
+        <ManagerMonthlyView branch={branch} month={month} refreshToken={refreshToken} />
       )}
     </div>
   );
