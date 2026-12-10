@@ -30,6 +30,7 @@ import {
   validateCashSaleDiscount,
   type SwapCandidate,
 } from "@/lib/full-crud-phase3";
+import { previewPartnerSaleItemSwap, updatePartnerSaleItems } from "@/lib/full-crud-phase4";
 import { taka } from "@/lib/erp";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { Button } from "@/components/ui/button";
@@ -1245,6 +1246,274 @@ export function SwapCashSaleItemDialog({
           <p className="text-xs text-muted-foreground">
             {t(
               "The old phone goes back in stock and the warranty moves to the new phone. The discount stays the same — the total moves only by the price difference.",
+            )}
+          </p>
+          <Button className="w-full" disabled={!canSave} onClick={() => void save()}>
+            {t("Save changes")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export type PartnerSaleEntry = {
+  id: string;
+  invoice_no: string;
+  subtotal: number;
+  down_payment_discount: number;
+  total: number;
+  paid: number;
+  branch_id: string;
+  /** finance_cases.status for the sale's single case, when known. */
+  caseStatus?: string | null;
+};
+
+/**
+ * Swap one IMEI on a partner-financed sale (0077). Super Admin only —
+ * the caller hides the button for everyone else, and the RPC refuses
+ * anyone without the super_admin role server-side. The down payment
+ * never moves in a swap (the customer already paid it), so the paid
+ * amount stays put and only the subtotal, total and partner
+ * receivable follow the price difference. On a settled case the
+ * settlement ledger + cash-book rows move to the new receivable too,
+ * so the dialog warns and confirms that move explicitly.
+ */
+export function SwapPartnerSaleItemDialog({
+  sale,
+  line,
+  onClose,
+  onSaved,
+}: {
+  sale: PartnerSaleEntry | null;
+  line: CashSaleLine | null;
+  onClose: () => void;
+  onSaved?: () => void;
+}) {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const online = useOnline();
+  const [newImei, setNewImei] = useState("");
+  const [candidate, setCandidate] = useState<SwapCandidate | null>(null);
+  const [oldCandidate, setOldCandidate] = useState<SwapCandidate | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!sale || !line) {
+      setOldCandidate(null);
+      setCandidate(null);
+      setLookupError(null);
+      setNewImei("");
+      setReason("");
+      return;
+    }
+    setNewImei("");
+    setCandidate(null);
+    setLookupError(null);
+    setReason("");
+    if (line.imei) {
+      lookupSwapCandidate(line.imei, sale.branch_id)
+        .then(setOldCandidate)
+        .catch(() => setOldCandidate(null));
+    } else {
+      setOldCandidate(null);
+    }
+  }, [sale, line]);
+
+  async function lookup(imei: string) {
+    if (!sale) return;
+    const code = imei.trim();
+    if (!code) return;
+    setLookingUp(true);
+    setLookupError(null);
+    setCandidate(null);
+    try {
+      const found = await lookupSwapCandidate(code, sale.branch_id);
+      if (!found) {
+        setLookupError(t("No phone with this IMEI in this branch"));
+      } else if (found.id === line?.item_id) {
+        setLookupError(t("The replacement phone is the same as the current one"));
+      } else if (found.status !== "in_stock") {
+        setLookupError(t("That phone is not in stock"));
+      } else {
+        setCandidate(found);
+      }
+    } catch (error) {
+      setLookupError(error instanceof Error ? error.message : "Could not look up the phone");
+    } finally {
+      setLookingUp(false);
+    }
+  }
+
+  const caseSettled = sale?.caseStatus === "settled";
+  const preview =
+    sale && line && candidate && oldCandidate
+      ? previewPartnerSaleItemSwap({
+          subtotal: Number(sale.subtotal),
+          downPaymentDiscount: Number(sale.down_payment_discount),
+          baseDownPayment: Number(sale.paid) + Number(sale.down_payment_discount),
+          oldListPrice: oldCandidate.listPrice,
+          newListPrice: candidate.listPrice,
+          otherLinesTotal: Number(sale.total) - Number(line.price),
+        })
+      : null;
+  const canSave =
+    !!sale &&
+    !!line &&
+    !!candidate &&
+    !!preview &&
+    !preview.error &&
+    online &&
+    !saving &&
+    !!trimmedReason(reason);
+
+  async function save() {
+    if (!sale || !line || !candidate || !canSave) return;
+    if (
+      caseSettled &&
+      !window.confirm(
+        t(
+          "This finance case is already settled. Saving will move its settlement ledger and cash-book rows to the new partner receivable. Continue?",
+        ),
+      )
+    )
+      return;
+    setSaving(true);
+    try {
+      await updatePartnerSaleItems({
+        sale: sale.id,
+        oldItem: line.item_id,
+        newItem: candidate.id,
+        reason,
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not swap the item");
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
+    toast.success(t("Sale item swapped"));
+    onClose();
+    onSaved?.();
+    void invalidateAfterCrud(qc);
+  }
+
+  return (
+    <Dialog
+      open={!!sale && !!line}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {t("Swap sale item")}
+            {sale ? ` ${sale.invoice_no}` : ""}
+          </DialogTitle>
+          <DialogDescription>{t("Only Super Admin can edit or delete entries")}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <OfflineNote />
+          {caseSettled && (
+            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm">
+              {t(
+                "This finance case is already settled. Saving will move its settlement ledger and cash-book rows to the new partner receivable. The case stays settled.",
+              )}
+            </p>
+          )}
+          {line && (
+            <p className="text-sm">
+              {line.label}{" "}
+              <span className="font-mono text-muted-foreground">{line.imei ?? "—"}</span>{" "}
+              <span className="tabular text-muted-foreground">{taka(line.price)}</span>
+            </p>
+          )}
+          <div className="space-y-1">
+            <Label htmlFor="fcp-partner-swap-imei">{t("New IMEI")}</Label>
+            <div className="flex gap-2">
+              <Input
+                id="fcp-partner-swap-imei"
+                className="font-mono"
+                value={newImei}
+                onChange={(e) => {
+                  setNewImei(e.target.value);
+                  setCandidate(null);
+                  setLookupError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void lookup(newImei);
+                }}
+              />
+              <ScanButton
+                label={t("Scan IMEI")}
+                onScan={(code) => {
+                  setNewImei(code);
+                  void lookup(code);
+                }}
+              />
+            </div>
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!newImei.trim() || lookingUp}
+                onClick={() => void lookup(newImei)}
+              >
+                {lookingUp ? t("Checking…") : t("Check phone")}
+              </Button>
+            </div>
+            {lookupError && <p className="text-xs text-destructive">{lookupError}</p>}
+            {candidate && (
+              <p className="text-xs">
+                {candidate.label}{" "}
+                <span className="font-mono text-muted-foreground">{candidate.imei}</span>{" "}
+                <span className="tabular">{taka(candidate.listPrice)}</span>
+              </p>
+            )}
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="fcp-partner-swap-reason">{t("Reason")} *</Label>
+            <Textarea
+              id="fcp-partner-swap-reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            {!trimmedReason(reason) && (
+              <p className="text-xs text-destructive">{t("Reason is required")}</p>
+            )}
+          </div>
+          {preview && !preview.error && (
+            <dl className="space-y-1 border-t pt-2 text-xs">
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Subtotal")}</dt>
+                <dd className="tabular">{taka(preview.newSubtotal)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Total")}</dt>
+                <dd className="tabular font-medium">{taka(preview.newTotal)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Paid")}</dt>
+                <dd className="tabular font-medium">{taka(preview.newPaid)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Partner receivable")}</dt>
+                <dd className="tabular">{taka(preview.newReceivable)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("New line price")}</dt>
+                <dd className="tabular">{taka(preview.newLinePrice)}</dd>
+              </div>
+            </dl>
+          )}
+          {preview?.error && <p className="text-xs text-destructive">{preview.error}</p>}
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "The old phone goes back in stock and the warranty moves to the new phone. The down payment stays the same — the total and the partner receivable move only by the price difference.",
             )}
           </p>
           <Button className="w-full" disabled={!canSave} onClick={() => void save()}>

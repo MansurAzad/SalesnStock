@@ -5,7 +5,16 @@ import { ChevronDown, Download, Filter, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
-import { taka, useBranches, useMe } from "@/lib/erp";
+import {
+  EditPartnerSaleDialog,
+  type EditablePartnerSale,
+} from "@/components/EditPartnerSaleDialog";
+import {
+  SwapPartnerSaleItemDialog,
+  type CashSaleLine,
+  type PartnerSaleEntry,
+} from "@/components/FullCrudDialogs";
+import { productLabel, taka, useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -135,7 +144,85 @@ function Finance() {
   const { data: branches = [] } = useBranches();
   const { data: partners = [], error: partnersError } = usePartners();
   const [editingCase, setEditingCase] = useState<FinanceCaseRecord | null>(null);
+  // 0077: partner-sale edits from the finance page (Super Admin only).
+  // Settled cases are editable now — the sale edit moves the
+  // settlement rows to the new receivable, and the item swap
+  // recomputes the case amount. The RPCs enforce the Super Admin
+  // gate server-side; these buttons are display only.
+  const isSuperAdmin = !!me && me.roles.includes("super_admin");
+  const [editingPartnerSale, setEditingPartnerSale] = useState<EditablePartnerSale | null>(null);
+  const [swappingPartnerSale, setSwappingPartnerSale] = useState<{
+    sale: PartnerSaleEntry;
+    line: CashSaleLine;
+  } | null>(null);
+  const [swapLineChoices, setSwapLineChoices] = useState<{
+    sale: PartnerSaleEntry;
+    lines: CashSaleLine[];
+  } | null>(null);
   const qc = useQueryClient();
+
+  async function openPartnerSaleEdit(c: FinanceCaseRecord) {
+    if (!c.sale_id) return;
+    const { data, error } = await supabase
+      .from("sales")
+      .select("id,invoice_no,subtotal,paid,down_payment_discount,discount_reason")
+      .eq("id", c.sale_id)
+      .maybeSingle();
+    if (error || !data) {
+      toast.error(error?.message ?? "Sale not found");
+      return;
+    }
+    setEditingPartnerSale(data);
+  }
+
+  async function openPartnerSwap(c: FinanceCaseRecord) {
+    if (!c.sale_id) return;
+    const { data: sale, error: saleError } = await supabase
+      .from("sales")
+      .select("id,invoice_no,subtotal,total,paid,down_payment_discount,branch_id")
+      .eq("id", c.sale_id)
+      .maybeSingle();
+    if (saleError || !sale) {
+      toast.error(saleError?.message ?? "Sale not found");
+      return;
+    }
+    const { data: lines, error: linesError } = await supabase
+      .from("sale_items")
+      .select("item_id,price,inventory_items(imei,products(brand,model,variant))")
+      .eq("sale_id", c.sale_id);
+    if (linesError || !lines?.length) {
+      toast.error(linesError?.message ?? "No sale items found");
+      return;
+    }
+    const entry: PartnerSaleEntry = {
+      id: sale.id,
+      invoice_no: sale.invoice_no,
+      subtotal: Number(sale.subtotal),
+      total: Number(sale.total),
+      paid: Number(sale.paid),
+      down_payment_discount: Number(sale.down_payment_discount),
+      branch_id: sale.branch_id,
+      caseStatus: c.status,
+    };
+    const mapped: CashSaleLine[] = lines
+      .filter((l) => l.item_id)
+      .map((l) => ({
+        item_id: l.item_id as string,
+        imei: l.inventory_items?.imei ?? null,
+        price: Number(l.price),
+        label: productLabel(l.inventory_items?.products ?? null),
+      }));
+    if (!mapped.length) {
+      toast.error("No sale items found");
+      return;
+    }
+    const firstLine = mapped[0];
+    if (mapped.length === 1 && firstLine) {
+      setSwappingPartnerSale({ sale: entry, line: firstLine });
+    } else {
+      setSwapLineChoices({ sale: entry, lines: mapped });
+    }
+  }
 
   // Shared link reopens the same filters: URL -> local state.
   useEffect(() => {
@@ -504,7 +591,27 @@ function Finance() {
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      <div className="flex justify-end gap-1">
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {isSuperAdmin &&
+                          c.sale_id &&
+                          (c.status === "pending" || c.status === "settled") && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void openPartnerSaleEdit(c)}
+                              >
+                                {t("Edit sale")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void openPartnerSwap(c)}
+                              >
+                                {t("Swap item")}
+                              </Button>
+                            </>
+                          )}
                         {c.status === "pending" && canCorrectCase(c) && (
                           <>
                             <Button size="sm" variant="outline" onClick={() => setEditingCase(c)}>
@@ -558,6 +665,51 @@ function Finance() {
         partners={partners}
         onClose={() => setEditingCase(null)}
       />
+      <EditPartnerSaleDialog
+        sale={editingPartnerSale}
+        partners={partners}
+        onClose={() => setEditingPartnerSale(null)}
+      />
+      <SwapPartnerSaleItemDialog
+        sale={swappingPartnerSale?.sale ?? null}
+        line={swappingPartnerSale?.line ?? null}
+        onClose={() => setSwappingPartnerSale(null)}
+      />
+      <Dialog
+        open={!!swapLineChoices}
+        onOpenChange={(open) => {
+          if (!open) setSwapLineChoices(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("Choose the item to swap")}</DialogTitle>
+            <DialogDescription>
+              {t("Only Super Admin can edit or delete entries")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            {swapLineChoices?.lines.map((line) => (
+              <Button
+                key={line.item_id}
+                variant="outline"
+                className="h-auto w-full justify-start gap-2 py-2 text-left"
+                onClick={() => {
+                  if (!swapLineChoices) return;
+                  setSwappingPartnerSale({ sale: swapLineChoices.sale, line });
+                  setSwapLineChoices(null);
+                }}
+              >
+                <span className="min-w-0 flex-1">
+                  {line.label}{" "}
+                  <span className="font-mono text-muted-foreground">{line.imei ?? "—"}</span>
+                </span>
+                <span className="tabular">{taka(line.price)}</span>
+              </Button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

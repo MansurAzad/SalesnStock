@@ -36,12 +36,17 @@ export type PartnerLedgerLike = {
  * legacy partial settlement kept showing its old commission as still owed:
  * owed = full amount, received = what actually arrived, `paid` ignored.
  *
- * After: reversed cases owe nothing any more (the sale was returned), and the
- * reversal `paid` leg return_sale writes against the case (case_id set)
- * cancels the matching receipt — credited back, but capped at what was
- * actually received for that case, so a reversal leg can never invent a new
- * receivable. Standalone legacy outgoing rows (case_id NULL) are not business
- * receivables and stay out, as before.
+ * After (0077, H-4 completed): the reversal `paid` leg is credited back
+ * for EVERY case that has one, capped at what was actually received for
+ * that case, so a reversal leg can never invent a new receivable. The
+ * earlier fix credited it only for `reversed` cases — but a settlement
+ * unwound with reverse_finance_settlement (0051) leaves the case
+ * `pending` again (commission reset to 0, received = paid), and then
+ * the balance showed amount - received instead of the full amount the
+ * partner owes again (e.g. a 129,997 case settled for 120,000 and then
+ * reversed showed 9,997 owed instead of 129,997). Standalone legacy
+ * outgoing rows (case_id NULL) are not business receivables and stay
+ * out, as before.
  */
 export function partnerBalance(cases: PartnerCaseLike[], ledger: PartnerLedgerLike[]) {
   const owed = cases
@@ -53,10 +58,13 @@ export function partnerBalance(cases: PartnerCaseLike[], ledger: PartnerLedgerLi
   const received = ledger
     .filter((entry) => entry.kind === "received")
     .reduce((sum, entry) => sum + Number(entry.amount), 0);
-  const reversedIds = new Set(
-    cases.filter((c) => c.status === "reversed" && c.id).map((c) => c.id as string),
-  );
-  const returnedToPartner = [...reversedIds].reduce((sum, caseId) => {
+  // 0077 H-4: credit every case's 'paid' leg back, capped at what that
+  // case actually received — not just reversed cases. A pending case
+  // after a settlement reversal (received = paid) owes its full amount
+  // again; a reversed case nets to zero; a settled case has no paid
+  // leg, so its credit is zero and the formula is unchanged for it.
+  const caseIds = new Set(cases.filter((c) => c.id).map((c) => c.id as string));
+  const returnedToPartner = [...caseIds].reduce((sum, caseId) => {
     const receivedForCase = ledger
       .filter((entry) => entry.kind === "received" && entry.case_id === caseId)
       .reduce((s, entry) => s + Number(entry.amount), 0);
