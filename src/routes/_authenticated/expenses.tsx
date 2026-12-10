@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Download, Filter, X } from "lucide-react";
 import { toast } from "sonner";
-import { enqueue, isNetworkError } from "@/lib/offline";
+import { enqueue, isNetworkError, useOnline } from "@/lib/offline";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { taka, useBranches, useMe } from "@/lib/erp";
@@ -36,6 +36,15 @@ import { safeUrl } from "@/lib/url";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { EXPENSE_HEADS } from "@/lib/expense-heads";
 import { useT } from "@/lib/i18n";
+import {
+  askDeleteReason,
+  deleteExpense,
+  invalidateAfterCrud,
+  isDeletableExpense,
+  isEditableApprovedExpense,
+  isSuperAdmin,
+} from "@/lib/full-crud-phase1";
+import { EditApprovedExpenseDialog } from "@/components/FullCrudDialogs";
 
 export const Route = createFileRoute("/_authenticated/expenses")({
   head: () => ({
@@ -77,6 +86,8 @@ function Expenses() {
   const { t } = useT();
   const qc = useQueryClient();
   const { data: me } = useMe();
+  const online = useOnline();
+  const isSuperAdminUser = isSuperAdmin(me);
   const { data: branches = [] } = useBranches();
   const [branch, setBranch] = useState("");
   const [search, setSearch] = useState(urlSearch.q ?? "");
@@ -150,6 +161,9 @@ function Expenses() {
     billNo: "",
   });
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingApprovedExpense, setEditingApprovedExpense] = useState<
+    (typeof data)[number] | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const limit = branches.find((b) => b.id === branch)?.expense_limit;
   const amount = Number(f.amount);
@@ -337,6 +351,37 @@ function Expenses() {
       return;
     }
     qc.invalidateQueries();
+  }
+
+  // Phase 1 (0073): Super Admin only, online only, reason required — the
+  // delete_sale confirm-then-prompt pattern in sales.tsx. The RPC is the
+  // final guard; the button is hidden for everyone else. Pending expenses
+  // keep the existing top-form edit flow (update_pending_expense);
+  // approved expenses open the dialog below instead.
+  const offlineTitle = online ? undefined : t("Connect to the internet to edit or delete entries");
+
+  async function deleteExpenseRow(e: (typeof data)[number]) {
+    if (!online) {
+      toast.error(t("Connect to the internet to edit or delete entries"));
+      return;
+    }
+    const reason = askDeleteReason(
+      `${t("Delete this expense permanently?")} ${e.voucher_no ?? ""} — ${taka(Number(e.amount))}`,
+      "Reason for deleting this expense?",
+    );
+    if (!reason) return;
+    try {
+      await deleteExpense(e.id, reason);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the expense");
+      return;
+    }
+    if (editingId === e.id) {
+      setEditingId(null);
+      resetForm();
+    }
+    toast.success(t("Expense deleted"));
+    void invalidateAfterCrud(qc);
   }
   function editExpense(e: (typeof data)[number]) {
     setBranch(e.branch_id);
@@ -800,6 +845,29 @@ function Expenses() {
                         Edit
                       </Button>
                     )}
+                    {isSuperAdminUser && isEditableApprovedExpense(e) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!online}
+                        title={offlineTitle}
+                        onClick={() => setEditingApprovedExpense(e)}
+                      >
+                        {t("Edit")}
+                      </Button>
+                    )}
+                    {isSuperAdminUser && isDeletableExpense(e) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-destructive"
+                        disabled={!online}
+                        title={offlineTitle}
+                        onClick={() => void deleteExpenseRow(e)}
+                      >
+                        {t("Delete")}
+                      </Button>
+                    )}
                     {me?.canWriteHq && e.status === "pending" && (
                       <>
                         <Button size="sm" onClick={() => decide(e.id, true)}>
@@ -824,6 +892,10 @@ function Expenses() {
           </TableBody>
         </Table>
       </Card>
+      <EditApprovedExpenseDialog
+        expense={editingApprovedExpense}
+        onClose={() => setEditingApprovedExpense(null)}
+      />
     </div>
   );
 }

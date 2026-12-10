@@ -8,8 +8,16 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useOnline } from "@/lib/offline";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
-import { dhakaDate } from "@/lib/date";
+import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
+import {
+  askDeleteReason,
+  deleteDailyCashRecord,
+  deleteHqDeposit,
+  invalidateAfterCrud,
+} from "@/lib/full-crud-phase1";
+import { EditHqDepositDialog, type HqDepositEntry } from "@/components/FullCrudDialogs";
 
 /**
  * The showroom day book (requirement B): the opening till, every bucket of
@@ -23,14 +31,18 @@ import { dhakaDate } from "@/lib/date";
 export function DailyCash({
   branch,
   canWrite,
+  isSuperAdmin = false,
   onShowTransactions,
 }: {
   branch: string;
   canWrite: boolean;
+  /** Phase 1 (0072/0073): deposit Edit/Delete and day-record Delete are Super Admin only. */
+  isSuperAdmin?: boolean;
   onShowTransactions?: (day: string) => void;
 }) {
   const { t } = useT();
   const qc = useQueryClient();
+  const online = useOnline();
   // The day boundary the ledger buckets by is the Dhaka calendar day, so the
   // screen opens on the same day the server is counting.
   const [day, setDay] = useState(() => dhakaDate());
@@ -38,9 +50,48 @@ export function DailyCash({
   const [counted, setCounted] = useState("");
   const [note, setNote] = useState("");
   const [dep, setDep] = useState({ amount: "", method: "cash", note: "" });
+  const [editingDeposit, setEditingDeposit] = useState<HqDepositEntry | null>(null);
   // Only copy the saved numbers into the boxes the first time a day loads, so
   // typing is never overwritten by a background refetch.
   const [seeded, setSeeded] = useState("");
+
+  // Phase 1 (0072): the day's HQ deposit rows — the reconciliation only
+  // returns the day's total, so the rows themselves are listed here for
+  // the Super Admin Edit/Delete buttons.
+  const { data: deposits = [] } = useQuery({
+    queryKey: ["daily-cash-deposits", branch, day],
+    enabled: !!branch && branch !== "all",
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("transactions")
+        .select("id,amount,method,note,created_at")
+        .eq("branch_id", branch)
+        .eq("kind", "expense")
+        .eq("category", "HQ deposit")
+        .gte("created_at", dhakaDayStartIso(day))
+        .lte("created_at", dhakaDayEndIso(day))
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  // Phase 1 (0073): a day's record exists only when somebody saved an
+  // opening/counted figure for it — the Delete button shows only then.
+  const { data: dayRecord } = useQuery({
+    queryKey: ["daily-cash-record", branch, day],
+    enabled: !!branch && branch !== "all",
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("daily_cash_records")
+        .select("branch_id,day")
+        .eq("branch_id", branch)
+        .eq("day", day)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
 
   const {
     data: s,
@@ -134,6 +185,54 @@ export function DailyCash({
     setDep({ amount: "", method: "cash", note: "" });
     qc.invalidateQueries({ queryKey: ["daily-cash"] });
     qc.invalidateQueries({ queryKey: ["transactions"] });
+  }
+
+  const offlineTitle = online ? undefined : t("Connect to the internet to edit or delete entries");
+
+  // Phase 1 (0072/0073): Super Admin only, online only, reason required —
+  // the delete_sale confirm-then-prompt pattern in sales.tsx. The server
+  // RPC is the final guard; the button is hidden for everyone else.
+  async function deleteDeposit(d: HqDepositEntry) {
+    if (!online) {
+      toast.error(t("Connect to the internet to edit or delete entries"));
+      return;
+    }
+    const reason = askDeleteReason(
+      `${t("Delete this deposit permanently?")} ${taka(Number(d.amount))} — ${methodLabel(d.method ?? "cash")}`,
+      "Reason for deleting this deposit?",
+    );
+    if (!reason) return;
+    try {
+      await deleteHqDeposit(d.id, reason);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the deposit");
+      return;
+    }
+    toast.success(t("Deposit deleted"));
+    void invalidateAfterCrud(qc);
+  }
+
+  async function deleteDayRecord() {
+    if (!online) {
+      toast.error(t("Connect to the internet to edit or delete entries"));
+      return;
+    }
+    const reason = askDeleteReason(
+      t(
+        "Delete this day's record permanently? The next day's opening will be worked out again from the earlier record.",
+      ),
+      "Reason for deleting this day's record?",
+    );
+    if (!reason) return;
+    try {
+      await deleteDailyCashRecord({ branch, day, reason });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the day record");
+      return;
+    }
+    toast.success(t("Day record deleted"));
+    setSeeded("");
+    void invalidateAfterCrud(qc);
   }
 
   // A line that moves no cash is a memo: useful in the day book, but it must
@@ -263,6 +362,78 @@ export function DailyCash({
               </div>
             </div>
           </div>
+          {/* Phase 1 (0072): the day's HQ deposit rows, with Super Admin
+              Edit/Delete. The reconciliation above only returns the day's
+              total, so the rows are listed here. */}
+          <div className="mt-4 border-t pt-3">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <h3 className="mr-auto text-sm font-medium">{t("Deposits to head office today")}</h3>
+              {isSuperAdmin && dayRecord && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-destructive"
+                  disabled={!online}
+                  title={offlineTitle}
+                  onClick={() => void deleteDayRecord()}
+                >
+                  {t("Delete day record")}
+                </Button>
+              )}
+            </div>
+            {deposits.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {t("No deposits recorded for this day")}
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {deposits.map((d) => (
+                  <li
+                    key={d.id}
+                    className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm"
+                  >
+                    <span className="font-semibold tabular">{taka(Number(d.amount))}</span>
+                    <span className="text-muted-foreground">{methodLabel(d.method ?? "cash")}</span>
+                    <span className="text-muted-foreground">
+                      {new Date(d.created_at).toLocaleTimeString()}
+                    </span>
+                    {d.note && (
+                      <span
+                        className="min-w-0 flex-1 truncate text-muted-foreground"
+                        title={d.note}
+                      >
+                        {d.note}
+                      </span>
+                    )}
+                    {isSuperAdmin && (
+                      <span className="ml-auto flex gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!online}
+                          title={offlineTitle}
+                          onClick={() => setEditingDeposit(d)}
+                        >
+                          {t("Edit")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-destructive"
+                          disabled={!online}
+                          title={offlineTitle}
+                          onClick={() => void deleteDeposit(d)}
+                        >
+                          {t("Delete")}
+                        </Button>
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <EditHqDepositDialog deposit={editingDeposit} onClose={() => setEditingDeposit(null)} />
           {canWrite && (
             <div className="mt-4 grid gap-2 border-t pt-4 md:grid-cols-4">
               <div className="space-y-1">

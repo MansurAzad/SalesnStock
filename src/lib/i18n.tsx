@@ -868,6 +868,36 @@ const dict: Record<string, string> = {
   "Clear all messages in this chat for everyone? This cannot be undone.":
     "এই চ্যাটের সব মেসেজ সবার জন্য মুছে ফেলবেন? এটি ফেরানো যাবে না।",
   "Could not clear the chat history": "চ্যাটের হিস্টোরি মোছা যায়নি",
+  // Full-CRUD Phase 1 (0071–0073): HQ deposits, manual income, expenses,
+  // day-book records — Super Admin only, online only, reason required.
+  "Edit deposit": "জমা সম্পাদনা",
+  "Delete deposit": "জমা মুছুন",
+  "Edit income entry": "আয়ের এন্ট্রি সম্পাদনা",
+  "Delete income entry": "আয়ের এন্ট্রি মুছুন",
+  "Edit approved expense": "অনুমোদিত খরচ সম্পাদনা",
+  "Delete expense": "খরচ মুছুন",
+  "Delete day record": "দিনের রেকর্ড মুছুন",
+  "Deposit updated": "জমা আপডেট হয়েছে",
+  "Deposit deleted": "জমা মোছা হয়েছে",
+  "Income entry updated": "আয়ের এন্ট্রি আপডেট হয়েছে",
+  "Income entry deleted": "আয়ের এন্ট্রি মোছা হয়েছে",
+  "Expense updated": "খরচ আপডেট হয়েছে",
+  "Expense deleted": "খরচ মোছা হয়েছে",
+  "Day record deleted": "দিনের রেকর্ড মোছা হয়েছে",
+  "Only Super Admin can edit or delete entries": "শুধু সুপার অ্যাডমিন এন্ট্রি এডিট বা মুছতে পারবেন",
+  "Connect to the internet to edit or delete entries":
+    "এন্ট্রি এডিট বা মুছতে ইন্টারনেট সংযোগ লাগবে",
+  "Deposit date": "জমার তারিখ",
+  "Expense date": "খরচের তারিখ",
+  "Deposits to head office today": "আজ প্রধান অফিসে জমা",
+  "No deposits recorded for this day": "এই দিনে কোনো জমা নথিভুক্ত নেই",
+  "Delete this deposit permanently?": "এই জমাটি স্থায়ীভাবে মুছে ফেলবেন?",
+  "Delete this income entry permanently?": "এই আয়ের এন্ট্রিটি স্থায়ীভাবে মুছে ফেলবেন?",
+  "Delete this expense permanently?": "এই খরচটি স্থায়ীভাবে মুছে ফেলবেন?",
+  "Delete this day's record permanently? The next day's opening will be worked out again from the earlier record.":
+    "এই দিনের রেকর্ডটি স্থায়ীভাবে মুছে ফেলবেন? পরের দিনের শুরুর নগদ আগের রেকর্ড থেকে আবার হিসাব করা হবে।",
+  "The cash-book entry stays on the day the expense was approved — only the expense date on the record changes.":
+    "ক্যাশবুকের এন্ট্রি খরচ অনুমোদনের দিনেই থাকবে — শুধু রেকর্ডের খরচের তারিখ বদলাবে।",
 };
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (s: string) => string }>({
