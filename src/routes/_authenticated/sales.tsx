@@ -15,6 +15,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useT } from "@/lib/i18n";
+import { EditPartnerSaleDialog } from "@/components/EditPartnerSaleDialog";
+import { salePaymentDiscountRows } from "@/lib/sale-discount-rows";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -363,7 +365,7 @@ function Sales() {
   const { data: partners = [] } = useQuery({
     queryKey: ["partners"],
     queryFn: async () =>
-      fetchAllPages(supabase.from("finance_partners").select("id,name").order("name")),
+      fetchAllPages(supabase.from("finance_partners").select("id,name,active").order("name")),
   });
   const partnerOfSale = useMemo(
     () => new Map(salePartners.map((c) => [c.sale_id, c.partner_id])),
@@ -371,6 +373,18 @@ function Sales() {
   );
   const { data: me } = useMe();
   const canViewService = !!me && canAccessMenu("inventory", me);
+  // 0062: the partner-sale edit is Super Admin only — dealer_admin and
+  // owner are NOT admitted (unlike canWriteHq, which covers both HQ
+  // admin roles). The server RPC enforces the same gate.
+  const isSuperAdmin = !!me && me.roles.includes("super_admin");
+  const [editingPartnerSale, setEditingPartnerSale] = useState<{
+    id: string;
+    invoice_no: string;
+    subtotal: number;
+    paid: number;
+    down_payment_discount: number;
+    discount_reason: string | null;
+  } | null>(null);
   const qc = useQueryClient();
   const canReturn = (s: { branch_id: string }) =>
     !!me &&
@@ -1142,6 +1156,19 @@ function Sales() {
                         Delete
                       </Button>
                     )}
+                    {isSuperAdmin &&
+                      s.sale_type === "installment" &&
+                      partnerOfSale.has(s.id) &&
+                      s.status !== "returned" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="ml-3"
+                          onClick={() => setEditingPartnerSale(s)}
+                        >
+                          {t("Edit")}
+                        </Button>
+                      )}
                   </TableCell>
                 </TableRow>
                 {expanded.has(s.id) && (
@@ -1198,19 +1225,19 @@ function Sales() {
                               <dt className="text-muted-foreground">Subtotal</dt>
                               <dd className="tabular">{taka(s.subtotal)}</dd>
                             </div>
-                            <div className="flex justify-between gap-4">
-                              <dt className="text-muted-foreground">Discount</dt>
-                              <dd className="tabular">
-                                {taka(s.discount)}
-                                {s.discount_reason ? ` (${s.discount_reason})` : ""}
-                              </dd>
-                            </div>
-                            {Number(s.down_payment_discount) > 0 && (
-                              <div className="flex justify-between gap-4">
-                                <dt className="text-muted-foreground">Down-payment discount</dt>
-                                <dd className="tabular">{taka(s.down_payment_discount)}</dd>
+                            {salePaymentDiscountRows({
+                              discount: Number(s.discount),
+                              downPaymentDiscount: Number(s.down_payment_discount),
+                              discountReason: s.discount_reason,
+                            }).map((row) => (
+                              <div key={row.label} className="flex justify-between gap-4">
+                                <dt className="text-muted-foreground">{row.label}</dt>
+                                <dd className="tabular">
+                                  {taka(row.value)}
+                                  {row.reason ? ` (${row.reason})` : ""}
+                                </dd>
                               </div>
-                            )}
+                            ))}
                             <div className="flex justify-between gap-4">
                               <dt className="text-muted-foreground">Total</dt>
                               <dd className="tabular font-medium">{taka(s.total)}</dd>
@@ -1410,6 +1437,11 @@ function Sales() {
           </div>
         </DialogContent>
       </Dialog>
+      <EditPartnerSaleDialog
+        sale={editingPartnerSale}
+        partners={partners}
+        onClose={() => setEditingPartnerSale(null)}
+      />
     </div>
   );
 }
