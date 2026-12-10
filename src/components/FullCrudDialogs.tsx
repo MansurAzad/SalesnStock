@@ -31,6 +31,12 @@ import {
   type SwapCandidate,
 } from "@/lib/full-crud-phase3";
 import { previewPartnerSaleItemSwap, updatePartnerSaleItems } from "@/lib/full-crud-phase4";
+import {
+  previewKistiPaymentEdit,
+  updateKistiPayment,
+  validateKistiPaymentAmount,
+  type KistiPaymentRow,
+} from "@/lib/full-crud-phase5";
 import { taka } from "@/lib/erp";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { Button } from "@/components/ui/button";
@@ -1514,6 +1520,189 @@ export function SwapPartnerSaleItemDialog({
           <p className="text-xs text-muted-foreground">
             {t(
               "The old phone goes back in stock and the warranty moves to the new phone. The down payment stays the same — the total and the partner receivable move only by the price difference.",
+            )}
+          </p>
+          <Button className="w-full" disabled={!canSave} onClick={() => void save()}>
+            {t("Save changes")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export type KistiPaymentEntry = {
+  id: string;
+  plan_id: string;
+  seq: number;
+  amount: number;
+  paid_amount: number;
+  paid_at: string | null;
+  cancelled: boolean;
+  planStatus?: string | null;
+};
+
+/**
+ * Edit one legacy kisti collection (0078). Super Admin only — the
+ * caller in installments.tsx hides the button for everyone else, and
+ * the RPC refuses anyone without the super_admin role server-side.
+ * The collected amount and the cash-book row move together; the plan
+ * status is recomputed from the rows (the preview below shows where
+ * it lands). The method defaults to "Keep current" — the old
+ * pay_installment never wrote one, so legacy rows carry the 'cash'
+ * default, and picking one overwrites it. A zero amount is not an edit:
+ * use Delete to remove the collection entirely.
+ */
+export function EditKistiPaymentDialog({
+  kisti,
+  planInstallments,
+  onClose,
+  onSaved,
+}: {
+  kisti: KistiPaymentEntry | null;
+  planInstallments: KistiPaymentRow[];
+  onClose: () => void;
+  onSaved?: () => void;
+}) {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const online = useOnline();
+  const [f, setF] = useState({ amount: "", method: "", reason: "" });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!kisti) return;
+    setF({
+      amount: String(Number(kisti.paid_amount)),
+      method: "",
+      reason: "",
+    });
+  }, [kisti]);
+
+  const amount = Number(f.amount);
+  const amountError = kisti ? validateKistiPaymentAmount(amount, Number(kisti.amount)) : null;
+  const preview =
+    kisti && !amountError && Number.isFinite(amount)
+      ? previewKistiPaymentEdit({
+          installments: planInstallments,
+          editingId: kisti.id,
+          newAmount: amount,
+        })
+      : null;
+  const canSave =
+    !!kisti &&
+    online &&
+    !saving &&
+    !amountError &&
+    !!preview &&
+    !preview.error &&
+    !!trimmedReason(f.reason);
+
+  async function save() {
+    if (!kisti || !canSave) return;
+    setSaving(true);
+    try {
+      await updateKistiPayment({
+        installment: kisti.id,
+        amount,
+        method: f.method || null,
+        reason: f.reason,
+        kistiAmount: Number(kisti.amount),
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update the kisti payment");
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
+    toast.success(t("Kisti payment updated"));
+    onClose();
+    onSaved?.();
+    void invalidateAfterCrud(qc);
+  }
+
+  return (
+    <Dialog
+      open={!!kisti}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {t("Edit kisti payment")}
+            {kisti ? ` ${kisti.seq}` : ""}
+          </DialogTitle>
+          <DialogDescription>{t("Only Super Admin can edit or delete entries")}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <OfflineNote />
+          {kisti && (
+            <p className="text-sm">
+              {t("Kisti amount")} <span className="tabular font-medium">{taka(kisti.amount)}</span>{" "}
+              <span className="text-muted-foreground">
+                — {t("currently paid")} {taka(kisti.paid_amount)}
+              </span>
+            </p>
+          )}
+          <div className="space-y-1">
+            <Label htmlFor="fcp-kisti-amount">{t("Paid amount")} ৳</Label>
+            <Input
+              id="fcp-kisti-amount"
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={f.amount}
+              onChange={(e) => setF({ ...f, amount: e.target.value })}
+            />
+            {amountError && <p className="text-xs text-destructive">{amountError}</p>}
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="fcp-kisti-method">{t("Method")}</Label>
+            <select
+              id="fcp-kisti-method"
+              className="w-full rounded-md border bg-background px-2 py-2"
+              value={f.method}
+              onChange={(e) => setF({ ...f, method: e.target.value })}
+            >
+              <option value="">{t("Keep current method")}</option>
+              {PAYMENT_METHODS.map((m) => (
+                <option key={m} value={m}>
+                  {methodLabel(m)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="fcp-kisti-reason">{t("Reason")} *</Label>
+            <Textarea
+              id="fcp-kisti-reason"
+              value={f.reason}
+              onChange={(e) => setF({ ...f, reason: e.target.value })}
+            />
+            {!trimmedReason(f.reason) && (
+              <p className="text-xs text-destructive">{t("Reason is required")}</p>
+            )}
+          </div>
+          {kisti && preview && !preview.error && (
+            <dl className="space-y-1 border-t pt-2 text-xs">
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Paid after this edit")}</dt>
+                <dd className="tabular font-medium">{taka(amount)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Plan status after this edit")}</dt>
+                <dd className="tabular font-medium">
+                  {preview.newPlanStatus === "completed" ? t("Paid") : t("Active")}
+                </dd>
+              </div>
+            </dl>
+          )}
+          {preview?.error && <p className="text-xs text-destructive">{preview.error}</p>}
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "The kisti and its cash-book entry move together — the plan status follows from what is paid. To remove the collection entirely, delete it instead.",
             )}
           </p>
           <Button className="w-full" disabled={!canSave} onClick={() => void save()}>

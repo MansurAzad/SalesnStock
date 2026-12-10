@@ -63,7 +63,7 @@ export const MONEY_QUERY_KEY_PREFIXES = [
   "daily-cash", // ["daily-cash", ...]
   "transfers", // ["transfers", ...]
   "rep-", // all Reports aggregates: rep-sales, rep-dues, rep-kisti, rep-inv, ...
-  "installments", // no such key yet — kisti flows use rep-kisti; future-proofing
+  "installment", // ["installment-plans", ...], ["installment-plan-rows", ...], ["installment-partner-map", ...] — the legacy kisti list (0078); also covers any future ["installments", ...] key
   "expenses", // no such key yet — future-proofing
   "service-case", // ["service-cases", ...], ["service-case-events", ...]
 ] as const;
