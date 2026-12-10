@@ -16,6 +16,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useT } from "@/lib/i18n";
 import { EditPartnerSaleDialog } from "@/components/EditPartnerSaleDialog";
+import {
+  EditCashSaleDialog,
+  SwapCashSaleItemDialog,
+  type CashSaleEntry,
+  type CashSaleLine,
+} from "@/components/FullCrudDialogs";
+import { isEditableCashSale } from "@/lib/full-crud-phase3";
 import { salePaymentDiscountRows } from "@/lib/sale-discount-rows";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -339,7 +346,7 @@ function Sales() {
       let q = supabase
         .from("sales")
         .select(
-          "*, customers(name,phone), sale_items(price, inventory_items(imei, imei2, products(brand,model,variant)))",
+          "*, customers(name,phone), sale_items(id, item_id, price, inventory_items(imei, imei2, products(brand,model,variant)))",
         )
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
@@ -384,6 +391,15 @@ function Sales() {
     paid: number;
     down_payment_discount: number;
     discount_reason: string | null;
+  } | null>(null);
+  // 0076: cash-sale edit (discount/method/date) and one-IMEI swaps.
+  // Super Admin only — the RPCs enforce the same gate server-side.
+  const [editingCashSale, setEditingCashSale] = useState<
+    (CashSaleEntry & { branch_id: string }) | null
+  >(null);
+  const [swappingLine, setSwappingLine] = useState<{
+    sale: CashSaleEntry & { branch_id: string };
+    line: CashSaleLine;
   } | null>(null);
   const qc = useQueryClient();
   const canReturn = (s: { branch_id: string }) =>
@@ -1169,6 +1185,16 @@ function Sales() {
                           {t("Edit")}
                         </Button>
                       )}
+                    {isSuperAdmin && isEditableCashSale(s) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="ml-3"
+                        onClick={() => setEditingCashSale(s)}
+                      >
+                        {t("Edit")}
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
                 {expanded.has(s.id) && (
@@ -1208,6 +1234,24 @@ function Sales() {
                                 <span className="tabular text-muted-foreground">
                                   {taka(i.price)}
                                 </span>
+                                {isSuperAdmin && isEditableCashSale(s) && i.item_id && (
+                                  <button
+                                    className="text-primary hover:underline"
+                                    onClick={() =>
+                                      setSwappingLine({
+                                        sale: s,
+                                        line: {
+                                          item_id: i.item_id,
+                                          imei: i.inventory_items?.imei ?? null,
+                                          price: Number(i.price),
+                                          label: productLabel(i.inventory_items?.products),
+                                        },
+                                      })
+                                    }
+                                  >
+                                    {t("Swap")}
+                                  </button>
+                                )}
                               </li>
                             ))}
                           </ul>
@@ -1441,6 +1485,12 @@ function Sales() {
         sale={editingPartnerSale}
         partners={partners}
         onClose={() => setEditingPartnerSale(null)}
+      />
+      <EditCashSaleDialog sale={editingCashSale} onClose={() => setEditingCashSale(null)} />
+      <SwapCashSaleItemDialog
+        sale={swappingLine?.sale ?? null}
+        line={swappingLine?.line ?? null}
+        onClose={() => setSwappingLine(null)}
       />
     </div>
   );
