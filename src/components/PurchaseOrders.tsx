@@ -21,6 +21,8 @@ import { findBlockingImeiRow, isValidImei, matchesImei } from "@/lib/imei";
 import { parsePurchaseImeiRows } from "@/lib/purchase-imei";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
+import { askDeleteReason, invalidateAfterCrud, isSuperAdmin } from "@/lib/full-crud-phase1";
+import { deletePurchaseOrder, isDeletablePurchaseOrder } from "@/lib/full-crud-phase6";
 import { useT } from "@/lib/i18n";
 import { fetchAllPages } from "@/lib/paginated-query";
 import type { Tables } from "@/integrations/supabase/types";
@@ -288,6 +290,28 @@ export function PurchaseOrders({ branch }: { branch: string }) {
     }
     toast.success("Purchase order cancelled");
     await qc.invalidateQueries();
+  }
+
+  /**
+   * 0079: delete a draft purchase order (Super Admin only — the RPC
+   * enforces the same gate server-side). Its lines cascade; a received
+   * order is never deleted (the RPC refuses anything but a draft).
+   */
+  async function deleteOrder(order: PurchaseOrder) {
+    const reason = askDeleteReason(
+      `Delete this draft purchase order (PO-${order.id.slice(0, 8).toUpperCase()})? It is permanently deleted.`,
+      `Reason for deleting this purchase order?`,
+    );
+    if (reason === null) return;
+    try {
+      await deletePurchaseOrder(order.id, reason);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the purchase order");
+      return;
+    }
+    toast.success(t("Purchase order deleted"));
+    // H-1: the order list — and the audit log — go stale.
+    void invalidateAfterCrud(qc);
   }
 
   function startReceiving(order: PurchaseOrder) {
@@ -828,6 +852,16 @@ export function PurchaseOrders({ branch }: { branch: string }) {
                               onClick={() => void cancelOrder(order)}
                             >
                               {t("Cancel")}
+                            </Button>
+                          )}
+                          {isSuperAdmin(me) && isDeletablePurchaseOrder(order) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-destructive"
+                              onClick={() => void deleteOrder(order)}
+                            >
+                              {t("Delete")}
                             </Button>
                           )}
                         </div>

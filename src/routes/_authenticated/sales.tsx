@@ -67,6 +67,8 @@ import {
   type SettledCaseInfo,
 } from "@/lib/return-sale";
 import { isPaidDeleteRefusal, paidAmountFromRefusal } from "@/lib/force-delete";
+import { deleteSaleReturn } from "@/lib/full-crud-phase6";
+import { invalidateAfterCrud } from "@/lib/full-crud-phase1";
 import { downloadCsv } from "@/lib/csv";
 import { localDate, localDayEndIso, localDayStartIso } from "@/lib/date";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
@@ -462,6 +464,33 @@ function Sales() {
     toast.success("Sale deleted");
     setForceDeleteSale(null);
     void invalidateMoneyQueries(qc);
+  }
+  /**
+   * 0079: undo a sale return (Super Admin only — the RPC enforces the
+   * same gate server-side). The sale goes back to sold, the items
+   * return to stock and the refund is removed; the RPC refuses when
+   * the partner refund was already sent back or an item has since
+   * been re-sold or moved.
+   */
+  async function undoReturn(s: { id: string; invoice_no: string }) {
+    if (
+      !window.confirm(
+        `Undo the return of sale ${s.invoice_no}? The sale goes back to sold, the items return to stock and the refund is removed.`,
+      )
+    )
+      return;
+    const reason = window.prompt(`Reason for undoing the return of sale ${s.invoice_no}?`);
+    if (!reason?.trim()) return;
+    try {
+      await deleteSaleReturn(s.id, reason.trim());
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not undo the return");
+      return;
+    }
+    toast.success(t("Return undone"));
+    // H-1: the undo changes the sale, stock, cash book, kisti and
+    // partner cases, so every money list — and the audit log — goes stale.
+    void invalidateAfterCrud(qc);
   }
   /**
    * H-3 return flow (migration 0047). Opens the return dialog and loads
@@ -1161,6 +1190,16 @@ function Sales() {
                       >
                         {t("Return all")}
                       </button>
+                    )}
+                    {isSuperAdmin && s.status === "returned" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="ml-3 text-destructive"
+                        onClick={() => void undoReturn(s)}
+                      >
+                        {t("Undo return")}
+                      </Button>
                     )}
                     {canDelete(s) && (
                       <Button

@@ -944,6 +944,12 @@ const dict: Record<string, string> = {
     "এই ফাইন্যান্স কেসটি ইতিমধ্যে নিষ্পত্তি হয়েছে। সংরক্ষণ করলে তার সেটেলমেন্ট লেজার ও ক্যাশবুকের সারি নতুন পার্টনার পাওনায় চলে যাবে। কেসটি নিষ্পত্তি অবস্থাতেই থাকবে।",
   "The old phone goes back in stock and the warranty moves to the new phone. The down payment stays the same — the total and the partner receivable move only by the price difference.":
     "পুরনো ফোনটি আবার স্টকে যাবে আর ওয়ারেন্টি নতুন ফোনে চলে যাবে। ডাউন পেমেন্ট একই থাকবে — মোট ও পার্টনারের পাওনা শুধু দামের পার্থক্য অনুযায়ী বদলাবে।",
+  // Full-CRUD Phase 6 (0079): sale-return undo + service-case / PO delete.
+  "Undo return": "ফেরত বাতিল",
+  "Return undone": "ফেরত বাতিল হয়েছে",
+  "Delete service case": "সার্ভিস কেস মুছুন",
+  "Service case deleted": "সার্ভিস কেস মোছা হয়েছে",
+  "Purchase order deleted": "পারচেজ অর্ডার মোছা হয়েছে",
   // Full-CRUD Phase 5 (0078): kisti collection corrections + H-8.
   "Edit kisti payment": "কিস্তির পেমেন্ট সম্পাদনা",
   "Kisti payment updated": "কিস্তির পেমেন্ট আপডেট হয়েছে",
