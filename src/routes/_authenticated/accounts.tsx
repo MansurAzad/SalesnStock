@@ -10,7 +10,18 @@ import { ServerRefreshButton } from "@/components/ServerRefreshButton";
 import { MONEY_CACHE_TTL_MS } from "@/lib/query-invalidation";
 import { taka, useBranches, useMe, type Me } from "@/lib/erp";
 import { EXPENSE_HEADS } from "@/lib/expense-heads";
+import { useOnline } from "@/lib/offline";
 import { useT } from "@/lib/i18n";
+import {
+  askDeleteReason,
+  deleteManualIncome,
+  invalidateAfterCrud,
+  isDeletableManualIncome,
+  isEditableManualIncome,
+  isSuperAdmin,
+} from "@/lib/full-crud-phase1";
+import { invalidateQueryRoots } from "@/lib/query-invalidation";
+import { EditManualIncomeDialog } from "@/components/FullCrudDialogs";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -433,6 +444,9 @@ function Accounts() {
   const { t } = useT();
   const { data: me } = useMe();
   const qc = useQueryClient();
+  const online = useOnline();
+  const isSuperAdminUser = isSuperAdmin(me);
+  const [editingManualIncome, setEditingManualIncome] = useState<TransactionRow | null>(null);
   const [branch, setBranch] = useState("");
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
@@ -562,6 +576,32 @@ function Accounts() {
     qc.invalidateQueries({ queryKey: ["transactions"] });
   }
 
+  // Phase 1 (0072): Super Admin only, online only, reason required — the
+  // delete_sale confirm-then-prompt pattern in sales.tsx. The RPC is the
+  // final guard; the buttons are hidden for everyone else.
+  const offlineTitle = online ? undefined : t("Connect to the internet to edit or delete entries");
+
+  async function deleteManualIncomeRow(x: TransactionRow) {
+    if (!online) {
+      toast.error(t("Connect to the internet to edit or delete entries"));
+      return;
+    }
+    const reason = askDeleteReason(
+      `${t("Delete this income entry permanently?")} ${x.category} — ${taka(Number(x.amount))}`,
+      "Reason for deleting this income entry?",
+    );
+    if (!reason) return;
+    try {
+      await deleteManualIncome(x.id, reason);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the income entry");
+      return;
+    }
+    toast.success(t("Income entry deleted"));
+    await invalidateAfterCrud(qc);
+    await invalidateQueryRoots(qc, ["manual-income-transactions"]);
+  }
+
   function exportCsv() {
     if (from && to && from > to) {
       toast.error(t("The From date cannot be after the To date."));
@@ -647,6 +687,7 @@ function Accounts() {
         <DailyCash
           branch={branch}
           canWrite={canDailyCash}
+          isSuperAdmin={isSuperAdminUser}
           onShowTransactions={(day) => {
             setFrom(day);
             setTo(day);
@@ -912,6 +953,30 @@ function Accounts() {
                         Reverse
                       </Button>
                     )}
+                    {isSuperAdminUser && isEditableManualIncome(x, manualIncomeIds ?? null) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!online}
+                        title={offlineTitle}
+                        onClick={() => setEditingManualIncome(x)}
+                      >
+                        {t("Edit")}
+                      </Button>
+                    )}
+                    {isSuperAdminUser &&
+                      isDeletableManualIncome(x, manualIncomeIds ?? null, reversedIds) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-destructive"
+                          disabled={!online}
+                          title={offlineTitle}
+                          onClick={() => void deleteManualIncomeRow(x)}
+                        >
+                          {t("Delete")}
+                        </Button>
+                      )}
                   </div>
                 </TableCell>
               </TableRow>
@@ -935,6 +1000,11 @@ function Accounts() {
           onClose={() => setSelectedTransaction(null)}
         />
       )}
+      <EditManualIncomeDialog
+        entry={editingManualIncome}
+        onClose={() => setEditingManualIncome(null)}
+        onSaved={() => void invalidateQueryRoots(qc, ["manual-income-transactions"])}
+      />
     </div>
   );
 }
