@@ -20,6 +20,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { canAccessMenu, useMe } from "@/lib/erp";
+import { askDeleteReason, invalidateAfterCrud, isSuperAdmin } from "@/lib/full-crud-phase1";
+import { deleteServiceCase, isDeletableServiceCase } from "@/lib/full-crud-phase6";
 import { useT } from "@/lib/i18n";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { nextServiceStatuses } from "@/lib/service-workflow";
@@ -83,6 +85,7 @@ function ServiceHistory() {
   const [handoverTo, setHandoverTo] = useState("");
   const [handoverPhone, setHandoverPhone] = useState("");
   const [savingProgress, setSavingProgress] = useState(false);
+  const [deletingCase, setDeletingCase] = useState(false);
 
   const canOperate =
     !!me &&
@@ -291,6 +294,35 @@ function ServiceHistory() {
 
   const activeStatuses = ["received", "diagnosing", "waiting_parts", "repairing", "ready"];
   const hasActiveCase = cases.some((serviceCase) => activeStatuses.includes(serviceCase.status));
+
+  /**
+   * 0079: delete an open service case (Super Admin only — the RPC
+   * enforces the same gate server-side). Its events cascade; the sale
+   * itself is untouched, so this also unblocks delete_sale, which
+   * refuses while a service case exists (0045).
+   */
+  async function deleteCase() {
+    if (!selectedCase || deletingCase) return;
+    const reason = askDeleteReason(
+      `Delete this service case (${selectedCase.imei})? Its history is permanently deleted.`,
+      `Reason for deleting this service case?`,
+    );
+    if (reason === null) return;
+    setDeletingCase(true);
+    try {
+      await deleteServiceCase(selectedCase.id, reason);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the service case");
+      return;
+    } finally {
+      setDeletingCase(false);
+    }
+    toast.success(t("Service case deleted"));
+    setSelectedCaseId("");
+    // H-1: the case list (and the sale it blocked) go stale, as does
+    // the audit log.
+    void invalidateAfterCrud(queryClient);
+  }
   const allowedStatuses = selectedCase ? nextServiceStatuses(selectedCase.status) : [];
   const canSubmitProgress =
     !!selectedCase &&
@@ -575,6 +607,17 @@ function ServiceHistory() {
                           CLAIM_LABELS[selectedCase.claim_decision] ?? selectedCase.claim_decision,
                         )}
                       </Badge>
+                    )}
+                    {isSuperAdmin(me) && isDeletableServiceCase(selectedCase) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive"
+                        disabled={deletingCase}
+                        onClick={() => void deleteCase()}
+                      >
+                        {t("Delete service case")}
+                      </Button>
                     )}
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
