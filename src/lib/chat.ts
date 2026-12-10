@@ -728,23 +728,109 @@ export async function markConversationRead(conversationId: string): Promise<void
   throwIfError(error, "Could not mark the chat as read");
 }
 
+/** A stored chat file, as the RPCs and the Storage API see it. */
+export interface ChatStoredObject {
+  bucket: string;
+  path: string;
+}
+
+/**
+ * The stored object a message row points at, if any. voice_url and
+ * file_url hold storage paths (`<conversationId>/<uuid>.<ext>`), never
+ * signed URLs, so the path goes straight to Storage remove().
+ */
+export function chatObjectForMessage(
+  msg: Pick<ChatMessage, "kind" | "voice_url" | "file_url">,
+): ChatStoredObject | null {
+  if (msg.kind === "voice" && msg.voice_url) {
+    return { bucket: CHAT_VOICE_BUCKET, path: msg.voice_url };
+  }
+  if ((msg.kind === "image" || msg.kind === "file") && msg.file_url) {
+    return { bucket: CHAT_MEDIA_BUCKET, path: msg.file_url };
+  }
+  return null;
+}
+
+/**
+ * Remove stored chat files through the Storage API, grouped by bucket.
+ * Best-effort by design: the caller has already unlinked the paths
+ * from every message row, so a storage failure must not report the
+ * delete as failed — and the file is unreachable through the app
+ * afterwards (no stored path remains to mint a signed URL from).
+ * The matching storage DELETE policies live in migration 0070.
+ */
+export async function removeChatObjects(objects: ChatStoredObject[]): Promise<void> {
+  const byBucket = new Map<string, string[]>();
+  for (const o of objects) {
+    if (!o?.path) continue;
+    const list = byBucket.get(o.bucket) ?? [];
+    list.push(o.path);
+    byBucket.set(o.bucket, list);
+  }
+  for (const [bucket, paths] of byBucket) {
+    try {
+      await supabase.storage.from(bucket).remove(paths);
+    } catch {
+      // Best-effort cleanup — the rows are already unlinked (see above).
+    }
+  }
+}
+
 /**
  * Soft-delete my own message for everyone: blank the body, clear the
- * voice file reference, stamp deleted_at. The row stays so replies and
- * ordering do not break.
+ * voice and file references, stamp deleted_at, and remove the stored
+ * voice/media file so the message is really gone for both sides. The
+ * row stays so replies and ordering do not break.
  */
 export async function deleteMessageForEveryone(messageId: string): Promise<void> {
   const me = await requireMyId();
   if (!messageId) throw new Error("Choose a message first");
-  const { data, error } = await db
+  // Fetch first: the update below clears the file references, and the
+  // stored path is needed to remove the object from its bucket.
+  const { data: row, error: fetchError } = await db
     .from("chat_messages")
-    .update({ deleted_at: new Date().toISOString(), body: "", voice_url: null })
+    .select("id, kind, voice_url, file_url")
     .eq("id", messageId)
     .eq("sender_id", me)
-    .select("id")
     .maybeSingle();
+  throwIfError(fetchError, "Could not delete the message");
+  if (!row) throw new Error("Message not found, or it is not yours to delete");
+  const { error } = await db
+    .from("chat_messages")
+    .update({
+      deleted_at: new Date().toISOString(),
+      body: "",
+      voice_url: null,
+      file_url: null,
+      file_name: null,
+      file_size: null,
+    })
+    .eq("id", messageId)
+    .eq("sender_id", me);
   throwIfError(error, "Could not delete the message");
-  if (!data) throw new Error("Message not found, or it is not yours to delete");
+  const object = chatObjectForMessage(row as Pick<ChatMessage, "kind" | "voice_url" | "file_url">);
+  if (object) await removeChatObjects([object]);
+}
+
+/**
+ * Clear every message in a conversation at once, for everyone.
+ * Super Admin only — the server RPC enforces the gate (migration
+ * 0070). Returns how many messages were cleared. The RPC also returns
+ * the stored voice/media paths, which are removed from their buckets
+ * here (see removeChatObjects for why the removal is best-effort).
+ */
+export async function clearChatHistory(conversationId: string): Promise<number> {
+  if (!conversationId) throw new Error("Choose a chat first");
+  const { data, error } = await db.rpc("clear_chat_history", {
+    _conversation: conversationId,
+  });
+  throwIfError(error, "Could not clear the chat history");
+  const result = (data ?? {}) as {
+    cleared?: number;
+    objects?: ChatStoredObject[];
+  };
+  await removeChatObjects(result.objects ?? []);
+  return result.cleared ?? 0;
 }
 
 /** Rename a group chat (group admins only — enforced by RLS). */
