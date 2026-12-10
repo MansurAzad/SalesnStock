@@ -442,6 +442,48 @@
       "when": 1796883006545,
       "tag": "0062_edit_partner_financed_sale",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796885510789,
+      "tag": "0063_fix_chat_rls_recursion",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1796886078607,
+      "tag": "0064_chat_message_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1796886078608,
+      "tag": "0065_chat_presence",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796886078609,
+      "tag": "0066_chat_media_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796886078610,
+      "tag": "0067_chat_group_avatars",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1796886078611,
+      "tag": "0068_chat_create_conversation_rpc",
+      "breakpoints": true
     }
   ]
 }

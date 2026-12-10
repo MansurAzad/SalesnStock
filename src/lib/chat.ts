@@ -11,30 +11,41 @@ import { fetchAllPages } from "@/lib/paginated-query";
  * client exactly as users.tsx / erp.ts do. No money, stock, sales or
  * transfer data is ever read or written here.
  *
- * AUDIT: conversation creation is NOT written to audit_logs from here.
- * There is no client-side audit-insert pattern in this repo — every
- * audit_logs insert happens inside a SECURITY DEFINER function
- * (admin_set_user, set_nightly_settings, …). Message bodies are never
- * logged anywhere.
+ * AUDIT: conversation creation goes through the SECURITY DEFINER RPC
+ * create_chat_conversation (migration 0068), which inserts the
+ * conversation, its participants and the audit_logs row in one
+ * transaction. Message bodies are never logged anywhere.
  */
 
 // The chat tables are not in the generated Database type, so the typed
 // client's `.from()` would reject their names at compile time. The
 // untyped handle accepts any table name; every row is mapped into a
-// typed interface below before it leaves this module.
+// typed interface below before it leaves this module. The same
+// one-place cast covers the create_chat_conversation RPC (migration
+// 0068) — drop the cast after the types are regenerated post-apply.
 const db = supabase as unknown as SupabaseClient;
 
 export const CHAT_VOICE_BUCKET = "chat-voice";
+export const CHAT_MEDIA_BUCKET = "chat-media";
 export const CHAT_MAX_TEXT_LENGTH = 4000;
+/** Largest file that may be sent as an image/file message (20 MB). */
+export const CHAT_MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** A last-seen stamp this fresh counts as "online" (v2 feature 2). */
+export const ONLINE_FRESH_MS = 2 * 60 * 1000;
 
 export type ChatKind = "direct" | "group";
-export type ChatMessageKind = "text" | "voice";
+export type ChatMessageKind = "text" | "voice" | "image" | "file";
 export type ChatParticipantRole = "member" | "admin";
+
+/** Delivered tick state for one of my messages (v2 feature 1). */
+export type MessageTick = "sent" | "delivered" | "read";
 
 export interface ChatConversation {
   id: string;
   kind: ChatKind;
   title: string | null;
+  /** Storage path of the group photo in the chat-media bucket (groups only, v2 feature 7). */
+  avatar_url: string | null;
   direct_key: string | null;
   created_by: string;
   created_at: string;
@@ -65,10 +76,29 @@ export interface ChatMessage {
   body: string;
   voice_url: string | null;
   voice_seconds: number | null;
+  /** Storage path in the chat-media bucket (image/file messages, v2 feature 6). */
+  file_url: string | null;
+  /** Original file name as sent (image/file messages). */
+  file_name: string | null;
+  /** File size in bytes (image/file messages). */
+  file_size: number | null;
   reply_to: string | null;
   created_at: string;
   edited_at: string | null;
   deleted_at: string | null;
+}
+
+/** One delivery row: a participant's client received a message (v2 feature 1). */
+export interface ChatDelivery {
+  message_id: string;
+  user_id: string;
+  delivered_at: string;
+}
+
+/** One last-seen row (v2 feature 2). */
+export interface ChatPresence {
+  user_id: string;
+  last_seen_at: string | null;
 }
 
 /** One staff member as shown in the chat user directory. No money data. */
@@ -143,13 +173,119 @@ export function sortConversations<T extends { last_message_at: string | null; cr
 
 /** One-line preview for a conversation list row. Never returns a body of a deleted message. */
 export function messagePreview(
-  msg: Pick<ChatMessage, "kind" | "body" | "voice_seconds" | "deleted_at">,
+  msg: Pick<ChatMessage, "kind" | "body" | "voice_seconds" | "file_name" | "deleted_at">,
 ): string {
   if (msg.deleted_at) return "This message was deleted";
   if (msg.kind === "voice") return `Voice message • ${formatVoiceSeconds(msg.voice_seconds)}`;
+  if (msg.kind === "image") return "Photo";
+  if (msg.kind === "file") return msg.file_name ? msg.file_name : "File";
   const text = (msg.body ?? "").trim();
   if (!text) return "";
   return text.length > 80 ? `${text.slice(0, 80).trimEnd()}…` : text;
+}
+
+/**
+ * Translated list preview (chat list rows, notification dropdown).
+ * Same content as messagePreview, but with the caller's `t` so the
+ * voice/photo/file labels come out in the user's language.
+ */
+export function listPreview(msg: ChatMessage, t: (s: string) => string): string {
+  if (msg.deleted_at) return t("This message was deleted");
+  if (msg.kind === "voice")
+    return `${t("Voice message")} • ${formatVoiceSeconds(msg.voice_seconds)}`;
+  if (msg.kind === "image") return t("Photo");
+  if (msg.kind === "file") return msg.file_name ?? t("File");
+  return messagePreview(msg);
+}
+
+/** File size as "12 KB" / "3.4 MB" (0 -> "0 KB", null -> ""). */
+export function formatFileSize(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
+}
+
+/**
+ * Delivered tick for one of MY messages (v2 feature 1). `deliveries`
+ * maps message id -> the user ids with a delivery row for it.
+ *   sent      — no other participant has a delivery row yet;
+ *   delivered — at least one other participant received it;
+ *   read      — EVERY other participant's last_read_at is past the
+ *               message. Groups need ALL readers, not just one —
+ *               a single early reader must not blue-tick a message
+ *               the rest of the group has not opened.
+ * Direct chats have exactly one other participant, so the any/all
+ * distinction collapses there.
+ */
+export function messageTick(
+  msg: Pick<ChatMessage, "id" | "created_at">,
+  myId: string,
+  participants: readonly Pick<ChatParticipant, "user_id" | "last_read_at">[],
+  deliveries: ReadonlyMap<string, ReadonlySet<string>>,
+): MessageTick {
+  const others = participants.filter((p) => p.user_id !== myId);
+  if (others.length === 0) return "sent";
+  const deliveredTo = deliveries.get(msg.id);
+  const delivered = others.some((p) => deliveredTo?.has(p.user_id) ?? false);
+  const read = others.every((p) => p.last_read_at !== null && p.last_read_at >= msg.created_at);
+  if (read) return "read";
+  if (delivered) return "delivered";
+  return "sent";
+}
+
+/**
+ * Total unread across conversations, EXCLUDING muted ones. The bell
+ * and the FAB badge must agree, so both use this one function —
+ * a muted chat still shows its count in its own list row, but never
+ * in a badge.
+ */
+export function totalUnread(conversations: readonly ChatConversation[], myId: string): number {
+  let total = 0;
+  for (const conv of conversations) {
+    const mine = (conv.participants ?? []).find((p) => p.user_id === myId);
+    if (mine?.muted) continue;
+    total += conv.unreadCount ?? 0;
+  }
+  return total;
+}
+
+/** True when a last-seen stamp is fresh enough to count as "online". */
+export function isLastSeenFresh(
+  lastSeenAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!lastSeenAt) return false;
+  const seen = new Date(lastSeenAt).getTime();
+  if (Number.isNaN(seen)) return false;
+  return nowMs - seen <= ONLINE_FRESH_MS;
+}
+
+/**
+ * Last-seen suffix for a direct-chat header, without the "Last seen"
+ * prefix (the caller adds it via t, so both languages read right):
+ * "today at 14:32" for today, "7 Dec 2026, 14:32" otherwise.
+ * Returns null when there is no stamp at all.
+ */
+export function formatLastSeen(
+  lastSeenAt: string | null | undefined,
+  lang: "en" | "bn" = "en",
+  now: Date = new Date(),
+): string | null {
+  if (!lastSeenAt) return null;
+  const seen = new Date(lastSeenAt);
+  if (Number.isNaN(seen.getTime())) return null;
+  const time = formatChatTime(lastSeenAt, lang);
+  const dayKey = (d: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: DHAKA_TZ,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
+  if (dayKey(seen) === dayKey(now)) return `today at ${time}`;
+  return time ? formatChatTime(lastSeenAt, lang) : null;
 }
 
 export interface ChatDirectoryGroup {
@@ -222,6 +358,7 @@ interface ConversationRow {
   id: string;
   kind: string;
   title: string | null;
+  avatar_url: string | null;
   direct_key: string | null;
   created_by: string;
   created_at: string;
@@ -248,6 +385,9 @@ interface MessageRow {
   body: string | null;
   voice_url: string | null;
   voice_seconds: number | null;
+  file_url: string | null;
+  file_name: string | null;
+  file_size: number | null;
   reply_to: string | null;
   created_at: string;
   edited_at: string | null;
@@ -259,6 +399,7 @@ function toConversation(row: ConversationRow): ChatConversation {
     id: row.id,
     kind: row.kind as ChatKind,
     title: row.title ?? null,
+    avatar_url: row.avatar_url ?? null,
     direct_key: row.direct_key ?? null,
     created_by: row.created_by,
     created_at: row.created_at,
@@ -290,6 +431,9 @@ function toMessage(row: MessageRow): ChatMessage {
       row.voice_seconds === null || row.voice_seconds === undefined
         ? null
         : Number(row.voice_seconds),
+    file_url: row.file_url ?? null,
+    file_name: row.file_name ?? null,
+    file_size: row.file_size === null || row.file_size === undefined ? null : Number(row.file_size),
     reply_to: row.reply_to ?? null,
     created_at: row.created_at,
     edited_at: row.edited_at ?? null,
@@ -301,6 +445,27 @@ function randomId(): string {
   const cryptoObj = globalThis.crypto;
   if (cryptoObj && typeof cryptoObj.randomUUID === "function") return cryptoObj.randomUUID();
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// message id -> { signed url, expiry epoch ms }. Shared by the media
+// bubble and group avatars: a signed URL lives an hour, the cache
+// entry lives the same hour (plus a 60s safety margin on reads).
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+/**
+ * Signed URL for a path in a private chat bucket (chat-media). Cached
+ * per (bucket, path) for an hour, like the voice bubble's own cache.
+ */
+export async function getSignedChatUrl(bucket: string, path: string): Promise<string> {
+  const key = `${bucket}:${path}`;
+  const cached = signedUrlCache.get(key);
+  if (cached && cached.expiresAt > Date.now() + 60_000) return cached.url;
+  const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
+  if (error || !data?.signedUrl) {
+    throw new Error(error?.message || "Could not load the file");
+  }
+  signedUrlCache.set(key, { url: data.signedUrl, expiresAt: Date.now() + 3600_000 });
+  return data.signedUrl;
 }
 
 // ------------------------------------------------------------ data layer
@@ -344,53 +509,25 @@ export async function fetchUserDirectory(): Promise<ChatUser[]> {
 
 /**
  * The direct chat with another user, creating it (with both participant
- * rows) if it does not exist yet. A unique-violation race — two devices
- * creating the same pair at once — re-selects and returns the existing
- * chat instead of failing.
+ * rows) if it does not exist yet. Creation goes through the
+ * create_chat_conversation RPC (migration 0068): the conversation,
+ * its participants and the audit_logs row land in one transaction,
+ * and the two-devices-at-once race returns the existing chat instead
+ * of failing (with no second audit row).
  */
 export async function ensureDirectConversation(otherUserId: string): Promise<ChatConversation> {
   const me = await requireMyId();
   if (!otherUserId) throw new Error("Choose a person to chat with");
   if (otherUserId === me) throw new Error("You cannot start a chat with yourself");
-  const key = directKey(me, otherUserId);
-
-  const selectExisting = async (): Promise<ChatConversation | null> => {
-    const { data, error } = await db
-      .from("chat_conversations")
-      .select("*")
-      .eq("direct_key", key)
-      .maybeSingle();
-    throwIfError(error, "Could not open the chat");
-    return data ? toConversation(data as ConversationRow) : null;
-  };
-
-  const existing = await selectExisting();
-  if (existing) return existing;
-
-  const { data: created, error: insertError } = await db
-    .from("chat_conversations")
-    .insert({ kind: "direct", direct_key: key, created_by: me })
-    .select("*")
-    .single();
-  if (insertError) {
-    // 23505 = the partial unique index on direct_key fired — the other
-    // side created this chat first. Return the existing chat.
-    if ((insertError as { code?: string }).code === "23505") {
-      const raced = await selectExisting();
-      if (raced) return raced;
-    }
-    throw new Error(insertError.message || "Could not start the chat");
-  }
-  const conversation = toConversation(created as ConversationRow);
-  const { error: participantError } = await db.from("chat_participants").upsert(
-    [
-      { conversation_id: conversation.id, user_id: me, role: "member" },
-      { conversation_id: conversation.id, user_id: otherUserId, role: "member" },
-    ],
-    { onConflict: "conversation_id,user_id", ignoreDuplicates: true },
-  );
-  throwIfError(participantError, "Could not start the chat");
-  return conversation;
+  const { data, error } = await db.rpc("create_chat_conversation", {
+    _kind: "direct",
+    _title: null,
+    _user_ids: [otherUserId],
+  });
+  throwIfError(error, "Could not start the chat");
+  const row = (Array.isArray(data) ? data[0] : data) as ConversationRow | null | undefined;
+  if (!row) throw new Error("Could not start the chat");
+  return toConversation(row);
 }
 
 /** Create a group chat titled `title` with `memberIds` (plus me as admin). */
@@ -403,22 +540,15 @@ export async function createGroupConversation(
   if (!cleanTitle) throw new Error("Give the group a name");
   const others = [...new Set(memberIds.filter((id) => id && id !== me))];
   if (others.length === 0) throw new Error("Add at least one other person to the group");
-
-  const { data, error } = await db
-    .from("chat_conversations")
-    .insert({ kind: "group", title: cleanTitle, created_by: me })
-    .select("*")
-    .single();
+  const { data, error } = await db.rpc("create_chat_conversation", {
+    _kind: "group",
+    _title: cleanTitle,
+    _user_ids: others,
+  });
   throwIfError(error, "Could not create the group");
-  const conversation = toConversation(data as ConversationRow);
-  const { error: participantError } = await db
-    .from("chat_participants")
-    .insert([
-      { conversation_id: conversation.id, user_id: me, role: "admin" },
-      ...others.map((user_id) => ({ conversation_id: conversation.id, user_id, role: "member" })),
-    ]);
-  throwIfError(participantError, "Could not add members to the group");
-  return conversation;
+  const row = (Array.isArray(data) ? data[0] : data) as ConversationRow | null | undefined;
+  if (!row) throw new Error("Could not create the group");
+  return toConversation(row);
 }
 
 /**
@@ -666,4 +796,216 @@ export async function leaveGroup(conversationId: string): Promise<void> {
     .eq("conversation_id", conversationId)
     .eq("user_id", me);
   throwIfError(error, "Could not leave the group");
+}
+
+// ------------------------------------------------------- v2: deliveries
+/**
+ * Delivery rows for the given messages, as message id -> the user ids
+ * who received them. RLS limits the rows to conversations I
+ * participate in, so passing ids from my open chat is all it takes.
+ */
+export async function fetchDeliveries(messageIds: string[]): Promise<Map<string, Set<string>>> {
+  const ids = [...new Set(messageIds.filter(Boolean))];
+  const out = new Map<string, Set<string>>();
+  if (ids.length === 0) return out;
+  const { data, error } = await db
+    .from("chat_message_deliveries")
+    .select("message_id, user_id")
+    .in("message_id", ids);
+  throwIfError(error, "Could not load delivery status");
+  for (const row of (data ?? []) as Pick<ChatDelivery, "message_id" | "user_id">[]) {
+    const set = out.get(row.message_id) ?? new Set<string>();
+    set.add(row.user_id);
+    out.set(row.message_id, set);
+  }
+  return out;
+}
+
+/**
+ * Mark messages delivered by me. Best-effort by design: a delivery
+ * row is a tick hint, never load-bearing, so callers fire-and-forget
+ * this and swallow failures. Idempotent (upsert on the PK).
+ */
+export async function markMessagesDelivered(messageIds: string[]): Promise<void> {
+  const me = await requireMyId();
+  const ids = [...new Set(messageIds.filter(Boolean))];
+  if (ids.length === 0) return;
+  const { error } = await db.from("chat_message_deliveries").upsert(
+    ids.map((message_id) => ({ message_id, user_id: me })),
+    {
+      onConflict: "message_id,user_id",
+      ignoreDuplicates: true,
+    },
+  );
+  throwIfError(error, "Could not mark messages delivered");
+}
+
+// -------------------------------------------------------- v2: presence
+/** Last-seen rows for the given users (RLS: only people I share a chat with). */
+export async function fetchPresence(userIds: string[]): Promise<Map<string, ChatPresence>> {
+  const ids = [...new Set(userIds.filter(Boolean))];
+  const out = new Map<string, ChatPresence>();
+  if (ids.length === 0) return out;
+  const { data, error } = await db
+    .from("chat_presence")
+    .select("user_id, last_seen_at")
+    .in("user_id", ids);
+  throwIfError(error, "Could not load presence");
+  for (const row of (data ?? []) as ChatPresence[]) {
+    out.set(row.user_id, { user_id: row.user_id, last_seen_at: row.last_seen_at ?? null });
+  }
+  return out;
+}
+
+/**
+ * Heartbeat: stamp my own last_seen_at = now. Called when the app /
+ * Messenger opens and every minute while the Messenger is open.
+ * A failure is swallowed by callers — presence must never break chat.
+ */
+export async function touchPresence(): Promise<void> {
+  const me = await requireMyId();
+  const { error } = await db
+    .from("chat_presence")
+    .upsert({ user_id: me, last_seen_at: new Date().toISOString() }, { onConflict: "user_id" });
+  throwIfError(error, "Could not update presence");
+}
+
+// ------------------------------------------------------------ v2: mute
+/**
+ * Mute or unmute a conversation for me only. Muted chats keep
+ * delivering messages; only the badge counts ignore them (see
+ * totalUnread). The update policy allows only my own row.
+ */
+export async function setConversationMuted(conversationId: string, muted: boolean): Promise<void> {
+  const me = await requireMyId();
+  if (!conversationId) throw new Error("Choose a chat first");
+  const { error } = await db
+    .from("chat_participants")
+    .update({ muted })
+    .eq("conversation_id", conversationId)
+    .eq("user_id", me);
+  throwIfError(error, "Could not change the mute setting");
+}
+
+// ------------------------------------------------------------ v2: edit
+/**
+ * Edit my own TEXT message: new body + edited_at stamp, which the UI
+ * shows as an "edited" marker. The messages-update policy (sender
+ * only) already permits exactly this — no widening. Voice, image
+ * and file messages cannot be edited in v1 (delete them instead).
+ */
+export async function editMessage(messageId: string, body: string): Promise<ChatMessage> {
+  const me = await requireMyId();
+  if (!messageId) throw new Error("Choose a message first");
+  const text = body.trim();
+  if (!text) throw new Error("Write a message first");
+  if (text.length > CHAT_MAX_TEXT_LENGTH) {
+    throw new Error(`Message is too long — keep it under ${CHAT_MAX_TEXT_LENGTH} characters`);
+  }
+  const { data, error } = await db
+    .from("chat_messages")
+    .update({ body: text, edited_at: new Date().toISOString() })
+    .eq("id", messageId)
+    .eq("sender_id", me)
+    .select("*")
+    .maybeSingle();
+  throwIfError(error, "Could not edit the message");
+  if (!data) throw new Error("Message not found, or it is not yours to edit");
+  return toMessage(data as MessageRow);
+}
+
+// ----------------------------------------------------------- v2: media
+/**
+ * Send an image or file message: upload to the private 'chat-media'
+ * bucket at `<conversationId>/<uuid>.<ext>`, then insert the message
+ * row (kind image when the file is an image, else file). If the bucket
+ * does not exist yet the upload fails and NO message row is inserted
+ * — same contract as voice (see uploadVoice).
+ */
+export async function uploadMedia(conversationId: string, file: File): Promise<ChatMessage> {
+  const me = await requireMyId();
+  if (!conversationId) throw new Error("Choose a chat first");
+  if (!file || file.size === 0) throw new Error("Choose a file first");
+  if (file.size > CHAT_MAX_FILE_BYTES) {
+    throw new Error(`File is too big — keep it under ${formatFileSize(CHAT_MAX_FILE_BYTES)}`);
+  }
+  const isImage = file.type.startsWith("image/");
+  const ext = file.name.includes(".")
+    ? file.name
+        .split(".")
+        .pop()!
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "")
+    : "";
+  const path = `${conversationId}/${randomId()}${ext ? `.${ext}` : ""}`;
+  const { error: uploadError } = await supabase.storage.from(CHAT_MEDIA_BUCKET).upload(path, file, {
+    ...(file.type ? { contentType: file.type } : {}),
+    upsert: false,
+  });
+  if (uploadError) {
+    const message = uploadError.message ?? "";
+    if (/bucket|not found|404/i.test(message)) {
+      throw new Error(
+        "Media storage is not set up yet — ask an admin to create the chat-media bucket",
+      );
+    }
+    throw new Error(message || "Could not upload the file");
+  }
+  const { data, error } = await db
+    .from("chat_messages")
+    .insert({
+      conversation_id: conversationId,
+      sender_id: me,
+      kind: isImage ? "image" : "file",
+      body: "",
+      file_url: path,
+      file_name: file.name,
+      file_size: file.size,
+    })
+    .select("*")
+    .single();
+  throwIfError(error, "File uploaded but the message could not be saved");
+  return toMessage(data as MessageRow);
+}
+
+/**
+ * Upload a group photo (group admins only — enforced by the
+ * conversations-update RLS policy) and store its path as the
+ * conversation's avatar_url. Old photos are left in the bucket;
+ * only the latest path is shown.
+ */
+export async function uploadGroupAvatar(conversationId: string, file: File): Promise<string> {
+  await requireMyId();
+  if (!conversationId) throw new Error("Choose a chat first");
+  if (!file || !file.type.startsWith("image/")) throw new Error("Choose a photo");
+  if (file.size > CHAT_MAX_FILE_BYTES) {
+    throw new Error(`Photo is too big — keep it under ${formatFileSize(CHAT_MAX_FILE_BYTES)}`);
+  }
+  const ext = file.name.includes(".")
+    ? file.name
+        .split(".")
+        .pop()!
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "")
+    : "";
+  const path = `${conversationId}/avatar/${randomId()}${ext ? `.${ext}` : ""}`;
+  const { error: uploadError } = await supabase.storage.from(CHAT_MEDIA_BUCKET).upload(path, file, {
+    ...(file.type ? { contentType: file.type } : {}),
+    upsert: false,
+  });
+  if (uploadError) {
+    const message = uploadError.message ?? "";
+    if (/bucket|not found|404/i.test(message)) {
+      throw new Error(
+        "Media storage is not set up yet — ask an admin to create the chat-media bucket",
+      );
+    }
+    throw new Error(message || "Could not upload the photo");
+  }
+  const { error } = await db
+    .from("chat_conversations")
+    .update({ avatar_url: path })
+    .eq("id", conversationId);
+  throwIfError(error, "Could not save the group photo");
+  return path;
 }
