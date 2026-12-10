@@ -196,6 +196,7 @@ export function Messenger() {
             conversation={selected}
             myId={myId}
             myName={myName}
+            isSuperAdmin={!!me && me.roles.includes("super_admin")}
             usersById={usersById}
             onlineUserIds={onlineUserIds}
             onBack={() => setSelectedId(null)}

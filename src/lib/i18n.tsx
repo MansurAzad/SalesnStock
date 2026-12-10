@@ -863,6 +863,11 @@ const dict: Record<string, string> = {
   "Group photo": "গ্রুপের ছবি",
   "Group photo updated": "গ্রুপের ছবি আপডেট হয়েছে",
   "Could not upload the group photo": "গ্রুপের ছবি আপলোড করা যায়নি",
+  // Chat deletion v3
+  "Clear chat history": "চ্যাটের হিস্টোরি মুছুন",
+  "Clear all messages in this chat for everyone? This cannot be undone.":
+    "এই চ্যাটের সব মেসেজ সবার জন্য মুছে ফেলবেন? এটি ফেরানো যাবে না।",
+  "Could not clear the chat history": "চ্যাটের হিস্টোরি মোছা যায়নি",
 };
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (s: string) => string }>({
