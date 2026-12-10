@@ -71,6 +71,7 @@ export function MonthlyDeck({
   onBack,
   embedded = false,
   slideSwipeEnabled = true,
+  refreshToken = 0,
 }: {
   branch: BossBranch;
   month: string;
@@ -83,6 +84,12 @@ export function MonthlyDeck({
    */
   slideSwipeEnabled?: boolean;
   embedded?: boolean;
+  /**
+   * Full-CRUD Phase 7 (plan §5.2.4): bumped by useBossRealtime whenever
+   * a money row changes anywhere. The deck re-fetches silently on it
+   * (no loading spinner) — the initial load (token 0) is not silent.
+   */
+  refreshToken?: number;
 }) {
   const { t, lang } = useT();
   const [data, setData] = useState<MonthlyBranchData | null>(null);
@@ -92,31 +99,34 @@ export function MonthlyDeck({
   const [api, setApi] = useState<CarouselApi | undefined>(undefined);
   const [slide, setSlide] = useState(0);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setPrev(null);
-    try {
-      // Previous-month totals load in parallel with the month data.
-      // The comparison must never fail the deck: a failed totals
-      // fetch hides the comparison card, the month's figures still
-      // render.
-      const [monthData, prevTotals] = await Promise.all([
-        fetchMonthlyBranchData(branch.id, month),
-        fetchPeriodTotals(branch.id, previousMonth(month)).catch(() => null),
-      ]);
-      setData(monthData);
-      setPrev(prevTotals);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load this month.");
-    } finally {
-      setLoading(false);
-    }
-  }, [branch.id, month]);
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      if (!silent) setPrev(null);
+      try {
+        // Previous-month totals load in parallel with the month data.
+        // The comparison must never fail the deck: a failed totals
+        // fetch hides the comparison card, the month's figures still
+        // render.
+        const [monthData, prevTotals] = await Promise.all([
+          fetchMonthlyBranchData(branch.id, month),
+          fetchPeriodTotals(branch.id, previousMonth(month)).catch(() => null),
+        ]);
+        setData(monthData);
+        setPrev(prevTotals);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not load this month.");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [branch.id, month],
+  );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(refreshToken > 0);
+  }, [load, refreshToken]);
 
   useEffect(() => {
     if (!api) return;

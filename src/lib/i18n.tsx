@@ -877,6 +877,9 @@ const dict: Record<string, string> = {
   "Edit approved expense": "অনুমোদিত খরচ সম্পাদনা",
   "Delete expense": "খরচ মুছুন",
   "Delete day record": "দিনের রেকর্ড মুছুন",
+  // Full-CRUD Phase 7: audit-log diff view (audit.tsx). "Reason" is
+  // already in the dictionary above.
+  Deleted: "মুছে ফেলা হয়েছে",
   "Deposit updated": "জমা আপডেট হয়েছে",
   "Deposit deleted": "জমা মোছা হয়েছে",
   "Income entry updated": "আয়ের এন্ট্রি আপডেট হয়েছে",

@@ -10,16 +10,20 @@ import {
   isMoneyQueryKey,
 } from "@/lib/query-invalidation";
 import {
-  MONEY_DELETE_CHANNEL,
+  MONEY_REALTIME_CHANNEL,
+  REALTIME_MONEY_EVENTS,
   REALTIME_MONEY_TABLES,
   useMoneyRealtime,
 } from "@/lib/realtime-money";
 
 // H-1 (audit §6/§8): money lists must stop serving rows deleted on the
 // server. The three legs — (a) 24h cache bound, (b) delete invalidation,
-// (c) Realtime DELETE subscriptions — are unit-tested here. Live behaviour
-// (a real server-side delete reaching the UI) cannot be tested without a
-// live Supabase project; see the fix-round report for the live checklist.
+// (c) Realtime subscriptions — are unit-tested here. Phase 7 extended
+// leg (c) from DELETE-only on 9 tables to INSERT/UPDATE/DELETE on all
+// 20 money tables (plan §5.2.2); the assertions below pin the full
+// coverage. Live behaviour (a real server-side change reaching the UI)
+// cannot be tested without a live Supabase project; see the fix-round
+// report for the live checklist.
 
 // ---------------------------------------------------------------------------
 // (a) Cache bound
@@ -236,7 +240,7 @@ describe("invalidateQueryRoots", () => {
 });
 
 // ---------------------------------------------------------------------------
-// (c) Realtime DELETE subscriptions
+// (c) Realtime INSERT/UPDATE/DELETE subscriptions (Phase 7: all 20 tables)
 // ---------------------------------------------------------------------------
 
 const { channelMock, supabaseMock } = vi.hoisted(() => {
@@ -265,18 +269,22 @@ describe("useMoneyRealtime", () => {
     vi.clearAllMocks();
   });
 
-  it("subscribes one DELETE listener per money table on a single channel", () => {
+  it("subscribes one INSERT/UPDATE/DELETE listener per money table on a single channel", () => {
     const qc = new QueryClient();
     const { unmount } = renderHook(() => useMoneyRealtime(qc));
-    expect(supabaseMock.channel).toHaveBeenCalledWith(MONEY_DELETE_CHANNEL);
+    expect(supabaseMock.channel).toHaveBeenCalledWith(MONEY_REALTIME_CHANNEL);
     expect(supabaseMock.channel).toHaveBeenCalledTimes(1);
-    expect(channelMock.on).toHaveBeenCalledTimes(REALTIME_MONEY_TABLES.length);
+    expect(channelMock.on).toHaveBeenCalledTimes(
+      REALTIME_MONEY_TABLES.length * REALTIME_MONEY_EVENTS.length,
+    );
     for (const table of REALTIME_MONEY_TABLES) {
-      expect(channelMock.on).toHaveBeenCalledWith(
-        "postgres_changes",
-        { event: "DELETE", schema: "public", table },
-        expect.any(Function),
-      );
+      for (const event of REALTIME_MONEY_EVENTS) {
+        expect(channelMock.on).toHaveBeenCalledWith(
+          "postgres_changes",
+          { event, schema: "public", table },
+          expect.any(Function),
+        );
+      }
     }
     expect(channelMock.subscribe).toHaveBeenCalledTimes(1);
     unmount();
@@ -287,7 +295,9 @@ describe("useMoneyRealtime", () => {
     const qc = seededClient();
     renderHook(() => useMoneyRealtime(qc));
     const salesDelete = channelMock.on.mock.calls.find(
-      (call) => (call[1] as { table?: string }).table === "sales",
+      (call) =>
+        (call[1] as { table?: string }).table === "sales" &&
+        (call[1] as { event?: string }).event === "DELETE",
     );
     expect(salesDelete).toBeDefined();
     const cb = salesDelete?.[2] as () => void;

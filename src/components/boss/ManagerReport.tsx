@@ -169,35 +169,51 @@ function ManagerDuesCard({
 // Daily view
 // ---------------------------------------------------------------------------
 
-export function ManagerDailyView({ branch, date }: { branch: BossBranchRef; date: string }) {
+export function ManagerDailyView({
+  branch,
+  date,
+  refreshToken = 0,
+}: {
+  branch: BossBranchRef;
+  date: string;
+  /**
+   * Full-CRUD Phase 7 (plan §5.2.4): bumped by useBossRealtime whenever
+   * a money row changes anywhere. The view re-fetches silently on it
+   * (no loading spinner) — the initial load (token 0) is not silent.
+   */
+  refreshToken?: number;
+}) {
   const { t, lang } = useT();
   const [data, setData] = useState<ManagerDailyData | null>(null);
   const [yesterday, setYesterday] = useState<ManagerDailyData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [today, prev] = await Promise.all([
-        fetchManagerDailyBranch(branch.id, date),
-        fetchManagerDailyBranch(branch.id, previousDay(date)),
-      ]);
-      setData(today);
-      setYesterday(prev);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setData(null);
-      setYesterday(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [branch.id, date]);
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const [today, prev] = await Promise.all([
+          fetchManagerDailyBranch(branch.id, date),
+          fetchManagerDailyBranch(branch.id, previousDay(date)),
+        ]);
+        setData(today);
+        setYesterday(prev);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setData(null);
+        setYesterday(null);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [branch.id, date],
+  );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(refreshToken > 0);
+  }, [load, refreshToken]);
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 py-4 xl:max-w-4xl">
@@ -303,9 +319,16 @@ export function ManagerDailyView({ branch, date }: { branch: BossBranchRef; date
 export function ManagerMonthlyView({
   branch,
   month,
+  refreshToken = 0,
 }: {
   branch: BossBranchRef;
   month: MonthString;
+  /**
+   * Full-CRUD Phase 7 (plan §5.2.4): bumped by useBossRealtime whenever
+   * a money row changes anywhere. The view re-fetches silently on it
+   * (no loading spinner) — the initial load (token 0) is not silent.
+   */
+  refreshToken?: number;
 }) {
   const { t, lang } = useT();
   const [data, setData] = useState<ManagerMonthlyData | null>(null);
@@ -313,28 +336,31 @@ export function ManagerMonthlyView({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [current, prev] = await Promise.all([
-        fetchManagerMonthlyBranchData(branch.id, month),
-        fetchManagerMonthlyBranchData(branch.id, previousMonth(month)),
-      ]);
-      setData(current);
-      setLastMonth(prev);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setData(null);
-      setLastMonth(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [branch.id, month]);
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const [current, prev] = await Promise.all([
+          fetchManagerMonthlyBranchData(branch.id, month),
+          fetchManagerMonthlyBranchData(branch.id, previousMonth(month)),
+        ]);
+        setData(current);
+        setLastMonth(prev);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setData(null);
+        setLastMonth(null);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [branch.id, month],
+  );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(refreshToken > 0);
+  }, [load, refreshToken]);
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 py-4 xl:max-w-4xl">

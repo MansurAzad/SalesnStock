@@ -30,6 +30,8 @@ import { fetchAllPages } from "@/lib/paginated-query";
 import { downloadCsv } from "@/lib/csv";
 import { localDate, localDayEndIso, localDayStartIso } from "@/lib/date";
 import { useMe } from "@/lib/erp";
+import { diffAuditDetails, formatAuditValue, humanizeAuditField } from "@/lib/audit-diff";
+import { useT } from "@/lib/i18n";
 import { HqOnly } from "@/components/HqOnly";
 
 /** Rows rendered in the table; the CSV export always contains every filtered row. */
@@ -64,7 +66,79 @@ export const Route = createFileRoute("/_authenticated/audit")({
 const detailsText = (details: unknown) =>
   details === null || details === undefined ? "" : JSON.stringify(details);
 
+/**
+ * Full-CRUD Phase 7: old → new diff view for the audit_crud_edit rows
+ * (plan §6 Phase 7). Changed fields only — unchanged fields are omitted
+ * — the old value struck through, the new value after an arrow. A hard
+ * delete (new null) shows every old field as removed; a tombstone
+ * (new.deleted) shows the "Deleted" badge and the fields the tombstone
+ * dropped. The operator's reason is shown underneath. Rows without an
+ * old/new pair (pre-CRUD audit rows) keep the raw JSON rendering.
+ */
+function AuditDetails({ details, t }: { details: unknown; t: (key: string) => string }) {
+  const diff = diffAuditDetails(details);
+  if (!diff.isCrud) {
+    return (
+      <span className="break-all font-mono text-[11px] text-muted-foreground">
+        {detailsText(details)}
+      </span>
+    );
+  }
+  if (diff.rows.length === 0) {
+    return (
+      <span className="break-all font-mono text-[11px] text-muted-foreground">
+        {detailsText(details)}
+      </span>
+    );
+  }
+  return (
+    <div className="min-w-0 space-y-1">
+      {diff.deleted && (
+        <Badge variant="destructive" className="text-[11px]">
+          {t("Deleted")}
+        </Badge>
+      )}
+      <ul className="space-y-0.5">
+        {diff.rows.map((row) => (
+          <li key={row.key} className="flex flex-wrap items-baseline gap-x-1 font-mono text-[11px]">
+            <span className="font-semibold text-foreground">{humanizeAuditField(row.key)}:</span>
+            {row.status === "added" ? (
+              <>
+                <span className="text-muted-foreground">—</span>
+                <span aria-hidden="true">→</span>
+                <span className="break-all text-foreground">{formatAuditValue(row.newValue)}</span>
+              </>
+            ) : row.status === "removed" ? (
+              <>
+                <span className="break-all text-destructive line-through">
+                  {formatAuditValue(row.oldValue)}
+                </span>
+                <span aria-hidden="true">→</span>
+                <span className="text-muted-foreground">—</span>
+              </>
+            ) : (
+              <>
+                <span className="break-all text-destructive line-through">
+                  {formatAuditValue(row.oldValue)}
+                </span>
+                <span aria-hidden="true">→</span>
+                <span className="break-all text-foreground">{formatAuditValue(row.newValue)}</span>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {diff.reason && (
+        <p className="text-[11px] text-muted-foreground">
+          <span className="font-semibold text-foreground">{t("Reason")}:</span> {diff.reason}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Audit() {
+  const { t } = useT();
   const urlSearch = Route.useSearch();
   const navigate = useNavigate();
   const { data: me } = useMe();
@@ -356,8 +430,8 @@ function Audit() {
                   </TableCell>
                   <TableCell>{r.who}</TableCell>
                   <TableCell className="font-mono text-xs">{r.action}</TableCell>
-                  <TableCell className="max-w-xl break-all font-mono text-[11px] text-muted-foreground">
-                    {detailsText(r.details)}
+                  <TableCell className="max-w-xl">
+                    <AuditDetails details={r.details} t={t} />
                   </TableCell>
                 </TableRow>
               ))}

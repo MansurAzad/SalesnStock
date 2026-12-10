@@ -87,6 +87,7 @@ export function YearlyDeck({
   onBack,
   embedded = false,
   slideSwipeEnabled = true,
+  refreshToken = 0,
 }: {
   branch: BossBranch;
   year: string;
@@ -99,6 +100,12 @@ export function YearlyDeck({
    */
   slideSwipeEnabled?: boolean;
   embedded?: boolean;
+  /**
+   * Full-CRUD Phase 7 (plan §5.2.4): bumped by useBossRealtime whenever
+   * a money row changes anywhere. The deck re-fetches silently on it
+   * (no loading spinner) — the initial load (token 0) is not silent.
+   */
+  refreshToken?: number;
 }) {
   const { t, lang } = useT();
   const [data, setData] = useState<YearlyBranchData | null>(null);
@@ -108,31 +115,34 @@ export function YearlyDeck({
   const [api, setApi] = useState<CarouselApi | undefined>(undefined);
   const [slide, setSlide] = useState(0);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setPrev(null);
-    try {
-      // Previous-year totals load in parallel with the year data.
-      // The comparison must never fail the deck: a failed totals
-      // fetch hides the comparison card, the year's figures still
-      // render.
-      const [yearData, prevTotals] = await Promise.all([
-        fetchYearlyBranchData(branch.id, year),
-        fetchYearTotals(branch.id, String(Number(year) - 1)).catch(() => null),
-      ]);
-      setData(yearData);
-      setPrev(prevTotals);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load this year.");
-    } finally {
-      setLoading(false);
-    }
-  }, [branch.id, year]);
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      if (!silent) setPrev(null);
+      try {
+        // Previous-year totals load in parallel with the year data.
+        // The comparison must never fail the deck: a failed totals
+        // fetch hides the comparison card, the year's figures still
+        // render.
+        const [yearData, prevTotals] = await Promise.all([
+          fetchYearlyBranchData(branch.id, year),
+          fetchYearTotals(branch.id, String(Number(year) - 1)).catch(() => null),
+        ]);
+        setData(yearData);
+        setPrev(prevTotals);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not load this year.");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [branch.id, year],
+  );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(refreshToken > 0);
+  }, [load, refreshToken]);
 
   useEffect(() => {
     if (!api) return;
