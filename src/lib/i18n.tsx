@@ -851,6 +851,7 @@ const dict: Record<string, string> = {
   Muted: "নীরব",
   "unread messages": "অপঠিত মেসেজ",
   "Voice message": "ভয়েস মেসেজ",
+  "Audio call": "অডিও কল",
   "Record voice message": "ভয়েস মেসেজ রেকর্ড করুন",
   "Stop recording": "রেকর্ড বন্ধ করুন",
   "Cancel recording": "রেকর্ড বাতিল করুন",
@@ -908,6 +909,8 @@ const dict: Record<string, string> = {
   "Notifications are allowed but this phone is not saved yet — tap Turn on to finish":
     "নোটিফিকেশনের অনুমতি আছে, কিন্তু এই ফোন এখনো সেভ হয়নি — শেষ করতে চালু করুন চাপুন",
   "Last error": "শেষ ত্রুটি",
+  "This browser is saved for another account — tap Turn on again and notifications will move to this account":
+    "এই ব্রাউজারটি অন্য অ্যাকাউন্টের জন্য সেভ করা আছে — আবার চালু করুন চাপলেই নোটিফিকেশন এই অ্যাকাউন্টে চলে আসবে",
   "No unread messages": "কোনো অপঠিত মেসেজ নেই",
   Photo: "ছবি",
   File: "ফাইল",

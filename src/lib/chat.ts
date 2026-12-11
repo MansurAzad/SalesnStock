@@ -35,7 +35,8 @@ export const CHAT_MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const ONLINE_FRESH_MS = 2 * 60 * 1000;
 
 export type ChatKind = "direct" | "group";
-export type ChatMessageKind = "text" | "voice" | "image" | "file";
+/** 'call' rows are call-log entries written by the call RPCs (0082). */
+export type ChatMessageKind = "text" | "voice" | "image" | "file" | "call";
 export type ChatParticipantRole = "member" | "admin";
 
 /** Delivered tick state for one of my messages (v2 feature 1). */
@@ -180,6 +181,7 @@ export function messagePreview(
   if (msg.kind === "voice") return `Voice message • ${formatVoiceSeconds(msg.voice_seconds)}`;
   if (msg.kind === "image") return "Photo";
   if (msg.kind === "file") return msg.file_name ? msg.file_name : "File";
+  if (msg.kind === "call") return msg.body;
   const text = (msg.body ?? "").trim();
   if (!text) return "";
   return text.length > 80 ? `${text.slice(0, 80).trimEnd()}…` : text;
@@ -196,6 +198,7 @@ export function listPreview(msg: ChatMessage, t: (s: string) => string): string 
     return `${t("Voice message")} • ${formatVoiceSeconds(msg.voice_seconds)}`;
   if (msg.kind === "image") return t("Photo");
   if (msg.kind === "file") return msg.file_name ?? t("File");
+  if (msg.kind === "call") return msg.body;
   return messagePreview(msg);
 }
 
@@ -587,6 +590,8 @@ export async function fetchConversations(): Promise<ChatConversation[]> {
     .select("conversation_id, sender_id, created_at, deleted_at")
     .in("conversation_id", ids)
     .neq("sender_id", me)
+    // Call-log rows never count as unread (the ring already alerted).
+    .neq("kind", "call")
     .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(1000);

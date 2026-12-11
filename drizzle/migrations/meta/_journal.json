@@ -575,6 +575,20 @@
       "when": 1797010763956,
       "tag": "0081_push_subscriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797016920610,
+      "tag": "0082_chat_calls",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1797017689347,
+      "tag": "0083_save_push_subscription_rpc",
+      "breakpoints": true
     }
   ]
 }

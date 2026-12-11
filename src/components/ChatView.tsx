@@ -7,6 +7,7 @@ import {
   MoreHorizontal,
   MoreVertical,
   Pencil,
+  Phone,
   Reply,
   Trash2,
   Volume2,
@@ -40,6 +41,7 @@ import {
   useTypingBroadcast,
 } from "@/lib/realtime-chat";
 import { useT } from "@/lib/i18n";
+import { startChatCall } from "@/lib/messenger";
 import { ChatComposer, type ReplyTarget } from "./ChatComposer";
 import { VoiceBubble } from "./VoiceBubble";
 import { MediaBubble } from "./MediaBubble";
@@ -148,7 +150,9 @@ export function ChatView({
   // the chat, and the tick is only a hint.
   const markDelivered = useCallback(
     (rows: readonly ChatMessage[]) => {
-      const ids = rows.filter((m) => m.sender_id !== myId && !m.deleted_at).map((m) => m.id);
+      const ids = rows
+        .filter((m) => m.sender_id !== myId && !m.deleted_at && m.kind !== "call")
+        .map((m) => m.id);
       if (ids.length === 0) return;
       void markMessagesDelivered(ids).catch(() => {});
     },
@@ -385,6 +389,7 @@ export function ChatView({
     if (msg.kind === "voice") return t("Voice message");
     if (msg.kind === "image") return t("Photo");
     if (msg.kind === "file") return msg.file_name ?? t("File");
+    if (msg.kind === "call") return msg.body;
     const text = msg.body.trim();
     return text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text;
   };
@@ -431,6 +436,17 @@ export function ChatView({
           <div className="truncate text-sm font-semibold">{title}</div>
           <div className="truncate text-xs text-muted-foreground">{headerStatus}</div>
         </div>
+        {!isGroup && otherId && (
+          <button
+            type="button"
+            onClick={() => startChatCall(conversation.id, title)}
+            aria-label={t("Audio call")}
+            title={t("Audio call")}
+            className="rounded-full bg-emerald-600 p-2.5 text-white shadow-sm transition-transform hover:bg-emerald-500 active:scale-95"
+          >
+            <Phone className="h-5 w-5" />
+          </button>
+        )}
         {!isGroup && (
           <span className="relative">
             <button
@@ -581,6 +597,21 @@ export function ChatView({
             )}
             <ul className="space-y-2">
               {messages.map((msg) => {
+                if (msg.kind === "call" && !msg.deleted_at) {
+                  // Call-log entry (migration 0082): centered pill,
+                  // no bubble, ticks or actions — it is a record,
+                  // not a message someone sent.
+                  return (
+                    <li key={msg.id} className="flex justify-center">
+                      <span className="rounded-full bg-accent px-3 py-1 text-xs font-semibold text-accent-foreground">
+                        {msg.body}
+                        <span className="ml-2 font-normal opacity-70">
+                          {formatChatTime(msg.created_at, lang)}
+                        </span>
+                      </span>
+                    </li>
+                  );
+                }
                 const mine = msg.sender_id === myId;
                 const senderName =
                   usersById.get(msg.sender_id)?.name ?? (mine ? myName : t("Unknown"));

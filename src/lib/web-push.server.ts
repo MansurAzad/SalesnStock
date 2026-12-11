@@ -80,13 +80,20 @@ export function normalizeVapidSubject(raw: string): string {
 export type PushSendResult =
   { ok: true; status: number } | { ok: false; status: number; gone: boolean; error?: string };
 
+export interface PushSendOptions {
+  /** Seconds the push service may hold the message (calls: ~45). */
+  ttlSeconds?: number;
+  urgency?: "very-low" | "low" | "normal" | "high";
+}
+
 type Sender = (
   subscription: PushSubscriptionKeys,
   payload: string,
   vapid: VapidConfig,
+  options?: PushSendOptions,
 ) => Promise<{ statusCode: number }>;
 
-const defaultSender: Sender = async (subscription, payload, vapid) => {
+const defaultSender: Sender = async (subscription, payload, vapid, options) => {
   const res = await sendNotification(
     {
       endpoint: subscription.endpoint,
@@ -94,8 +101,8 @@ const defaultSender: Sender = async (subscription, payload, vapid) => {
     },
     payload,
     {
-      TTL: 86400,
-      urgency: "high",
+      TTL: options?.ttlSeconds ?? 86400,
+      urgency: options?.urgency ?? "high",
       vapidDetails: {
         subject: vapid.subject,
         publicKey: vapid.publicKey,
@@ -116,11 +123,12 @@ export async function sendWebPush(
   payload: string,
   vapid: VapidConfig,
   sender: Sender = defaultSender,
+  options?: PushSendOptions,
 ): Promise<PushSendResult> {
   const problem = vapidProblem(vapid);
   if (problem) return { ok: false, status: 0, gone: false, error: problem };
   try {
-    const res = await sender(subscription, payload, vapid);
+    const res = await sender(subscription, payload, vapid, options);
     return { ok: true, status: res.statusCode };
   } catch (e) {
     const err = e as { statusCode?: number; body?: string; message?: string };

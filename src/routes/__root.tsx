@@ -19,7 +19,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 import { registerOfflineShell } from "@/lib/sw-register";
 import { parseOpenChatMessage, queueOpenChat } from "@/lib/open-chat";
-import { openMessenger } from "@/lib/messenger";
+import { parseOpenCallMessage, queueOpenCall } from "@/lib/open-call";
+import { OPEN_CALL_EVENT, openMessenger } from "@/lib/messenger";
 import { installChunkErrorReload, reloadOnceForChunkError } from "@/lib/chunk-error";
 import { dropStaleMoneyQueries } from "@/lib/query-invalidation";
 import { useMoneyRealtime } from "@/lib/realtime-money";
@@ -197,6 +198,13 @@ function RootComponent() {
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
     const onSwMessage = (e: MessageEvent) => {
+      // Incoming-call push tap: queue + wake the call provider.
+      const callReq = parseOpenCallMessage(e.data);
+      if (callReq) {
+        queueOpenCall(callReq);
+        window.dispatchEvent(new CustomEvent(OPEN_CALL_EVENT));
+        return;
+      }
       const req = parseOpenChatMessage(e.data);
       if (!req) return;
       queueOpenChat(req);

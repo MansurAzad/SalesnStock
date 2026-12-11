@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { buildChatPushPayload, chatPushPreview } from "@/lib/push-content";
 import {
   applicationServerKeyMatches,
+  isMissingSavePushRpcError,
   pushBannerVisible,
+  pushErrorGuidanceKey,
   resolvePushUiState,
   shapePushTestResult,
   subscriptionToRow,
@@ -250,5 +252,28 @@ describe("push test result shaping", () => {
     expect(
       shapePushTestResult({ configured: false, missing: ["VAPID_PRIVATE_KEY"] }).missing,
     ).toEqual(["VAPID_PRIVATE_KEY"]);
+  });
+});
+
+describe("save_push_subscription RPC fallback + error guidance", () => {
+  it("detects the not-yet-applied RPC (PGRST202 / schema cache)", () => {
+    expect(isMissingSavePushRpcError({ code: "PGRST202", message: "x" })).toBe(true);
+    expect(
+      isMissingSavePushRpcError({
+        code: null,
+        message: "Could not find the function public.save_push_subscription in the schema cache",
+      }),
+    ).toBe(true);
+    expect(isMissingSavePushRpcError({ code: "42501", message: "Sign in required" })).toBe(false);
+    expect(isMissingSavePushRpcError({ message: "network error" })).toBe(false);
+  });
+
+  it("translates the shared-browser RLS error into plain guidance", () => {
+    expect(
+      pushErrorGuidanceKey(
+        'new row violates row-level security policy (USING expression) for table "push_subscriptions"',
+      ),
+    ).toContain("another account");
+    expect(pushErrorGuidanceKey("network error")).toBeNull();
   });
 });
