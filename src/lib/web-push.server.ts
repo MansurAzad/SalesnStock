@@ -1,21 +1,16 @@
 /**
- * Minimal Web Push sender (server-only) — RFC 8030 + RFC 8291
- * (aes128gcm payload encryption) + RFC 8292 (VAPID), implemented on
- * Node's built-in crypto so no extra dependency/lockfile change is
- * needed. Only ever imported from server routes.
+ * Web Push sender (server-only) using the proven `web-push` package
+ * (RFC 8030 + 8291 aes128gcm + 8292 VAPID). This replaced a
+ * hand-rolled implementation after the first real-phone test
+ * delivered nothing and failed silently — the library is the same
+ * code path most production PWAs use, and its errors carry the push
+ * service's HTTP status so failures are diagnosable.
  *
  * Keys: VAPID public key is the 65-byte uncompressed P-256 point,
  * base64url; the private key is the 32-byte scalar, base64url — the
  * exact format `npx web-push generate-vapid-keys` prints.
  */
-import {
-  createCipheriv,
-  createECDH,
-  createHmac,
-  createPrivateKey,
-  randomBytes,
-  sign as cryptoSign,
-} from "node:crypto";
+import { sendNotification } from "web-push";
 
 export interface PushSubscriptionKeys {
   endpoint: string;
@@ -37,141 +32,100 @@ export function bufferToBase64Url(buf: Buffer): string {
   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function hmac(key: Buffer, data: Buffer): Buffer {
-  return createHmac("sha256", key).update(data).digest();
+/** Strip whitespace and one pair of surrounding quotes (common Vercel paste mistake). */
+export function cleanEnvValue(value: string | undefined): string {
+  let v = (value ?? "").trim();
+  if (
+    v.length >= 2 &&
+    ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))
+  ) {
+    v = v.slice(1, -1).trim();
+  }
+  return v;
 }
 
 /**
- * Encrypt a push payload for one subscription (RFC 8291, single
- * record, aes128gcm). Returns the full request body:
- * salt(16) | record-size(4) | key-id-length(1) | sender public key(65)
- * | ciphertext.
+ * Validate VAPID config shape before sending so a swapped/truncated
+ * key is reported as a config error, not a mysterious push failure.
+ * Returns a plain problem description, or null when usable.
  */
-export function encryptPushPayload(
-  payload: Buffer,
-  subscription: Pick<PushSubscriptionKeys, "p256dh" | "auth">,
-  opts: { salt?: Buffer; senderKeys?: { privateKey: Buffer; publicKey: Buffer } } = {},
-): Buffer {
-  const uaPublic = base64UrlToBuffer(subscription.p256dh);
-  const authSecret = base64UrlToBuffer(subscription.auth);
-  if (uaPublic.length !== 65 || uaPublic[0] !== 0x04) {
-    throw new Error("Invalid p256dh key");
+export function vapidProblem(vapid: VapidConfig): string | null {
+  let publicKey: Buffer;
+  let privateKey: Buffer;
+  try {
+    publicKey = base64UrlToBuffer(vapid.publicKey);
+    privateKey = base64UrlToBuffer(vapid.privateKey);
+  } catch {
+    return "VAPID keys are not valid base64url";
   }
-  const ecdh = createECDH("prime256v1");
-  let asPublic: Buffer;
-  if (opts.senderKeys) {
-    ecdh.setPrivateKey(opts.senderKeys.privateKey);
-    asPublic = opts.senderKeys.publicKey;
-  } else {
-    asPublic = ecdh.generateKeys();
+  if (publicKey.length !== 65 || publicKey[0] !== 0x04) {
+    return "VAPID public key has the wrong shape (expected the long Public Key from generate-vapid-keys)";
   }
-  const sharedSecret = ecdh.computeSecret(uaPublic);
-
-  // RFC 8291 §3.3: combine ECDH secret with the auth secret.
-  const prkKey = hmac(authSecret, sharedSecret);
-  const keyInfo = Buffer.concat([
-    Buffer.from("WebPush: info", "utf8"),
-    Buffer.from([0]),
-    uaPublic,
-    asPublic,
-  ]);
-  const ikm = hmac(prkKey, Buffer.concat([keyInfo, Buffer.from([1])])).subarray(0, 32);
-
-  const salt = opts.salt ?? randomBytes(16);
-  const prk = hmac(salt, ikm);
-  const cek = hmac(
-    prk,
-    Buffer.concat([Buffer.from("Content-Encoding: aes128gcm", "utf8"), Buffer.from([0, 1])]),
-  ).subarray(0, 16);
-  const nonce = hmac(
-    prk,
-    Buffer.concat([Buffer.from("Content-Encoding: nonce", "utf8"), Buffer.from([0, 1])]),
-  ).subarray(0, 12);
-
-  // Single record: payload + 0x02 end-of-record delimiter (RFC 8188).
-  const plaintext = Buffer.concat([payload, Buffer.from([2])]);
-  const cipher = createCipheriv("aes-128-gcm", cek, nonce);
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
-
-  const header = Buffer.alloc(16 + 4 + 1);
-  salt.copy(header, 0);
-  header.writeUInt32BE(4096, 16);
-  header[20] = asPublic.length;
-  return Buffer.concat([header, asPublic, ciphertext]);
+  if (privateKey.length !== 32) {
+    return "VAPID private key has the wrong shape (expected the Private Key from generate-vapid-keys)";
+  }
+  if (!/^(mailto:|https:\/\/)/.test(vapid.subject)) {
+    return "VAPID subject must start with mailto: or https://";
+  }
+  return null;
 }
 
-/** VAPID Authorization header value for one push endpoint (RFC 8292). */
-export function vapidAuthorizationHeader(endpoint: string, vapid: VapidConfig): string {
-  const audience = new URL(endpoint).origin;
-  const header = bufferToBase64Url(Buffer.from(JSON.stringify({ typ: "JWT", alg: "ES256" })));
-  const claims = bufferToBase64Url(
-    Buffer.from(
-      JSON.stringify({
-        aud: audience,
-        exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60,
-        sub: vapid.subject,
-      }),
-    ),
-  );
-  const signingInput = `${header}.${claims}`;
-  const publicKey = base64UrlToBuffer(vapid.publicKey);
-  if (publicKey.length !== 65 || publicKey[0] !== 0x04) {
-    throw new Error("Invalid VAPID public key");
-  }
-  const key = createPrivateKey({
-    key: {
-      kty: "EC",
-      crv: "P-256",
-      d: vapid.privateKey,
-      x: bufferToBase64Url(publicKey.subarray(1, 33)),
-      y: bufferToBase64Url(publicKey.subarray(33, 65)),
-    },
-    format: "jwk",
-  });
-  const signature = cryptoSign("sha256", Buffer.from(signingInput), {
-    key,
-    dsaEncoding: "ieee-p1363",
-  });
-  return `vapid t=${signingInput}.${bufferToBase64Url(signature)}, k=${vapid.publicKey}`;
+/** Accept a bare email as subject by prefixing mailto:. */
+export function normalizeVapidSubject(raw: string): string {
+  const subject = cleanEnvValue(raw) || "mailto:admin@firoza.com";
+  if (/^[^\s@:]+@[^\s@]+$/.test(subject)) return `mailto:${subject}`;
+  return subject;
 }
 
 export type PushSendResult =
   { ok: true; status: number } | { ok: false; status: number; gone: boolean; error?: string };
 
+type Sender = (
+  subscription: PushSubscriptionKeys,
+  payload: string,
+  vapid: VapidConfig,
+) => Promise<{ statusCode: number }>;
+
+const defaultSender: Sender = async (subscription, payload, vapid) => {
+  const res = await sendNotification(
+    {
+      endpoint: subscription.endpoint,
+      keys: { p256dh: subscription.p256dh, auth: subscription.auth },
+    },
+    payload,
+    {
+      TTL: 86400,
+      urgency: "high",
+      vapidDetails: {
+        subject: vapid.subject,
+        publicKey: vapid.publicKey,
+        privateKey: vapid.privateKey,
+      },
+    },
+  );
+  return { statusCode: res.statusCode };
+};
+
 /**
  * Send one encrypted push. `gone` (404/410) means the subscription is
- * dead and the caller should delete the stored row. Never throws for
- * an HTTP error status; network failures come back as status 0.
+ * dead and the caller should delete the stored row. Never throws;
+ * failures carry the push service status (0 = network/config).
  */
 export async function sendWebPush(
   subscription: PushSubscriptionKeys,
   payload: string,
   vapid: VapidConfig,
-  fetchImpl: typeof fetch = fetch,
+  sender: Sender = defaultSender,
 ): Promise<PushSendResult> {
-  let body: Buffer;
-  let authorization: string;
+  const problem = vapidProblem(vapid);
+  if (problem) return { ok: false, status: 0, gone: false, error: problem };
   try {
-    body = encryptPushPayload(Buffer.from(payload, "utf8"), subscription);
-    authorization = vapidAuthorizationHeader(subscription.endpoint, vapid);
+    const res = await sender(subscription, payload, vapid);
+    return { ok: true, status: res.statusCode };
   } catch (e) {
-    return { ok: false, status: 0, gone: false, error: e instanceof Error ? e.message : "encrypt" };
-  }
-  try {
-    const res = await fetchImpl(subscription.endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: authorization,
-        "Content-Encoding": "aes128gcm",
-        "Content-Type": "application/octet-stream",
-        TTL: "86400",
-        Urgency: "high",
-      },
-      body: new Uint8Array(body),
-    });
-    if (res.ok) return { ok: true, status: res.status };
-    return { ok: false, status: res.status, gone: res.status === 404 || res.status === 410 };
-  } catch (e) {
-    return { ok: false, status: 0, gone: false, error: e instanceof Error ? e.message : "network" };
+    const err = e as { statusCode?: number; body?: string; message?: string };
+    const status = typeof err.statusCode === "number" ? err.statusCode : 0;
+    const detail = (err.body || err.message || "push send failed").slice(0, 300);
+    return { ok: false, status, gone: status === 404 || status === 410, error: detail };
   }
 }

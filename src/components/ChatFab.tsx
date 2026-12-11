@@ -62,7 +62,7 @@ export function ChatFab() {
       {unread > 0 && (
         <span
           aria-label={`${unread} ${t("unread messages")}`}
-          className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground md:h-6 md:min-w-6 md:px-1.5 md:text-xs"
+          className="absolute -top-1 right-0 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-none font-bold text-destructive-foreground ring-2 ring-background md:h-6 md:min-w-6 md:px-1.5 md:text-xs"
         >
           {unread > 99 ? "99+" : unread}
         </span>

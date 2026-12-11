@@ -1,25 +1,20 @@
-import {
-  createDecipheriv,
-  createECDH,
-  createHmac,
-  createPublicKey,
-  randomBytes,
-  verify,
-} from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { buildChatPushPayload, chatPushPreview } from "@/lib/push-content";
 import {
+  applicationServerKeyMatches,
   resolvePushUiState,
+  shapePushTestResult,
   subscriptionToRow,
   syncAppBadge,
   urlBase64ToUint8Array,
 } from "@/lib/push";
 import {
-  base64UrlToBuffer,
   bufferToBase64Url,
-  encryptPushPayload,
+  cleanEnvValue,
+  normalizeVapidSubject,
   sendWebPush,
-  vapidAuthorizationHeader,
+  vapidProblem,
 } from "@/lib/web-push.server";
 
 describe("chat push payload", () => {
@@ -133,128 +128,110 @@ describe("app badge sync", () => {
   });
 });
 
-function hmac(key: Buffer, data: Buffer): Buffer {
-  return createHmac("sha256", key).update(data).digest();
-}
+describe("vapid config validation", () => {
+  const keys = createECDH("prime256v1");
+  const publicKey = bufferToBase64Url(keys.generateKeys());
+  const privateKey = bufferToBase64Url(keys.getPrivateKey());
 
-/** Receiver-side decrypt (RFC 8291 inverse) to prove the sender math. */
-function decryptPushPayload(
-  body: Buffer,
-  receiverPrivate: Buffer,
-  receiverPublic: Buffer,
-  authSecret: Buffer,
-): string {
-  const salt = body.subarray(0, 16);
-  const idLength = body[20]!;
-  const asPublic = body.subarray(21, 21 + idLength);
-  const ciphertext = body.subarray(21 + idLength);
-  const ecdh = createECDH("prime256v1");
-  ecdh.setPrivateKey(receiverPrivate);
-  const shared = ecdh.computeSecret(asPublic);
-  const prkKey = hmac(authSecret, shared);
-  const keyInfo = Buffer.concat([
-    Buffer.from("WebPush: info"),
-    Buffer.from([0]),
-    receiverPublic,
-    asPublic,
-  ]);
-  const ikm = hmac(prkKey, Buffer.concat([keyInfo, Buffer.from([1])])).subarray(0, 32);
-  const prk = hmac(salt, ikm);
-  const cek = hmac(
-    prk,
-    Buffer.concat([Buffer.from("Content-Encoding: aes128gcm"), Buffer.from([0, 1])]),
-  ).subarray(0, 16);
-  const nonce = hmac(
-    prk,
-    Buffer.concat([Buffer.from("Content-Encoding: nonce"), Buffer.from([0, 1])]),
-  ).subarray(0, 12);
-  const decipher = createDecipheriv("aes-128-gcm", cek, nonce);
-  decipher.setAuthTag(ciphertext.subarray(ciphertext.length - 16));
-  const plaintext = Buffer.concat([
-    decipher.update(ciphertext.subarray(0, ciphertext.length - 16)),
-    decipher.final(),
-  ]);
-  // Strip the 0x02 delimiter and any zero padding after it.
-  let end = plaintext.length - 1;
-  while (end >= 0 && plaintext[end] === 0) end--;
-  expect(plaintext[end]).toBe(2);
-  return plaintext.subarray(0, end).toString("utf8");
-}
-
-describe("web push protocol", () => {
-  it("encrypts a payload the receiver can decrypt (aes128gcm)", () => {
-    const receiver = createECDH("prime256v1");
-    const receiverPublic = receiver.generateKeys();
-    const authSecret = randomBytes(16);
-    const payload = JSON.stringify({ title: "Rahim", body: "ভয়েস মেসেজ" });
-    const body = encryptPushPayload(Buffer.from(payload), {
-      p256dh: bufferToBase64Url(receiverPublic),
-      auth: bufferToBase64Url(authSecret),
-    });
-    expect(body.readUInt32BE(16)).toBe(4096);
-    expect(decryptPushPayload(body, receiver.getPrivateKey(), receiverPublic, authSecret)).toBe(
-      payload,
-    );
+  it("accepts a generated key pair", () => {
+    expect(vapidProblem({ publicKey, privateKey, subject: "mailto:admin@example.com" })).toBeNull();
   });
 
-  it("builds a verifiable VAPID authorization header", () => {
+  it("catches swapped/truncated keys and bad subjects", () => {
+    expect(
+      vapidProblem({ publicKey: privateKey, privateKey, subject: "mailto:a@b.com" }),
+    ).toContain("public key");
+    expect(vapidProblem({ publicKey, privateKey: publicKey, subject: "mailto:a@b.com" })).toContain(
+      "private key",
+    );
+    expect(vapidProblem({ publicKey, privateKey, subject: "admin" })).toContain("subject");
+  });
+
+  it("cleans quoted env values and normalizes bare-email subjects", () => {
+    expect(cleanEnvValue('  "abc" ')).toBe("abc");
+    expect(cleanEnvValue("'abc'")).toBe("abc");
+    expect(normalizeVapidSubject("admin@firoza.com")).toBe("mailto:admin@firoza.com");
+    expect(normalizeVapidSubject("")).toBe("mailto:admin@firoza.com");
+  });
+});
+
+describe("sendWebPush (web-push library)", () => {
+  const receiver = createECDH("prime256v1");
+  const receiverPublic = receiver.generateKeys();
+  const vapidKeys = createECDH("prime256v1");
+  const vapid = {
+    publicKey: bufferToBase64Url(vapidKeys.generateKeys()),
+    privateKey: bufferToBase64Url(vapidKeys.getPrivateKey()),
+    subject: "mailto:admin@example.com",
+  };
+  const sub = {
+    endpoint: "https://fcm.googleapis.com/fcm/send/abc",
+    p256dh: bufferToBase64Url(receiverPublic),
+    auth: bufferToBase64Url(randomBytes(16)),
+  };
+
+  it("reports success status", async () => {
+    const result = await sendWebPush(sub, "{}", vapid, async () => ({ statusCode: 201 }));
+    expect(result).toEqual({ ok: true, status: 201 });
+  });
+
+  it("reports gone subscriptions for pruning", async () => {
+    const result = await sendWebPush(sub, "{}", vapid, async () => {
+      throw Object.assign(new Error("gone"), { statusCode: 410, body: "unsubscribed" });
+    });
+    expect(result).toMatchObject({ ok: false, status: 410, gone: true });
+  });
+
+  it("surfaces 401 VAPID rejection with detail", async () => {
+    const result = await sendWebPush(sub, "{}", vapid, async () => {
+      throw Object.assign(new Error("unauthorized"), { statusCode: 401, body: "bad vapid" });
+    });
+    expect(result).toMatchObject({ ok: false, status: 401, gone: false, error: "bad vapid" });
+  });
+
+  it("refuses invalid VAPID config before sending", async () => {
+    const sender = vi.fn(async () => ({ statusCode: 201 }));
+    const result = await sendWebPush(sub, "{}", { ...vapid, privateKey: "AAAA" }, sender);
+    expect(result.ok).toBe(false);
+    expect(sender).not.toHaveBeenCalled();
+  });
+});
+
+describe("subscription key matching", () => {
+  it("matches only the same applicationServerKey", () => {
     const keys = createECDH("prime256v1");
     const publicKey = keys.generateKeys();
-    const vapid = {
-      publicKey: bufferToBase64Url(publicKey),
-      privateKey: bufferToBase64Url(keys.getPrivateKey()),
-      subject: "mailto:admin@example.com",
-    };
-    const header = vapidAuthorizationHeader("https://fcm.googleapis.com/fcm/send/abc", vapid);
-    const match = header.match(/^vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=(.+)$/);
-    expect(match).not.toBeNull();
-    const [, h, claims, signature, k] = match!;
-    expect(k).toBe(vapid.publicKey);
-    const decoded = JSON.parse(base64UrlToBuffer(claims!).toString("utf8")) as {
-      aud: string;
-      sub: string;
-      exp: number;
-    };
-    expect(decoded.aud).toBe("https://fcm.googleapis.com");
-    expect(decoded.sub).toBe("mailto:admin@example.com");
-    expect(decoded.exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
-    const publicJwk = {
-      kty: "EC",
-      crv: "P-256",
-      x: bufferToBase64Url(publicKey.subarray(1, 33)),
-      y: bufferToBase64Url(publicKey.subarray(33, 65)),
-    };
-    const ok = verify(
-      "sha256",
-      Buffer.from(`${h}.${claims}`),
-      { key: createPublicKey({ key: publicJwk, format: "jwk" }), dsaEncoding: "ieee-p1363" },
-      base64UrlToBuffer(signature!),
-    );
-    expect(ok).toBe(true);
+    const encoded = bufferToBase64Url(publicKey);
+    expect(applicationServerKeyMatches(publicKey, encoded)).toBe(true);
+    expect(applicationServerKeyMatches(new Uint8Array(publicKey), encoded)).toBe(true);
+    const other = createECDH("prime256v1").generateKeys();
+    expect(applicationServerKeyMatches(other, encoded)).toBe(false);
+    expect(applicationServerKeyMatches(null, encoded)).toBe(false);
   });
+});
 
-  it("sendWebPush reports gone subscriptions for pruning", async () => {
-    const receiver = createECDH("prime256v1");
-    const receiverPublic = receiver.generateKeys();
-    const vapidKeys = createECDH("prime256v1");
-    const vapidPublic = vapidKeys.generateKeys();
-    const fetchImpl = vi.fn(async () => new Response(null, { status: 410 }));
-    const result = await sendWebPush(
-      {
-        endpoint: "https://push.example/dead",
-        p256dh: bufferToBase64Url(receiverPublic),
-        auth: bufferToBase64Url(randomBytes(16)),
-      },
-      "{}",
-      {
-        publicKey: bufferToBase64Url(vapidPublic),
-        privateKey: bufferToBase64Url(vapidKeys.getPrivateKey()),
-        subject: "mailto:admin@example.com",
-      },
-      fetchImpl as unknown as typeof fetch,
-    );
-    expect(result).toMatchObject({ ok: false, status: 410, gone: true });
-    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect((init.headers as Record<string, string>)["Content-Encoding"]).toBe("aes128gcm");
+describe("push test result shaping", () => {
+  it("shapes a full result and defaults junk safely", () => {
+    expect(
+      shapePushTestResult({
+        ok: true,
+        configured: true,
+        subscriptions: 2,
+        sent: 1,
+        failed: 1,
+        attempts: [{ host: "fcm.googleapis.com", ok: false, status: 401, error: "bad" }],
+      }),
+    ).toMatchObject({ ok: true, subscriptions: 2, sent: 1, attempts: [{ status: 401 }] });
+    expect(shapePushTestResult(null)).toEqual({
+      ok: false,
+      configured: false,
+      subscriptions: 0,
+      sent: 0,
+      failed: 0,
+      attempts: [],
+    });
+    expect(
+      shapePushTestResult({ configured: false, missing: ["VAPID_PRIVATE_KEY"] }).missing,
+    ).toEqual(["VAPID_PRIVATE_KEY"]);
   });
 });

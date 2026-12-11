@@ -14,8 +14,35 @@ import { supabase } from "@/integrations/supabase/client";
 const db = supabase as unknown as SupabaseClient;
 
 export const PUSH_DISMISSED_KEY = "chat-push-dismissed-at";
+export const PUSH_LAST_ERROR_KEY = "chat-push-last-error";
 /** After "Later", don't show the enable banner again for 30 days. */
 export const PUSH_DISMISS_DAYS = 30;
+
+/** Remember the last enable/save failure so the banner can show it. */
+export function recordPushError(message: string): void {
+  try {
+    localStorage.setItem(PUSH_LAST_ERROR_KEY, message.slice(0, 300));
+  } catch {
+    // ignore
+  }
+  console.warn("[chat-push]", message);
+}
+
+export function lastPushError(): string | null {
+  try {
+    return localStorage.getItem(PUSH_LAST_ERROR_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function clearPushError(): void {
+  try {
+    localStorage.removeItem(PUSH_LAST_ERROR_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 export type PushUiState =
   | "unsupported" // no SW / PushManager / Notification on this device
@@ -26,7 +53,14 @@ export type PushUiState =
   | "dismissed"; // user tapped "Later" recently: stay quiet
 
 export function vapidPublicKey(): string | null {
-  const key = (import.meta.env["VITE_VAPID_PUBLIC_KEY"] as string | undefined)?.trim();
+  let key = (import.meta.env["VITE_VAPID_PUBLIC_KEY"] as string | undefined)?.trim() ?? "";
+  // A quoted paste into Vercel env would otherwise break subscribe().
+  if (
+    key.length >= 2 &&
+    ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'")))
+  ) {
+    key = key.slice(1, -1).trim();
+  }
   return key ? key : null;
 }
 
@@ -175,6 +209,96 @@ export async function getPushUiState(): Promise<PushUiState> {
   });
 }
 
+/**
+ * Does an existing subscription belong to the CURRENT VAPID key?
+ * A subscription created under a different key (keys regenerated, or
+ * an earlier test build) can never receive pushes signed with the
+ * new private key — the push service rejects them (401/403) — so it
+ * must be dropped and re-created. Pure; unit-tested.
+ */
+export function applicationServerKeyMatches(
+  existingKey: ArrayBuffer | Uint8Array | null | undefined,
+  vapidPublicKeyBase64Url: string,
+): boolean {
+  if (!existingKey) return false;
+  const existing = existingKey instanceof Uint8Array ? existingKey : new Uint8Array(existingKey);
+  let expected: Uint8Array;
+  try {
+    expected = urlBase64ToUint8Array(vapidPublicKeyBase64Url);
+  } catch {
+    return false;
+  }
+  if (existing.length !== expected.length) return false;
+  return existing.every((byte, i) => byte === expected[i]);
+}
+
+/**
+ * Get a subscription for the current VAPID key, replacing a stale
+ * one bound to a different key.
+ */
+async function subscribeWithCurrentKey(
+  registration: ServiceWorkerRegistration,
+  key: string,
+): Promise<PushSubscription> {
+  const existing = await registration.pushManager.getSubscription();
+  if (existing && applicationServerKeyMatches(existing.options.applicationServerKey, key)) {
+    return existing;
+  }
+  if (existing) {
+    console.warn("[chat-push] dropping subscription bound to a different VAPID key");
+    await existing.unsubscribe().catch(() => false);
+  }
+  return registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(key) as BufferSource,
+  });
+}
+
+export interface PushDiagnostics {
+  state: PushUiState;
+  permission: NotificationPermission | "unsupported";
+  /** This browser/device holds a push subscription. */
+  hasBrowserSubscription: boolean;
+  /** That subscription is stored in push_subscriptions (null = unknown). */
+  savedInDb: boolean | null;
+  lastError: string | null;
+}
+
+/** Full visible state for the banner — no silent unknowns. */
+export async function getPushDiagnostics(): Promise<PushDiagnostics> {
+  const state = await getPushUiState();
+  const permission: PushDiagnostics["permission"] = pushSupported()
+    ? Notification.permission
+    : "unsupported";
+  let subscription: PushSubscription | null = null;
+  try {
+    subscription = await currentSubscription();
+  } catch {
+    subscription = null;
+  }
+  let savedInDb: boolean | null = null;
+  if (subscription) {
+    try {
+      const { data, error } = await db
+        .from("push_subscriptions")
+        .select("endpoint")
+        .eq("endpoint", subscription.endpoint)
+        .maybeSingle();
+      savedInDb = error ? null : data !== null;
+      if (error) recordPushError(`Subscription check failed: ${error.message}`);
+    } catch {
+      savedInDb = null;
+    }
+  }
+  return {
+    state,
+    permission,
+    hasBrowserSubscription: subscription !== null,
+    savedInDb,
+    lastError: lastPushError(),
+  };
+}
+
 async function saveSubscription(subscription: PushSubscription): Promise<void> {
   const {
     data: { user },
@@ -196,16 +320,17 @@ export async function enablePushNotifications(): Promise<PushUiState> {
   const key = vapidPublicKey();
   if (!pushSupported()) return "unsupported";
   if (!key) return "unconfigured";
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") return permission === "denied" ? "blocked" : "prompt";
-  const registration = await navigator.serviceWorker.ready;
-  const subscription =
-    (await registration.pushManager.getSubscription()) ??
-    (await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(key) as BufferSource,
-    }));
-  await saveSubscription(subscription);
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") return permission === "denied" ? "blocked" : "prompt";
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await subscribeWithCurrentKey(registration, key);
+    await saveSubscription(subscription);
+  } catch (e) {
+    recordPushError(e instanceof Error ? e.message : "Could not turn on notifications");
+    throw e;
+  }
+  clearPushError();
   try {
     localStorage.removeItem(PUSH_DISMISSED_KEY);
   } catch {
@@ -234,23 +359,20 @@ export async function disablePushNotifications(): Promise<PushUiState> {
  * device still has a live subscription stored (browsers rotate them,
  * and a fresh install has none). Never prompts. Silent on failure.
  */
-export async function ensurePushSubscription(): Promise<void> {
+export async function ensurePushSubscription(): Promise<boolean> {
   try {
-    if (!pushSupported() || !vapidPublicKey()) return;
-    if (Notification.permission !== "granted") return;
+    const key = vapidPublicKey();
+    if (!pushSupported() || !key) return false;
+    if (Notification.permission !== "granted") return false;
     const registration = await navigator.serviceWorker.ready;
-    const existing = await registration.pushManager.getSubscription();
-    if (existing) {
-      await saveSubscription(existing);
-      return;
-    }
-    const subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey()!) as BufferSource,
-    });
+    const subscription = await subscribeWithCurrentKey(registration, key);
     await saveSubscription(subscription);
-  } catch {
-    // Push is best-effort; chat must never break over it.
+    clearPushError();
+    return true;
+  } catch (e) {
+    // Recorded + shown in the banner; chat itself never breaks.
+    recordPushError(e instanceof Error ? e.message : "Push subscription save failed");
+    return false;
   }
 }
 
@@ -264,8 +386,11 @@ export function notifyChatPush(messageId: string): void {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (!session?.access_token) return;
-      await fetch("/api/chat-push", {
+      if (!session?.access_token) {
+        console.warn("[chat-push] notify skipped: no session");
+        return;
+      }
+      const res = await fetch("/api/chat-push", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -274,8 +399,84 @@ export function notifyChatPush(messageId: string): void {
         body: JSON.stringify({ messageId }),
         keepalive: true,
       });
-    } catch {
-      // Best effort.
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        sent?: number;
+        failed?: number;
+        skipped?: string;
+      } | null;
+      if (!res.ok || body?.skipped || (body?.failed ?? 0) > 0) {
+        console.warn(
+          `[chat-push] notify result status=${res.status} sent=${body?.sent ?? "?"} failed=${body?.failed ?? "?"} skipped=${body?.skipped ?? "-"}`,
+        );
+      }
+    } catch (e) {
+      console.warn("[chat-push] notify failed:", e instanceof Error ? e.message : e);
     }
   })();
+}
+
+export interface PushTestAttempt {
+  host: string;
+  ok: boolean;
+  status: number;
+  error?: string;
+}
+
+export interface PushTestResult {
+  ok: boolean;
+  configured: boolean;
+  missing?: string[];
+  problem?: string;
+  subscriptions: number;
+  sent: number;
+  failed: number;
+  attempts: PushTestAttempt[];
+}
+
+/** Shape whatever the test endpoint returned into a safe result. Pure. */
+export function shapePushTestResult(raw: unknown): PushTestResult {
+  const r = (raw ?? {}) as Partial<PushTestResult>;
+  return {
+    ok: r.ok === true,
+    configured: r.configured === true,
+    ...(Array.isArray(r.missing) ? { missing: r.missing.map(String) } : {}),
+    ...(typeof r.problem === "string" ? { problem: r.problem } : {}),
+    subscriptions: typeof r.subscriptions === "number" ? r.subscriptions : 0,
+    sent: typeof r.sent === "number" ? r.sent : 0,
+    failed: typeof r.failed === "number" ? r.failed : 0,
+    attempts: Array.isArray(r.attempts)
+      ? r.attempts.map((a) => ({
+          host: String((a as PushTestAttempt)?.host ?? "unknown"),
+          ok: (a as PushTestAttempt)?.ok === true,
+          status:
+            typeof (a as PushTestAttempt)?.status === "number" ? (a as PushTestAttempt).status : 0,
+          ...((a as PushTestAttempt)?.error
+            ? { error: String((a as PushTestAttempt).error).slice(0, 200) }
+            : {}),
+        }))
+      : [],
+  };
+}
+
+/**
+ * Self-test: ask the server to push to MY OWN subscriptions and
+ * report exactly what happened. Throws only on network/auth failure.
+ */
+export async function sendTestPush(): Promise<PushTestResult> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new Error("Sign in required");
+  const res = await fetch("/api/chat-push-test", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session.access_token}`,
+    },
+    body: "{}",
+  });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok && !body) throw new Error(`Test request failed (${res.status})`);
+  return shapePushTestResult(body);
 }
