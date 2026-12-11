@@ -18,6 +18,7 @@ import { LangProvider } from "@/lib/i18n";
 import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 import { registerOfflineShell } from "@/lib/sw-register";
+import { installChunkErrorReload, reloadOnceForChunkError } from "@/lib/chunk-error";
 import { dropStaleMoneyQueries } from "@/lib/query-invalidation";
 import { useMoneyRealtime } from "@/lib/realtime-money";
 
@@ -51,6 +52,11 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
   useEffect(() => {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
+    // A tab/PWA left open across a deploy navigates with the old chunk
+    // map; the first not-yet-loaded route chunk 404s and lands here.
+    // "Try again" would re-import the same missing file, so reload the
+    // page once (loop-guarded) to fetch the fresh build instead.
+    reloadOnceForChunkError(error);
   }, [error]);
 
   return (
@@ -179,6 +185,7 @@ function RootComponent() {
   const router = useRouter();
   useEffect(() => {
     void registerOfflineShell();
+    return installChunkErrorReload();
   }, []);
   // H-1, fix (c): a money row deleted anywhere (SQL Editor, another
   // device) invalidates the money lists on this device via Realtime.
@@ -211,7 +218,10 @@ function RootComponent() {
       // buster v3: the pre-fix persisted cache may hold rows deleted on the
       // server (H-1), so it is discarded once on upgrade instead of being
       // trusted for up to 7 more days.
-      persistOptions={{ persister, maxAge: 1000 * 60 * 60 * 24 * 7, buster: "v3" }}
+      // buster v4: the Accounts manual-income query used to persist a Set,
+      // which JSON degraded to {} in IndexedDB and crashed Accounts on
+      // reload for HQ users. Discard those poisoned caches once.
+      persistOptions={{ persister, maxAge: 1000 * 60 * 60 * 24 * 7, buster: "v4" }}
     >
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <LangProvider>

@@ -73,6 +73,20 @@ export function isDeletableManualIncome(
   return isEditableManualIncome(x, manualIncomeIds);
 }
 
+/**
+ * Rebuild the manual-income id Set from the query's persisted shape.
+ * The React Query cache is persisted to IndexedDB as JSON, so the
+ * Accounts query returns string[] and this runs in `select`. Anything
+ * that is not an array (e.g. the {} a pre-fix Set degraded to in
+ * IndexedDB — which crashed Accounts render on reload for HQ users)
+ * becomes an empty set instead of crashing; the background refetch
+ * then fills in the real ids.
+ */
+export function toManualIncomeIdSet(ids: unknown): Set<string> {
+  if (!Array.isArray(ids)) return new Set<string>();
+  return new Set(ids.filter((id): id is string => typeof id === "string"));
+}
+
 export type HqDepositRow = { kind: string; category: string };
 
 /** Mirror of update/delete_hq_deposit (0072): kind expense + 'HQ deposit'. */
