@@ -106,14 +106,44 @@ export async function fetchMyLiveCall(myId: string): Promise<ChatCall | null> {
   return row ? toChatCall(row) : null;
 }
 
-/** Display name for a user id (profiles RLS decides visibility). */
-export async function fetchProfileName(userId: string): Promise<string | null> {
-  const { data } = await supabase
+/** Display name + profile-photo path for a user id (profiles RLS
+ * decides visibility; avatar_url is migration 0084, read through the
+ * untyped handle until the generated types catch up). */
+export async function fetchProfileSummary(
+  userId: string,
+): Promise<{ name: string | null; avatarUrl: string | null }> {
+  const { data, error } = await db
     .from("profiles")
-    .select("full_name, email")
+    .select("full_name, email, avatar_url")
     .eq("id", userId)
     .maybeSingle();
-  return (data?.full_name as string | null) ?? (data?.email as string | null) ?? null;
+  if (error) {
+    // Migration 0084 not applied yet: avatar_url does not exist.
+    // The call screen must still show the name — retry without it.
+    const { data: plain } = await supabase
+      .from("profiles")
+      .select("full_name, email")
+      .eq("id", userId)
+      .maybeSingle();
+    return {
+      name: (plain?.full_name as string | null) ?? (plain?.email as string | null) ?? null,
+      avatarUrl: null,
+    };
+  }
+  const row = data as {
+    full_name: string | null;
+    email: string | null;
+    avatar_url: string | null;
+  } | null;
+  return {
+    name: row?.full_name ?? row?.email ?? null,
+    avatarUrl: row?.avatar_url ?? null,
+  };
+}
+
+/** Display name for a user id (profiles RLS decides visibility). */
+export async function fetchProfileName(userId: string): Promise<string | null> {
+  return (await fetchProfileSummary(userId)).name;
 }
 
 /**

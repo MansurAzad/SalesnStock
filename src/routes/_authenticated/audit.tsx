@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Download, Filter, X } from "lucide-react";
@@ -389,6 +389,11 @@ function Audit() {
               Showing {visible.length} of {rows.length} rows
             </span>
             <div className="ml-auto flex flex-wrap items-center gap-2">
+              {(me?.roles ?? []).includes("super_admin") && (
+                <Button size="sm" variant="outline" asChild>
+                  <Link to="/call-recordings">{t("Call recordings")}</Link>
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="outline"

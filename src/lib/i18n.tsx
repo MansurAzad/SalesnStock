@@ -924,6 +924,37 @@ const dict: Record<string, string> = {
   "Media storage is not set up yet — ask an admin to create the chat-media bucket":
     "মিডিয়া সংরক্ষণের ব্যবস্থা এখনো হয়নি — অ্যাডমিনকে chat-media বাকেট তৈরি করতে বলুন",
   "Group photo": "গ্রুপের ছবি",
+  // Profile photos (0084) + call recordings (0085)
+  "My photo": "আমার ছবি",
+  "This photo shows next to your name in chats and calls.":
+    "এই ছবি চ্যাট ও কলে আপনার নামের পাশে দেখা যাবে।",
+  "Add a photo": "ছবি দিন",
+  "Change photo": "ছবি বদলান",
+  "Remove photo": "ছবি সরিয়ে ফেলুন",
+  "Remove your photo?": "আপনার ছবি সরিয়ে ফেলবেন?",
+  "Your photo is saved": "আপনার ছবি সেভ হয়েছে",
+  "Your photo is removed": "আপনার ছবি সরিয়ে ফেলা হয়েছে",
+  "Could not load your photo": "আপনার ছবির তথ্য পাওয়া যায়নি",
+  "Could not save your photo": "ছবি সেভ করা যায়নি",
+  "Could not remove your photo": "ছবি সরানো যায়নি",
+  "Call recordings": "কল রেকর্ডিং",
+  "Open call recordings": "কল রেকর্ডিং খুলুন",
+  "Every connected staff call is recorded on both phones — both sides see the recording notice during the call. Only Super Admin can listen here.":
+    "কর্মীদের প্রতিটি সংযুক্ত কল দুই ফোনেই রেকর্ড হয় — কলের সময় দুই পক্ষই রেকর্ডের নোটিশ দেখতে পান। শুধু সুপার অ্যাডমিন এখানে শুনতে পারবেন।",
+  "Only Super Admin can see call recordings.": "শুধু সুপার অ্যাডমিন কল রেকর্ডিং দেখতে পারবেন।",
+  "Could not load call recordings": "কল রেকর্ডিংয়ের তালিকা পাওয়া যায়নি",
+  "No call recordings yet.": "এখনো কোনো কল রেকর্ডিং নেই।",
+  "Recorded on": "রেকর্ড হয়েছে",
+  "'s phone": "-এর ফোনে",
+  Play: "চালান",
+  Download: "ডাউনলোড",
+  "Load more": "আরও দেখুন",
+  "Could not play this recording": "এই রেকর্ডিংটি চালানো যায়নি",
+  "Could not download this recording": "এই রেকর্ডিংটি ডাউনলোড করা যায়নি",
+  "Delete this recording permanently? This cannot be undone.":
+    "এই রেকর্ডিংটি স্থায়ীভাবে মুছে ফেলবেন? এটি ফেরানো যাবে না।",
+  "Recording deleted": "রেকর্ডিং মুছে ফেলা হয়েছে",
+  "Could not delete this recording": "রেকর্ডিং মুছা যায়নি",
   "Group photo updated": "গ্রুপের ছবি আপডেট হয়েছে",
   "Could not upload the group photo": "গ্রুপের ছবি আপলোড করা যায়নি",
   // Chat deletion v3

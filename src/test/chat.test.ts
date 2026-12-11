@@ -161,6 +161,7 @@ describe("groupDirectoryUsers", () => {
     email: null,
     branchName: null,
     roles: [],
+    avatarUrl: null,
     ...over,
   });
 

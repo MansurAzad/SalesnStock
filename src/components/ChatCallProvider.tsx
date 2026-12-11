@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Phone, PhoneOff, Volume1, Volume2 } from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useMe } from "@/lib/erp";
 import {
@@ -24,6 +25,7 @@ import {
   fetchIceServers,
   fetchMyLiveCall,
   fetchProfileName,
+  fetchProfileSummary,
   missChatCall,
   notifyIncomingCallPush,
   toChatCall,
@@ -36,7 +38,8 @@ import {
 } from "@/lib/call-engine";
 import { consumeOpenCall } from "@/lib/open-call";
 import { OPEN_CALL_EVENT, START_CALL_EVENT, dispatchChatUnreadRefresh } from "@/lib/messenger";
-import { avatarColorFor, initialsFor } from "./ChatList";
+import { UserAvatar } from "./UserAvatar";
+import { CallRecorder, uploadCallRecording } from "@/lib/call-recording";
 
 /**
  * Audio-call owner (Phase 2). Mounted once in the authenticated layout
@@ -54,6 +57,7 @@ import { avatarColorFor, initialsFor } from "./ChatList";
 interface ActiveCall {
   call: ChatCall;
   otherName: string;
+  otherAvatarUrl: string | null;
 }
 
 export function ChatCallProvider() {
@@ -79,15 +83,73 @@ export function ChatCallProvider() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const myIdRef = useRef<string | null>(null);
   myIdRef.current = myId;
+  // Call recording (0085): one recorder per connected call, started
+  // on connect, finalized (stop -> upload) when the engine closes.
+  const recorderRef = useRef<{ callId: string; recorder: CallRecorder } | null>(null);
+  const recordingAttemptedForRef = useRef<string | null>(null);
+  const connectionRef = useRef<CallConnectionState>("connecting");
+  const mutedRef = useRef(false);
 
   const screen = active && myId ? callScreenFor(active.call, myId) : null;
 
   // ---------------------------------------------------------- helpers
+  /**
+   * Stop the recording for a call that is ending and upload it in
+   * the background. Called BEFORE the engine stops the mic/remote
+   * tracks. Upload failure (after one retry inside
+   * uploadCallRecording) toasts in Bangla — never silent loss, and
+   * never blocks leaving the call screen.
+   */
+  const finalizeRecording = useCallback((callId: string | null) => {
+    const current = recorderRef.current;
+    if (!current || (callId && current.callId !== callId)) return;
+    recorderRef.current = null;
+    const meId = myIdRef.current;
+    void current.recorder
+      .stop()
+      .then(async (finished) => {
+        if (!finished || !meId) return;
+        if (finished.truncated) {
+          toast.info("কল অনেক লম্বা হওয়ায় রেকর্ডিংয়ের প্রথম অংশটুকু সেভ করা হচ্ছে।");
+        }
+        await uploadCallRecording(current.callId, meId, finished);
+      })
+      .catch(() => {
+        toast.error("কল রেকর্ডিং আপলোড করা যায়নি — ইন্টারনেট দেখে অ্যাডমিনকে জানান।");
+      });
+  }, []);
+
   const closeEngine = useCallback(() => {
+    finalizeRecording(engineCallIdRef.current);
     engineRef.current?.close();
     engineRef.current = null;
     engineCallIdRef.current = null;
     offerSentForRef.current = null;
+  }, [finalizeRecording]);
+
+  /**
+   * Start recording once the call is CONNECTED and both streams
+   * exist. Called from the connection-state and remote-stream
+   * events; whichever arrives second triggers the start. Unsupported
+   * browsers simply never record on this side — the call is
+   * unaffected and the other side still records.
+   */
+  const startRecordingIfReady = useCallback((callId: string) => {
+    if (connectionRef.current !== "connected") return;
+    if (recorderRef.current?.callId === callId) return;
+    if (recordingAttemptedForRef.current === callId) return;
+    const engine = engineRef.current;
+    if (!engine || engineCallIdRef.current !== callId) return;
+    const local = engine.getLocalStream();
+    const remote = engine.getRemoteStream();
+    if (!local || remote.getAudioTracks().length === 0) return;
+    recordingAttemptedForRef.current = callId;
+    const recorder = new CallRecorder(() => {
+      toast.info("কল অনেক লম্বা হওয়ায় রেকর্ডিং এখানেই থামানো হয়েছে, কল চলবে।");
+    });
+    if (recorder.start(local, remote, mutedRef.current)) {
+      recorderRef.current = { callId, recorder };
+    }
   }, []);
 
   const dismissSoon = useCallback((ms: number) => {
@@ -96,17 +158,20 @@ export function ChatCallProvider() {
       setActive(null);
       setError(null);
       setMuted(false);
+      mutedRef.current = false;
+      connectionRef.current = "connecting";
       setConnection("connecting");
     }, ms);
   }, []);
 
   /** Show a finished call briefly, then clear. Engine stops now. */
   const finishWith = useCallback(
-    (call: ChatCall, otherName?: string) => {
+    (call: ChatCall, otherName?: string, otherAvatarUrl?: string | null) => {
       closeEngine();
       setActive((current) => ({
         call,
         otherName: otherName ?? current?.otherName ?? "অডিও কল",
+        otherAvatarUrl: otherAvatarUrl ?? current?.otherAvatarUrl ?? null,
       }));
       dispatchChatUnreadRefresh();
       dismissSoon(call.status === "ended" ? 2_500 : 4_000);
@@ -140,9 +205,14 @@ export function ChatCallProvider() {
               () => setAudioBlocked(false),
               () => setAudioBlocked(true),
             );
+            startRecordingIfReady(call.id);
           },
           onConnectionState: (state) => {
-            if (state !== "closed") setConnection(state);
+            if (state !== "closed") {
+              connectionRef.current = state;
+              setConnection(state);
+              if (state === "connected") startRecordingIfReady(call.id);
+            }
           },
           onHangupSignal: () => {
             // Fast path only: re-read the authoritative row.
@@ -161,7 +231,7 @@ export function ChatCallProvider() {
       });
       return engine;
     },
-    [closeEngine, finishWith],
+    [closeEngine, finishWith, startRecordingIfReady],
   );
 
   /**
@@ -171,21 +241,32 @@ export function ChatCallProvider() {
    * when resuming an accepted call).
    */
   const adoptCall = useCallback(
-    async (call: ChatCall, otherNameHint?: string) => {
+    async (call: ChatCall, otherNameHint?: string, otherAvatarHint?: string | null) => {
       const meId = myIdRef.current;
       if (!meId) return;
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
       setError(null);
       setMuted(false);
+      mutedRef.current = false;
+      connectionRef.current = "connecting";
       setConnection("connecting");
-      setActive({ call, otherName: otherNameHint ?? "অডিও কল" });
+      setActive({
+        call,
+        otherName: otherNameHint ?? "অডিও কল",
+        otherAvatarUrl: otherAvatarHint ?? null,
+      });
       const otherId = otherPartyId(call, meId);
-      if (otherId && !otherNameHint) {
-        void fetchProfileName(otherId)
-          .then((name) => {
-            if (!name) return;
+      if (otherId && (!otherNameHint || otherAvatarHint === undefined)) {
+        void fetchProfileSummary(otherId)
+          .then((summary) => {
             setActive((current) =>
-              current && current.call.id === call.id ? { ...current, otherName: name } : current,
+              current && current.call.id === call.id
+                ? {
+                    ...current,
+                    otherName: otherNameHint ?? summary.name ?? current.otherName,
+                    otherAvatarUrl: otherAvatarHint ?? summary.avatarUrl,
+                  }
+                : current,
             );
           })
           .catch(() => {});
@@ -245,7 +326,13 @@ export function ChatCallProvider() {
   useEffect(() => {
     if (!myId) return;
     const onStart = (e: Event) => {
-      const detail = (e as CustomEvent<{ conversationId: string; otherName: string }>).detail;
+      const detail = (
+        e as CustomEvent<{
+          conversationId: string;
+          otherName: string;
+          otherAvatarUrl?: string | null;
+        }>
+      ).detail;
       if (!detail?.conversationId) return;
       const current = activeRef.current;
       if (current && !isTerminalCallStatus(current.call.status)) return;
@@ -270,6 +357,7 @@ export function ChatCallProvider() {
               created_at: new Date().toISOString(),
             },
             otherName: detail.otherName || "অডিও কল",
+            otherAvatarUrl: detail.otherAvatarUrl ?? null,
           });
           setError(micErrorLabel(err));
           dismissSoon(6_000);
@@ -280,9 +368,9 @@ export function ChatCallProvider() {
           const call = await createChatCall(detail.conversationId);
           if (isTerminalCallStatus(call.status)) {
             // Busy (or already finished): honest result screen.
-            finishWith(call, detail.otherName);
+            finishWith(call, detail.otherName, detail.otherAvatarUrl ?? null);
           } else {
-            await adoptCall(call, detail.otherName);
+            await adoptCall(call, detail.otherName, detail.otherAvatarUrl ?? null);
             // Only the caller rings the other phone; on glare the
             // other side already sent their push.
             if (call.caller_id === myId && call.status === "ringing") {
@@ -358,8 +446,8 @@ export function ChatCallProvider() {
       if (isTerminalCallStatus(call.status)) {
         // Tapped too late: show what happened instead of a dead end.
         const otherId = otherPartyId(call, meId);
-        const name = otherId ? await fetchProfileName(otherId).catch(() => null) : null;
-        finishWith(call, name ?? undefined);
+        const summary = otherId ? await fetchProfileSummary(otherId).catch(() => null) : null;
+        finishWith(call, summary?.name ?? undefined, summary?.avatarUrl ?? null);
         return;
       }
       if (call.status === "ringing" && isRingExpired(call)) {
@@ -522,7 +610,10 @@ export function ChatCallProvider() {
 
   const toggleMute = useCallback(() => {
     setMuted((m) => {
+      mutedRef.current = !m;
       engineRef.current?.setMuted(!m);
+      // Muted mic must be silent in the recording too.
+      recorderRef.current?.recorder.setMuted(!m);
       return !m;
     });
   }, []);
@@ -577,17 +668,37 @@ export function ChatCallProvider() {
       <audio ref={audioRef} autoPlay playsInline className="hidden" />
 
       <div className="flex flex-col items-center gap-4 text-center">
-        <span
-          aria-hidden
-          className={`flex h-28 w-28 items-center justify-center rounded-full text-4xl font-bold text-white ${avatarColorFor(otherName)} ${screen === "incoming" ? "animate-pulse" : ""}`}
-        >
-          {initialsFor(otherName)}
+        <span className={screen === "incoming" ? "animate-pulse" : ""}>
+          <UserAvatar
+            name={otherName}
+            avatarPath={active?.otherAvatarUrl}
+            className="h-28 w-28"
+            textClassName="text-4xl"
+          />
         </span>
         <div>
           <div className="text-2xl font-bold break-words">{otherName}</div>
           <div className="mt-1 text-base text-white/80" aria-live="polite">
             {statusLine}
           </div>
+          {/* Recording transparency (0085): never secret. The red-dot
+              notice stays for the whole connected call on BOTH
+              phones; ringing screens say the call will be recorded. */}
+          {screen === "in-call" && (
+            <div
+              className="mt-3 inline-flex items-center gap-2 rounded-full bg-black/30 px-4 py-1.5 text-sm font-bold"
+              role="status"
+            >
+              <span aria-hidden className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
+              কল রেকর্ড হচ্ছে
+            </div>
+          )}
+          {(screen === "incoming" || screen === "outgoing") && (
+            <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-black/30 px-4 py-1.5 text-sm font-semibold text-white/90">
+              <span aria-hidden className="h-2.5 w-2.5 rounded-full bg-red-500" />
+              এই কল রেকর্ড করা হবে
+            </div>
+          )}
         </div>
         {error && (
           <p className="max-w-sm rounded-xl bg-white/10 px-4 py-3 text-sm leading-relaxed">

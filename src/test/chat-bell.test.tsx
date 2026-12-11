@@ -61,7 +61,14 @@ vi.mock("@/lib/chat", async (importOriginal) => {
     ...actual,
     fetchConversations: async () => [conv],
     fetchUserDirectory: async () => [
-      { id: "u2", name: "Rahim Uddin", email: "r@example.test", branchName: null, roles: [] },
+      {
+        id: "u2",
+        name: "Rahim Uddin",
+        email: "r@example.test",
+        branchName: null,
+        roles: [],
+        avatarUrl: null,
+      },
     ],
   };
 });

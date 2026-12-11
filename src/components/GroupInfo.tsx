@@ -16,7 +16,8 @@ import { useT } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ChatAvatar, avatarColorFor, initialsFor } from "./ChatList";
+import { ChatAvatar } from "./ChatList";
+import { UserAvatar } from "./UserAvatar";
 
 /**
  * Group details: title, member list with roles, rename / add / remove
@@ -197,12 +198,12 @@ export function GroupInfo({
               const name = user?.name ?? (p.user_id === myId ? t("You") : t("Unknown"));
               return (
                 <li key={p.user_id} className="flex items-center gap-3 rounded-md px-1 py-1.5">
-                  <span
-                    aria-hidden
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${avatarColorFor(name)}`}
-                  >
-                    {initialsFor(name)}
-                  </span>
+                  <UserAvatar
+                    name={name}
+                    avatarPath={user?.avatarUrl}
+                    className="h-9 w-9"
+                    textClassName="text-xs"
+                  />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">
                       {name}
@@ -276,6 +277,12 @@ export function GroupInfo({
                                 >
                                   {checked ? "✓" : ""}
                                 </span>
+                                <UserAvatar
+                                  name={u.name}
+                                  avatarPath={u.avatarUrl}
+                                  className="h-8 w-8"
+                                  textClassName="text-xs"
+                                />
                                 <span className="min-w-0 flex-1 truncate text-sm font-semibold">
                                   {u.name}
                                 </span>

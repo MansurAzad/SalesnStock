@@ -26,6 +26,7 @@ const user = (over: Partial<ChatUser> = {}): ChatUser => ({
   email: "rahim@example.test",
   branchName: "Xiaomi Showroom",
   roles: ["sales"],
+  avatarUrl: null,
   ...over,
 });
 

@@ -13,7 +13,7 @@ import { useT } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { avatarColorFor, initialsFor } from "./ChatList";
+import { UserAvatar } from "./UserAvatar";
 
 /**
  * Start a chat: pick one person for a direct chat, or switch to group
@@ -200,12 +200,12 @@ export function NewChatDialog({
                                   {checked ? "✓" : ""}
                                 </span>
                               )}
-                              <span
-                                aria-hidden
-                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${avatarColorFor(user.name)}`}
-                              >
-                                {initialsFor(user.name)}
-                              </span>
+                              <UserAvatar
+                                name={user.name}
+                                avatarPath={user.avatarUrl}
+                                className="h-9 w-9"
+                                textClassName="text-xs"
+                              />
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-sm font-semibold">
                                   {user.name}

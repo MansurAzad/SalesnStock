@@ -330,6 +330,17 @@ export class CallEngine {
     this.sendSignal({ kind: "ready" });
   }
 
+  /** My mic stream (for call recording, migration 0085), if open. */
+  getLocalStream(): MediaStream | null {
+    return this.localStream;
+  }
+
+  /** The remote voice stream (for call recording); tracks arrive
+   * with ontrack, so check getAudioTracks().length before use. */
+  getRemoteStream(): MediaStream {
+    return this.remoteStream;
+  }
+
   setMuted(muted: boolean): void {
     for (const track of this.localStream?.getAudioTracks() ?? []) {
       track.enabled = !muted;
