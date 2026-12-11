@@ -30,6 +30,11 @@ export default defineConfig({
         workbox: {
           globDirectory: clientOut,
           globPatterns: ["**/*.{js,css,woff2,png,svg,ico,webmanifest}"],
+          // Chat push notifications: hand-written handler imported
+          // into the generated SW (least invasive route — precache,
+          // runtime caching and autoUpdate stay exactly as before).
+          // Bump the file name when the handler changes.
+          importScripts: ["push-sw-v1.js"],
           navigateFallback: null,
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,

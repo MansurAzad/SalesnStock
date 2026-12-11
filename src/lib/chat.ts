@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAllPages } from "@/lib/paginated-query";
+import { notifyChatPush } from "@/lib/push";
 
 /**
  * In-app chat messenger (WhatsApp-like) — data layer.
@@ -662,7 +663,9 @@ export async function sendTextMessage(
     .select("*")
     .single();
   throwIfError(error, "Could not send the message");
-  return toMessage(data as MessageRow);
+  const message = toMessage(data as MessageRow);
+  notifyChatPush(message.id);
+  return message;
 }
 
 /**
@@ -704,7 +707,9 @@ export async function uploadVoice(
     .select("*")
     .single();
   throwIfError(error, "Voice uploaded but the message could not be saved");
-  return toMessage(data as MessageRow);
+  const message = toMessage(data as MessageRow);
+  notifyChatPush(message.id);
+  return message;
 }
 
 /** Upload + insert a voice message (see uploadVoice). */
@@ -1051,7 +1056,9 @@ export async function uploadMedia(conversationId: string, file: File): Promise<C
     .select("*")
     .single();
   throwIfError(error, "File uploaded but the message could not be saved");
-  return toMessage(data as MessageRow);
+  const message = toMessage(data as MessageRow);
+  notifyChatPush(message.id);
+  return message;
 }
 
 /**
