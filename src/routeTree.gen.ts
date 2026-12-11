@@ -39,6 +39,7 @@ import { Route as ApiBossNightlyRouteImport } from './routes/api/boss-nightly'
 import { Route as ApiBossNightlyStatusRouteImport } from './routes/api/boss-nightly-status'
 import { Route as ApiBossNightlyTestRouteImport } from './routes/api/boss-nightly-test'
 import { Route as ApiChatPushRouteImport } from './routes/api/chat-push'
+import { Route as ApiChatPushTestRouteImport } from './routes/api/chat-push-test'
 import { Route as ApiDueRemindersRouteImport } from './routes/api/due-reminders'
 import { Route as ApiInsightsRouteImport } from './routes/api/insights'
 import { Route as AuthenticatedCustomersCustomerIdRouteImport } from './routes/_authenticated/customers_.$customerId'
@@ -198,6 +199,11 @@ const ApiChatPushRoute = ApiChatPushRouteImport.update({
   path: '/api/chat-push',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiChatPushTestRoute = ApiChatPushTestRouteImport.update({
+  id: '/api/chat-push-test',
+  path: '/api/chat-push-test',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiDueRemindersRoute = ApiDueRemindersRouteImport.update({
   id: '/api/due-reminders',
   path: '/api/due-reminders',
@@ -268,6 +274,7 @@ export interface FileRoutesByFullPath {
   '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
   '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
   '/api/chat-push': typeof ApiChatPushRoute
+  '/api/chat-push-test': typeof ApiChatPushTestRoute
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
@@ -306,6 +313,7 @@ export interface FileRoutesByTo {
   '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
   '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
   '/api/chat-push': typeof ApiChatPushRoute
+  '/api/chat-push-test': typeof ApiChatPushTestRoute
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
@@ -346,6 +354,7 @@ export interface FileRoutesById {
   '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
   '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
   '/api/chat-push': typeof ApiChatPushRoute
+  '/api/chat-push-test': typeof ApiChatPushTestRoute
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/_authenticated/customers_/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
@@ -386,6 +395,7 @@ export interface FileRouteTypes {
     | '/api/boss-nightly-status'
     | '/api/boss-nightly-test'
     | '/api/chat-push'
+    | '/api/chat-push-test'
     | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
@@ -424,6 +434,7 @@ export interface FileRouteTypes {
     | '/api/boss-nightly-status'
     | '/api/boss-nightly-test'
     | '/api/chat-push'
+    | '/api/chat-push-test'
     | '/api/due-reminders'
     | '/api/insights'
     | '/customers/$customerId'
@@ -463,6 +474,7 @@ export interface FileRouteTypes {
     | '/api/boss-nightly-status'
     | '/api/boss-nightly-test'
     | '/api/chat-push'
+    | '/api/chat-push-test'
     | '/api/due-reminders'
     | '/api/insights'
     | '/_authenticated/customers_/$customerId'
@@ -480,6 +492,7 @@ export interface RootRouteChildren {
   ApiBossNightlyStatusRoute: typeof ApiBossNightlyStatusRoute
   ApiBossNightlyTestRoute: typeof ApiBossNightlyTestRoute
   ApiChatPushRoute: typeof ApiChatPushRoute
+  ApiChatPushTestRoute: typeof ApiChatPushTestRoute
   ApiDueRemindersRoute: typeof ApiDueRemindersRoute
   ApiInsightsRoute: typeof ApiInsightsRoute
 }
@@ -696,6 +709,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiChatPushRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/chat-push-test': {
+      id: '/api/chat-push-test'
+      path: '/api/chat-push-test'
+      fullPath: '/api/chat-push-test'
+      preLoaderRoute: typeof ApiChatPushTestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/due-reminders': {
       id: '/api/due-reminders'
       path: '/api/due-reminders'
@@ -823,6 +843,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBossNightlyStatusRoute: ApiBossNightlyStatusRoute,
   ApiBossNightlyTestRoute: ApiBossNightlyTestRoute,
   ApiChatPushRoute: ApiChatPushRoute,
+  ApiChatPushTestRoute: ApiChatPushTestRoute,
   ApiDueRemindersRoute: ApiDueRemindersRoute,
   ApiInsightsRoute: ApiInsightsRoute,
 }

@@ -895,6 +895,24 @@ const dict: Record<string, string> = {
   "Notifications are blocked on this phone — allow them in the phone settings":
     "এই ফোনে নোটিফিকেশন বন্ধ করা আছে — ফোনের সেটিংস থেকে অনুমতি দিন",
   "Could not turn on notifications": "নোটিফিকেশন চালু করা যায়নি",
+  "Send test notification": "টেস্ট নোটিফিকেশন পাঠান",
+  "Test sent": "টেস্ট পাঠানো হয়েছে",
+  "Test failed": "টেস্ট ব্যর্থ হয়েছে",
+  "Push is not configured on the server": "সার্ভারে নোটিফিকেশনের সেটআপ হয়নি",
+  "Server problem": "সার্ভারের সমস্যা",
+  "No device is saved for notifications on this account — tap Turn on first":
+    "এই অ্যাকাউন্টে কোনো ফোন সেভ করা নেই — আগে চালু করুন চাপুন",
+  "if nothing arrived on the phone, check the phone notification and battery settings":
+    "ফোনে কিছু না এলে ফোনের নোটিফিকেশন ও ব্যাটারি সেটিংস দেখুন",
+  "the VAPID keys on the server do not match this phone's subscription":
+    "সার্ভারের VAPID চাবি এই ফোনের সাবস্ক্রিপশনের সঙ্গে মিলছে না",
+  "the saved subscription had expired — tap Turn off, then Turn on again":
+    "সেভ করা সাবস্ক্রিপশনের মেয়াদ শেষ — বন্ধ করে আবার চালু করুন",
+  "saved on the server": "সার্ভারে সেভ করা আছে",
+  "but this phone is not saved on the server yet": "কিন্তু এই ফোন এখনো সার্ভারে সেভ হয়নি",
+  "Notifications are allowed but this phone is not saved yet — tap Turn on to finish":
+    "নোটিফিকেশনের অনুমতি আছে, কিন্তু এই ফোন এখনো সেভ হয়নি — শেষ করতে চালু করুন চাপুন",
+  "Last error": "শেষ ত্রুটি",
   "No unread messages": "কোনো অপঠিত মেসেজ নেই",
   Photo: "ছবি",
   File: "ফাইল",

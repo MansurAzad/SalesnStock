@@ -82,7 +82,7 @@ export function ChatBell() {
   const total = totalUnread(conversations, myId);
 
   return (
-    <span className="relative print:hidden">
+    <span className="relative shrink-0 print:hidden">
       <button
         type="button"
         onClick={() => {
@@ -91,13 +91,13 @@ export function ChatBell() {
         }}
         aria-label={t("Notifications")}
         aria-expanded={open}
-        className="relative flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <Bell className="h-5 w-5" />
         {total > 0 && (
           <span
             aria-label={`${total} ${t("unread messages")}`}
-            className="absolute -top-0.5 -right-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-bold text-destructive-foreground"
+            className="absolute top-0 right-0 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-none font-bold text-destructive-foreground ring-2 ring-background"
           >
             {total > 99 ? "99+" : total}
           </span>

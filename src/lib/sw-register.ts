@@ -26,7 +26,13 @@ export async function registerOfflineShell() {
     return;
   }
   try {
-    await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    // Phones can sit on an old SW for days (installed PWA, rarely
+    // fully closed) — an old SW has no push handler, so notifications
+    // silently never arrive. Ask for an update on every load; the
+    // generated SW uses skipWaiting/clientsClaim, so the new handler
+    // takes over without waiting for all tabs to close.
+    void registration.update().catch(() => undefined);
   } catch (e) {
     console.warn("Offline shell not available", e);
   }
