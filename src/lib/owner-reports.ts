@@ -1,0 +1,814 @@
+import { supabase } from "@/integrations/supabase/client";
+import { dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
+import { fetchAllPages } from "@/lib/paginated-query";
+import type { BossBranch } from "@/lib/boss-daily";
+import type { XlsxSheet } from "@/lib/xlsx";
+
+/**
+ * Owner register reports — data layer for the /boss page (2026-12-11).
+ *
+ * The owner page is now sequential list/register reports like the old
+ * inventory software: Customer Due (customer dues + partner-company
+ * receivables as separate groups), Stock Details (every detail EXCEPT
+ * IMEI numbers — no query here selects imei), Sales Register (every
+ * sale type) and Purchase Register.
+ *
+ * Same rules as the rest of the boss surface: direct Supabase reads held
+ * in plain state (never the persisted TanStack cache, audit H-1),
+ * branch list always from the branches table, Dhaka day boundaries,
+ * strictly read-only. Access is the page's existing canAccessBoss gate;
+ * reads additionally pass through RLS and the RPCs' own
+ * can_access_branch guards, so nothing here widens who sees what.
+ *
+ * Sales/purchase registers follow the selected date range. Customer
+ * due, partner receivable and stock are CURRENT-state reports (the
+ * RPCs have no as-of date) — the UI labels them "as of today".
+ */
+
+export type OwnerReportSelection = {
+  /** A branch id, or "all". */
+  branchId: string;
+  /** Dhaka dates, YYYY-MM-DD, inclusive. */
+  from: string;
+  to: string;
+};
+
+const num = (v: number | string | null | undefined) => Number(v ?? 0);
+
+// ---------------------------------------------------------------------------
+// Raw row shapes (only the columns the selects below ask for)
+// ---------------------------------------------------------------------------
+
+type ProductRef = { brand?: string | null; model?: string | null; variant?: string | null };
+
+export type RawSaleRow = {
+  id: string;
+  invoice_no: string;
+  created_at: string;
+  branch_id: string;
+  sale_type: string;
+  payment_method: string;
+  status: string;
+  subtotal: number | string;
+  discount: number | string;
+  total: number | string;
+  paid: number | string;
+  customers?: { name?: string | null; phone?: string | null } | null;
+  sale_items?:
+    | readonly {
+        price: number | string;
+        inventory_items?: { products?: ProductRef | null } | null;
+      }[]
+    | null;
+};
+
+export type RawPurchaseRow = {
+  id: string;
+  created_at: string;
+  branch_id: string;
+  supplier_invoice: string | null;
+  total: number | string;
+  paid: number | string;
+  returned: number | string;
+  suppliers?: { name?: string | null; phone?: string | null } | null;
+  purchase_items?:
+    | readonly {
+        cost: number | string;
+        returned: boolean;
+        inventory_items?: { products?: ProductRef | null } | null;
+      }[]
+    | null;
+};
+
+export type RawStockRow = {
+  product_id: string;
+  brand: string;
+  model: string;
+  variant: string | null;
+  qty: number | string;
+  cost_value: number | string;
+  retail_value: number | string;
+  damaged_qty?: number | string;
+  damaged_cost_value?: number | string;
+  in_transit_qty?: number | string;
+  in_transit_cost_value?: number | string;
+};
+
+export type RawCustomerDueRow = {
+  customer_id: string;
+  name: string;
+  phone: string | null;
+  branch_id: string;
+  due_count: number | string;
+  due_amount: number | string;
+  overdue_count: number | string;
+  overdue_amount: number | string;
+  oldest_due_date: string | null;
+};
+
+export type RawFinanceCaseRow = {
+  id: string;
+  created_at: string;
+  branch_id: string;
+  partner_id: string;
+  customer_name: string;
+  customer_phone: string | null;
+  amount: number | string;
+  status: string;
+  sales?: { invoice_no?: string | null } | null;
+};
+
+// ---------------------------------------------------------------------------
+// Shaped register rows
+// ---------------------------------------------------------------------------
+
+export type SalesRegisterRow = {
+  id: string;
+  date: string;
+  time: string;
+  invoice: string;
+  branch: string;
+  customer: string;
+  phone: string;
+  products: string;
+  qty: number;
+  type: string;
+  method: string;
+  discount: number;
+  total: number;
+  paid: number;
+  due: number;
+  status: string;
+};
+
+export type PurchaseRegisterRow = {
+  id: string;
+  date: string;
+  branch: string;
+  supplier: string;
+  phone: string;
+  invoice: string;
+  products: string;
+  qty: number;
+  returnedQty: number;
+  total: number;
+  returned: number;
+  paid: number;
+  due: number;
+};
+
+export type StockDetailRow = {
+  productId: string;
+  brand: string;
+  model: string;
+  variant: string;
+  qty: number;
+  unitCost: number;
+  costValue: number;
+  unitPrice: number;
+  retailValue: number;
+  damagedQty: number;
+  inTransitQty: number;
+};
+
+export type CustomerDueReportRow = {
+  customerId: string;
+  name: string;
+  phone: string;
+  branch: string;
+  dueCount: number;
+  due: number;
+  overdue: number;
+  oldestDueDate: string;
+};
+
+export type PartnerReceivableRow = {
+  id: string;
+  date: string;
+  branch: string;
+  partner: string;
+  customer: string;
+  phone: string;
+  invoice: string;
+  amount: number;
+  status: string;
+};
+
+export type PartnerGroup = { partner: string; rows: PartnerReceivableRow[]; subtotal: number };
+
+export type OwnerReports = {
+  sales: SalesRegisterRow[];
+  salesTotals: {
+    count: number;
+    qty: number;
+    total: number;
+    paid: number;
+    due: number;
+    returned: number;
+  };
+  purchases: PurchaseRegisterRow[];
+  purchaseTotals: { count: number; qty: number; total: number; paid: number; due: number };
+  stock: StockDetailRow[];
+  stockTotals: {
+    products: number;
+    qty: number;
+    costValue: number;
+    retailValue: number;
+    damagedQty: number;
+    inTransitQty: number;
+  };
+  customerDues: CustomerDueReportRow[];
+  customerDueTotal: number;
+  customerOverdueTotal: number;
+  partnerGroups: PartnerGroup[];
+  partnerTotal: number;
+};
+
+// ---------------------------------------------------------------------------
+// Pure shaping (unit-tested)
+// ---------------------------------------------------------------------------
+
+/** "Samsung Galaxy A55 8/256 ×2; Vivo Y28 ×1" — product summary, never IMEI. */
+export function productSummary(
+  items: readonly { products?: ProductRef | null | undefined }[],
+): string {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const p = item.products;
+    const label = [p?.brand, p?.model, p?.variant].filter(Boolean).join(" ").trim() || "—";
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([label, n]) => (n > 1 ? `${label} ×${n}` : label)).join("; ");
+}
+
+const dhakaParts = (iso: string) => {
+  const d = new Date(iso);
+  const date = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Dhaka",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(d);
+  return { date, time };
+};
+
+export function shapeSalesRegister(
+  rows: readonly RawSaleRow[],
+  branchName: (id: string) => string,
+): { rows: SalesRegisterRow[]; totals: OwnerReports["salesTotals"] } {
+  const shaped = rows.map((r) => {
+    const { date, time } = dhakaParts(r.created_at);
+    const total = num(r.total);
+    const paid = num(r.paid);
+    return {
+      id: r.id,
+      date,
+      time,
+      invoice: r.invoice_no,
+      branch: branchName(r.branch_id),
+      customer: r.customers?.name ?? "—",
+      phone: r.customers?.phone ?? "",
+      products: productSummary(
+        (r.sale_items ?? []).map((i) => ({ products: i.inventory_items?.products })),
+      ),
+      qty: (r.sale_items ?? []).length,
+      type: r.sale_type,
+      method: r.payment_method,
+      discount: num(r.discount),
+      total,
+      paid,
+      due: Math.max(total - paid, 0),
+      status: r.status,
+    };
+  });
+  // Returned sales stay visible in the register (marked), but totals
+  // count only live sales — same convention as the rest of the app.
+  const live = shaped.filter((r) => r.status !== "returned");
+  return {
+    rows: shaped,
+    totals: {
+      count: live.length,
+      qty: live.reduce((a, r) => a + r.qty, 0),
+      total: live.reduce((a, r) => a + r.total, 0),
+      paid: live.reduce((a, r) => a + r.paid, 0),
+      due: live.reduce((a, r) => a + r.due, 0),
+      returned: shaped.length - live.length,
+    },
+  };
+}
+
+export function shapePurchaseRegister(
+  rows: readonly RawPurchaseRow[],
+  branchName: (id: string) => string,
+): { rows: PurchaseRegisterRow[]; totals: OwnerReports["purchaseTotals"] } {
+  const shaped = rows.map((r) => {
+    const items = r.purchase_items ?? [];
+    const total = num(r.total);
+    const paid = num(r.paid);
+    const returned = num(r.returned);
+    return {
+      id: r.id,
+      date: dhakaParts(r.created_at).date,
+      branch: branchName(r.branch_id),
+      supplier: r.suppliers?.name ?? "—",
+      phone: r.suppliers?.phone ?? "",
+      invoice: r.supplier_invoice ?? "",
+      products: productSummary(
+        items.filter((i) => !i.returned).map((i) => ({ products: i.inventory_items?.products })),
+      ),
+      qty: items.filter((i) => !i.returned).length,
+      returnedQty: items.filter((i) => i.returned).length,
+      total,
+      returned,
+      paid,
+      due: Math.max(total - returned - paid, 0),
+    };
+  });
+  return {
+    rows: shaped,
+    totals: {
+      count: shaped.length,
+      qty: shaped.reduce((a, r) => a + r.qty, 0),
+      total: shaped.reduce((a, r) => a + r.total - r.returned, 0),
+      paid: shaped.reduce((a, r) => a + r.paid, 0),
+      due: shaped.reduce((a, r) => a + r.due, 0),
+    },
+  };
+}
+
+/** Merge stock_on_hand rows (one call per branch) by product. */
+export function shapeStockDetails(rows: readonly RawStockRow[]): {
+  rows: StockDetailRow[];
+  totals: OwnerReports["stockTotals"];
+} {
+  const byProduct = new Map<string, StockDetailRow>();
+  for (const r of rows) {
+    const existing = byProduct.get(r.product_id);
+    const add = {
+      qty: num(r.qty),
+      costValue: num(r.cost_value),
+      retailValue: num(r.retail_value),
+      damagedQty: num(r.damaged_qty),
+      inTransitQty: num(r.in_transit_qty),
+    };
+    if (existing) {
+      existing.qty += add.qty;
+      existing.costValue += add.costValue;
+      existing.retailValue += add.retailValue;
+      existing.damagedQty += add.damagedQty;
+      existing.inTransitQty += add.inTransitQty;
+    } else {
+      byProduct.set(r.product_id, {
+        productId: r.product_id,
+        brand: r.brand,
+        model: r.model,
+        variant: r.variant ?? "",
+        unitCost: 0,
+        unitPrice: 0,
+        ...add,
+      });
+    }
+  }
+  const shaped = [...byProduct.values()]
+    .map((r) => ({
+      ...r,
+      unitCost: r.qty > 0 ? r.costValue / r.qty : 0,
+      unitPrice: r.qty > 0 ? r.retailValue / r.qty : 0,
+    }))
+    .sort(
+      (a, b) =>
+        a.brand.localeCompare(b.brand) ||
+        a.model.localeCompare(b.model) ||
+        a.variant.localeCompare(b.variant),
+    );
+  return {
+    rows: shaped,
+    totals: {
+      products: shaped.length,
+      qty: shaped.reduce((a, r) => a + r.qty, 0),
+      costValue: shaped.reduce((a, r) => a + r.costValue, 0),
+      retailValue: shaped.reduce((a, r) => a + r.retailValue, 0),
+      damagedQty: shaped.reduce((a, r) => a + r.damagedQty, 0),
+      inTransitQty: shaped.reduce((a, r) => a + r.inTransitQty, 0),
+    },
+  };
+}
+
+export function shapeCustomerDues(
+  rows: readonly RawCustomerDueRow[],
+  branchName: (id: string) => string,
+): { rows: CustomerDueReportRow[]; total: number; overdueTotal: number } {
+  // One row per customer even when the RPC returns one per branch
+  // (all-branches view calls it per branch and merges here).
+  const byCustomer = new Map<string, CustomerDueReportRow>();
+  for (const r of rows) {
+    if (num(r.due_amount) <= 0) continue;
+    const existing = byCustomer.get(r.customer_id);
+    if (existing) {
+      existing.dueCount += num(r.due_count);
+      existing.due += num(r.due_amount);
+      existing.overdue += num(r.overdue_amount);
+      if (
+        r.oldest_due_date &&
+        (!existing.oldestDueDate || r.oldest_due_date < existing.oldestDueDate)
+      ) {
+        existing.oldestDueDate = r.oldest_due_date;
+      }
+    } else {
+      byCustomer.set(r.customer_id, {
+        customerId: r.customer_id,
+        name: r.name,
+        phone: r.phone ?? "",
+        branch: branchName(r.branch_id),
+        dueCount: num(r.due_count),
+        due: num(r.due_amount),
+        overdue: num(r.overdue_amount),
+        oldestDueDate: r.oldest_due_date ?? "",
+      });
+    }
+  }
+  const shaped = [...byCustomer.values()].sort((a, b) => b.due - a.due);
+  return {
+    rows: shaped,
+    total: shaped.reduce((a, r) => a + r.due, 0),
+    overdueTotal: shaped.reduce((a, r) => a + r.overdue, 0),
+  };
+}
+
+export function shapePartnerReceivables(
+  rows: readonly RawFinanceCaseRow[],
+  partnerName: (id: string) => string,
+  branchName: (id: string) => string,
+): { groups: PartnerGroup[]; total: number } {
+  const byPartner = new Map<string, PartnerReceivableRow[]>();
+  for (const r of rows) {
+    const partner = partnerName(r.partner_id);
+    const row: PartnerReceivableRow = {
+      id: r.id,
+      date: dhakaParts(r.created_at).date,
+      branch: branchName(r.branch_id),
+      partner,
+      customer: r.customer_name,
+      phone: r.customer_phone ?? "",
+      invoice: r.sales?.invoice_no ?? "",
+      amount: num(r.amount),
+      status: r.status,
+    };
+    byPartner.set(partner, [...(byPartner.get(partner) ?? []), row]);
+  }
+  const groups = [...byPartner.entries()]
+    .map(([partner, groupRows]) => ({
+      partner,
+      rows: groupRows.sort((a, b) => a.date.localeCompare(b.date)),
+      subtotal: groupRows.reduce((a, r) => a + r.amount, 0),
+    }))
+    .sort((a, b) => b.subtotal - a.subtotal);
+  return { groups, total: groups.reduce((a, g) => a + g.subtotal, 0) };
+}
+
+// ---------------------------------------------------------------------------
+// Fetch
+// ---------------------------------------------------------------------------
+
+export async function fetchOwnerReports(
+  selection: OwnerReportSelection,
+  branches: readonly BossBranch[],
+): Promise<OwnerReports> {
+  const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? "—";
+  const branchIds = selection.branchId === "all" ? branches.map((b) => b.id) : [selection.branchId];
+  const fromIso = dhakaDayStartIso(selection.from);
+  const toIso = dhakaDayEndIso(selection.to);
+
+  const salesQuery = supabase
+    .from("sales")
+    .select(
+      "id,invoice_no,created_at,branch_id,sale_type,payment_method,status,subtotal,discount,total,paid,customers(name,phone),sale_items(price,inventory_items(products(brand,model,variant)))",
+    )
+    .gte("created_at", fromIso)
+    .lte("created_at", toIso)
+    .order("created_at", { ascending: true });
+  const purchasesQuery = supabase
+    .from("purchases")
+    .select(
+      "id,created_at,branch_id,supplier_invoice,total,paid,returned,suppliers(name,phone),purchase_items(cost,returned,inventory_items(products(brand,model,variant)))",
+    )
+    .gte("created_at", fromIso)
+    .lte("created_at", toIso)
+    .order("created_at", { ascending: true });
+  const casesQuery = supabase
+    .from("finance_cases")
+    .select(
+      "id,created_at,branch_id,partner_id,customer_name,customer_phone,amount,status,sales(invoice_no)",
+    )
+    .eq("status", "pending")
+    .order("created_at", { ascending: true });
+
+  const [saleRows, purchaseRows, caseRows, partnerRows, stockResults, dueResults] =
+    await Promise.all([
+      fetchAllPages(
+        selection.branchId === "all" ? salesQuery : salesQuery.eq("branch_id", selection.branchId),
+      ),
+      fetchAllPages(
+        selection.branchId === "all"
+          ? purchasesQuery
+          : purchasesQuery.eq("branch_id", selection.branchId),
+      ),
+      fetchAllPages(
+        selection.branchId === "all" ? casesQuery : casesQuery.eq("branch_id", selection.branchId),
+      ),
+      fetchAllPages(supabase.from("finance_partners").select("id,name")),
+      Promise.all(branchIds.map((id) => supabase.rpc("stock_on_hand", { _branch: id }))),
+      Promise.all(branchIds.map((id) => supabase.rpc("customer_dues", { _branch: id }))),
+    ]);
+  for (const r of [...stockResults, ...dueResults]) {
+    if (r.error) throw r.error;
+  }
+
+  const partnerName = (id: string) =>
+    (partnerRows as { id: string; name: string }[]).find((p) => p.id === id)?.name ?? "—";
+
+  const sales = shapeSalesRegister(saleRows as unknown as RawSaleRow[], branchName);
+  const purchases = shapePurchaseRegister(purchaseRows as unknown as RawPurchaseRow[], branchName);
+  const stock = shapeStockDetails(
+    stockResults.flatMap((r) => (r.data ?? []) as unknown as RawStockRow[]),
+  );
+  const dues = shapeCustomerDues(
+    dueResults.flatMap((r) => (r.data ?? []) as unknown as RawCustomerDueRow[]),
+    branchName,
+  );
+  const partners = shapePartnerReceivables(
+    caseRows as unknown as RawFinanceCaseRow[],
+    partnerName,
+    branchName,
+  );
+
+  return {
+    sales: sales.rows,
+    salesTotals: sales.totals,
+    purchases: purchases.rows,
+    purchaseTotals: purchases.totals,
+    stock: stock.rows,
+    stockTotals: stock.totals,
+    customerDues: dues.rows,
+    customerDueTotal: dues.total,
+    customerOverdueTotal: dues.overdueTotal,
+    partnerGroups: partners.groups,
+    partnerTotal: partners.total,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Excel export sheets (one sheet per report + summary)
+// ---------------------------------------------------------------------------
+
+export function buildExportSheets(
+  data: OwnerReports,
+  meta: { branchLabel: string; from: string; to: string; today: string },
+): XlsxSheet[] {
+  const title = (report: string) => [
+    [`${report} — ${meta.branchLabel}`],
+    [`Sales / purchase period: ${meta.from} to ${meta.to} · Due & stock as of ${meta.today}`],
+    [],
+  ];
+  const headerRow = 4;
+
+  const summary: XlsxSheet = {
+    name: "Summary",
+    headerRow,
+    widths: [34, 20],
+    rows: [
+      ...title("Owner reports summary"),
+      ["Report", "Amount (BDT)"],
+      ["Sales total (period)", data.salesTotals.total],
+      ["Sales collected (paid)", data.salesTotals.paid],
+      ["Sales due / receivable", data.salesTotals.due],
+      ["Purchases total (period, net of returns)", data.purchaseTotals.total],
+      ["Purchases paid", data.purchaseTotals.paid],
+      ["Purchases due", data.purchaseTotals.due],
+      ["Customer due (current)", data.customerDueTotal],
+      ["Partner company receivable (current)", data.partnerTotal],
+      ["Stock qty (current)", data.stockTotals.qty],
+      ["Stock value at cost (current)", data.stockTotals.costValue],
+      ["Stock value at selling price (current)", data.stockTotals.retailValue],
+    ],
+  };
+
+  const dueRows: (string | number)[][] = [
+    ...title("Customer due"),
+    [
+      "Group",
+      "Name",
+      "Phone",
+      "Branch",
+      "Invoice / oldest due",
+      "Due count",
+      "Overdue",
+      "Amount (BDT)",
+    ],
+  ];
+  for (const r of data.customerDues) {
+    dueRows.push([
+      "Customer due",
+      r.name,
+      r.phone,
+      r.branch,
+      r.oldestDueDate,
+      r.dueCount,
+      r.overdue,
+      r.due,
+    ]);
+  }
+  dueRows.push([
+    "Customer due subtotal",
+    "",
+    "",
+    "",
+    "",
+    "",
+    data.customerOverdueTotal,
+    data.customerDueTotal,
+  ]);
+  for (const g of data.partnerGroups) {
+    for (const r of g.rows) {
+      dueRows.push([
+        `Partner: ${g.partner}`,
+        r.customer,
+        r.phone,
+        r.branch,
+        r.invoice || r.date,
+        "",
+        r.status,
+        r.amount,
+      ]);
+    }
+    dueRows.push([`Partner subtotal: ${g.partner}`, "", "", "", "", "", "", g.subtotal]);
+  }
+  dueRows.push(["Partner receivable total", "", "", "", "", "", "", data.partnerTotal]);
+  const duesSheet: XlsxSheet = {
+    name: "Customer Due",
+    headerRow,
+    widths: [26, 24, 16, 24, 18, 11, 13, 16],
+    rows: dueRows,
+  };
+
+  const stockSheet: XlsxSheet = {
+    name: "Stock Details",
+    headerRow,
+    widths: [16, 24, 18, 10, 14, 16, 14, 16, 12, 12],
+    rows: [
+      ...title("Stock details (no IMEI)"),
+      [
+        "Brand",
+        "Model",
+        "Variant",
+        "Qty",
+        "Unit cost",
+        "Cost value",
+        "Unit price",
+        "Retail value",
+        "Damaged",
+        "In transit",
+      ],
+      ...data.stock.map((r) => [
+        r.brand,
+        r.model,
+        r.variant,
+        r.qty,
+        r.unitCost,
+        r.costValue,
+        r.unitPrice,
+        r.retailValue,
+        r.damagedQty,
+        r.inTransitQty,
+      ]),
+      [
+        "Total",
+        "",
+        "",
+        data.stockTotals.qty,
+        "",
+        data.stockTotals.costValue,
+        "",
+        data.stockTotals.retailValue,
+        data.stockTotals.damagedQty,
+        data.stockTotals.inTransitQty,
+      ],
+    ],
+  };
+
+  const salesSheet: XlsxSheet = {
+    name: "Sales Register",
+    headerRow,
+    widths: [12, 18, 24, 24, 16, 34, 8, 14, 12, 12, 14, 14, 14, 12],
+    rows: [
+      ...title("Sales register"),
+      [
+        "Date",
+        "Invoice",
+        "Branch",
+        "Customer",
+        "Phone",
+        "Products",
+        "Qty",
+        "Type",
+        "Method",
+        "Discount",
+        "Total",
+        "Paid",
+        "Due",
+        "Status",
+      ],
+      ...data.sales.map((r) => [
+        r.date,
+        r.invoice,
+        r.branch,
+        r.customer,
+        r.phone,
+        r.products,
+        r.qty,
+        r.type,
+        r.method,
+        r.discount,
+        r.total,
+        r.paid,
+        r.due,
+        r.status,
+      ]),
+      [
+        "Total (live sales)",
+        "",
+        "",
+        "",
+        "",
+        "",
+        data.salesTotals.qty,
+        "",
+        "",
+        "",
+        data.salesTotals.total,
+        data.salesTotals.paid,
+        data.salesTotals.due,
+        "",
+      ],
+    ],
+  };
+
+  const purchaseSheet: XlsxSheet = {
+    name: "Purchase Register",
+    headerRow,
+    widths: [12, 24, 24, 16, 18, 34, 8, 10, 14, 12, 14, 14],
+    rows: [
+      ...title("Purchase register"),
+      [
+        "Date",
+        "Branch",
+        "Supplier",
+        "Phone",
+        "Supplier invoice",
+        "Products",
+        "Qty",
+        "Returned qty",
+        "Total",
+        "Returned",
+        "Paid",
+        "Due",
+      ],
+      ...data.purchases.map((r) => [
+        r.date,
+        r.branch,
+        r.supplier,
+        r.phone,
+        r.invoice,
+        r.products,
+        r.qty,
+        r.returnedQty,
+        r.total,
+        r.returned,
+        r.paid,
+        r.due,
+      ]),
+      [
+        "Total (net)",
+        "",
+        "",
+        "",
+        "",
+        "",
+        data.purchaseTotals.qty,
+        "",
+        data.purchaseTotals.total,
+        "",
+        data.purchaseTotals.paid,
+        data.purchaseTotals.due,
+      ],
+    ],
+  };
+
+  return [summary, duesSheet, stockSheet, salesSheet, purchaseSheet];
+}
