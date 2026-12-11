@@ -140,6 +140,18 @@
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { background: white; font-size: 10px; }
   main { padding: 0 !important; overflow: visible !important; }
+
+  /* Owner register reports: clean A4 registers — repeated table
+     headers on every page, rows never split, sections start cleanly. */
+  .owner-reports { max-width: none !important; padding: 0 !important; }
+  .owner-reports section { box-shadow: none !important; break-inside: auto; }
+  .owner-reports table { font-size: 10px; }
+  .owner-reports thead { display: table-header-group; }
+  .owner-reports tr { break-inside: avoid; }
+  .owner-reports th, .owner-reports td {
+    border-bottom: 1px solid #999 !important;
+    padding: 3px 5px !important;
+  }
 }
 
 /* Phones: every table becomes a stack of labelled cards, and nothing may push

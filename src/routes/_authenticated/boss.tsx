@@ -1,21 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type TouchEvent,
-} from "react";
-import {
-  ArrowLeft,
-  CalendarDays,
-  ChevronDown,
-  ChevronUp,
   Crown,
+  FileSpreadsheet,
   LogOut,
   MessageSquare,
+  Printer,
   RefreshCw,
   Settings,
 } from "lucide-react";
@@ -26,86 +17,42 @@ import { canAccessBoss, taka, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { openMessenger } from "@/lib/messenger";
 import { Button } from "@/components/ui/button";
-import {
-  Carousel,
-  CarouselContent,
-  CarouselItem,
-  type CarouselApi,
-} from "@/components/ui/carousel";
 import { bossToday, fetchBossBranches, formatDhakaDate, type BossBranch } from "@/lib/boss-daily";
 import { useBossRealtime } from "@/lib/boss-realtime";
-import {
-  combinedTodayTotals,
-  fetchTodaySales,
-  todayTotalsByBranch,
-  type BranchToday,
-} from "@/lib/boss-home";
-import { currentMonth, monthLabel } from "@/lib/boss-monthly";
-import { currentYear, yearLabel } from "@/lib/boss-yearly";
-import {
-  BOSS_PERIODS,
-  classifySwipe,
-  nextPeriod,
-  prevPeriod,
-  shouldSwitchPeriodOnSwipe,
-  type BossPeriod,
-} from "@/lib/boss-swipe";
-import { DailyBranchScreens } from "@/components/boss/daily-screens";
-import { BOSS_CARD_BORDER, countLabel } from "@/components/boss/deck-shared";
-import { MonthlyDeck } from "@/components/boss/MonthlyDeck";
-import { YearlyDeck } from "@/components/boss/YearlyDeck";
+import { BOSS_CARD_BORDER } from "@/components/boss/deck-shared";
+import { buildExportSheets, fetchOwnerReports, type OwnerReports } from "@/lib/owner-reports";
+import { downloadXlsx } from "@/lib/xlsx";
 
 export const Route = createFileRoute("/_authenticated/boss")({
-  head: () => ({ meta: [{ title: "Owner dashboard — Dealer ERP" }] }),
+  head: () => ({ meta: [{ title: "Owner reports — Dealer ERP" }] }),
   component: BossDashboard,
 });
 
 /**
- * Boss dashboard — shell, home grid and daily carousel (Worker 2).
+ * Owner page — sequential register reports (2026-12-11 owner decision).
  *
- * Role-gated to EXACTLY Super Admin, DealerHouse Admin, Auditor,
- * Accountant and Owner (BOSS_ROLES in src/lib/erp.ts — the DB strings
- * are 'super_admin', 'dealer_admin', 'auditor', 'accountant', 'owner';
- * there is no 'dealer_house_admin' role). Other roles never see a nav
- * entry (canAccessMenu in the layout) and this route itself shows a
- * not-authorized view if they reach it directly.
+ * The old slide/deck presentation is replaced by list/register reports
+ * like the previous inventory software, in this order:
+ *   1. Customer Due — customer dues and partner-company receivables in
+ *      one report, as separate groups with subtotals.
+ *   2. Stock Details — every detail EXCEPT IMEI numbers.
+ *   3. Sales Register — every sale type in the selected period.
+ *   4. Purchase Register — every purchase in the selected period.
  *
- * The OWNER runs FULLSCREEN: the layout (_authenticated/route.tsx)
- * renders no sidebar, top bar or bottom nav for an owner on /boss —
- * the boss page itself carries the only way out (nightly settings +
- * sign out, top right). Other roles keep the normal app chrome.
+ * Branch is selectable one at a time (dealer house + each brand shop,
+ * plus All branches). Date defaults to today (Dhaka) with a date-range
+ * picker; sales/purchase registers follow the range, while due/stock
+ * are current-state and labelled "as of today". PDF/print via the
+ * browser print dialog (A4 stylesheet), Excel as a real .xlsx with one
+ * sheet per report.
  *
- * FOUR-DIRECTION navigation (one showroom at a time, three screens):
- * swipe LEFT / RIGHT switches the showroom (the branch carousel);
- * swipe UP / DOWN switches the accounts screen within the showroom:
- * daily → monthly → yearly. The same moves work from the period tabs,
- * the branch dots, the chevron buttons and the arrow keys — swipe is
- * never the only way. Vertical swipe is active in the owner fullscreen
- * only (in the normal layout a vertical swipe scrolls the page).
- *
- * Strictly READ-ONLY: no entry forms, no edits, no deletes, no
- * settings on this page. All figures are direct live Supabase reads
- * held in plain state — never the persisted TanStack cache (audit H-1).
- *
- * Views:
- * - home: one line with all branches' combined today sales, then a
- *   grid of branch cards (one per branch from the branches table —
- *   never hardcoded) with today's sales and a live dot.
- *   Tapping a card opens that branch's daily view; the small calendar
- *   button on a card opens that branch's monthly deck directly.
- * - daily: a swipeable carousel, one screen per branch (dealer house
- *   gets its 3 screens via DealerHouseScreens). A screen stays until
- *   swiped — no auto-advance, no timeout.
- * - monthly: the 6-slide monthly deck for one branch, with a month
- *   picker (current month default, any past month viewable).
+ * Access is unchanged: exactly Super Admin, DealerHouse Admin,
+ * Auditor, Accountant and Owner (canAccessBoss). The owner runs
+ * fullscreen (layout renders no chrome on /boss for owner), so this
+ * page carries messages, language, nightly settings and sign out.
+ * Strictly read-only; direct Supabase reads in plain state, refreshed
+ * live via useBossRealtime — never the persisted query cache.
  */
-
-/**
- * Screens view: one showroom + one period. Horizontal swipe (the
- * carousel below) switches the showroom; vertical swipe / the period
- * tabs switch daily → monthly → yearly within that showroom.
- */
-type View = { kind: "home" } | { kind: "screens"; branchIndex: number; period: BossPeriod };
 
 function BossDashboard() {
   const { t, lang, setLang } = useT();
@@ -113,80 +60,71 @@ function BossDashboard() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const today = bossToday();
+
   const [branches, setBranches] = useState<BossBranch[]>([]);
-  const [totals, setTotals] = useState<BranchToday[]>([]);
+  const [branchId, setBranchId] = useState<string>("");
+  const [from, setFrom] = useState(today);
+  const [to, setTo] = useState(today);
+  const [data, setData] = useState<OwnerReports | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<View>({ kind: "home" });
-  const [month, setMonth] = useState(currentMonth());
-  const [year, setYear] = useState(currentYear());
-  const [branchApi, setBranchApi] = useState<CarouselApi | undefined>(undefined);
-  const [branchIndex, setBranchIndex] = useState(0);
-  const [branchSession, setBranchSession] = useState(0);
-  const touchStart = useRef<{ x: number; y: number; target: Element | null } | null>(null);
+  const loadSeq = useRef(0);
 
   const allowed = !!me && canAccessBoss(me.roles);
   const isOwner = (me?.roles ?? []).includes("owner");
-
-  // Full-CRUD Phase 7 (plan §5.2.4): this page reads Supabase directly
-  // into state (no useQuery), so invalidateMoneyQueries() cannot reach
-  // it. The token bumps on any money change anywhere; the home fetch
-  // below and the branch screens re-fetch silently on it.
   const refreshToken = useBossRealtime(allowed);
-
-  const loadHome = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const [bs, rows] = await Promise.all([fetchBossBranches(), fetchTodaySales(today)]);
-        setBranches(bs);
-        setTotals(todayTotalsByBranch(bs, rows));
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not load the owner dashboard.");
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [today],
-  );
 
   useEffect(() => {
     if (!allowed) return;
-    void loadHome(refreshToken > 0);
-    const id = setInterval(() => void loadHome(), 60_000);
-    return () => clearInterval(id);
-  }, [allowed, loadHome, refreshToken]);
+    let cancelled = false;
+    fetchBossBranches()
+      .then((bs) => {
+        if (cancelled) return;
+        setBranches(bs);
+        setBranchId((current) => current || bs[0]?.id || "all");
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Could not load branches.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [allowed]);
+
+  const rangeValid = !!from && !!to && from <= to;
+
+  const load = useCallback(
+    async (silent = false) => {
+      if (!branchId || branches.length === 0 || !rangeValid) return;
+      const seq = ++loadSeq.current;
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const reports = await fetchOwnerReports({ branchId, from, to }, branches);
+        if (loadSeq.current === seq) setData(reports);
+      } catch (e) {
+        if (loadSeq.current === seq) {
+          setError(e instanceof Error ? e.message : "Could not load the owner reports.");
+        }
+      } finally {
+        if (!silent && loadSeq.current === seq) setLoading(false);
+      }
+    },
+    [branchId, branches, from, to, rangeValid],
+  );
 
   useEffect(() => {
-    if (!branchApi) return;
-    const onSelect = () => setBranchIndex(branchApi.selectedScrollSnap());
-    onSelect();
-    branchApi.on("select", onSelect);
-    return () => {
-      branchApi.off("select", onSelect);
-    };
-  }, [branchApi]);
+    void load(refreshToken > 0);
+  }, [load, refreshToken]);
 
-  const openScreens = (index: number, period: BossPeriod) => {
-    setBranchIndex(index);
-    setBranchSession((s) => s + 1);
-    setView({ kind: "screens", branchIndex: index, period });
-  };
-  const goHome = () => setView({ kind: "home" });
-  const setPeriod = (period: BossPeriod) =>
-    setView((v) => (v.kind === "screens" ? { ...v, period } : v));
-  const stepPeriod = (dir: 1 | -1) =>
-    setView((v) =>
-      v.kind === "screens"
-        ? { ...v, period: dir === 1 ? nextPeriod(v.period) : prevPeriod(v.period) }
-        : v,
-    );
+  const branchLabel = useMemo(
+    () =>
+      branchId === "all"
+        ? t("All branches")
+        : (branches.find((b) => b.id === branchId)?.name ?? "—"),
+    [branchId, branches, t],
+  );
 
-  // The owner runs fullscreen with no app chrome — the boss page itself
-  // carries the only way out: nightly settings + sign out. (Same
-  // sign-out as the layout: drop the persisted query cache too, so the
-  // next user on this device never sees the owner's data.)
   const signOut = async () => {
     await qc.cancelQueries();
     qc.clear();
@@ -199,42 +137,11 @@ function BossDashboard() {
     navigate({ to: "/auth", replace: true });
   };
 
-  // Four-direction swipe (owner fullscreen only — in the normal layout
-  // a vertical swipe scrolls the page, so the tabs below are the way to
-  // change period there). Horizontal swipes belong to the branch
-  // carousel; this handler only reads vertical ones. A swipe that
-  // starts on content which can still scroll in that direction scrolls
-  // instead of switching the period.
-  const onTouchStart = (e: TouchEvent) => {
-    if (!isOwner) return;
-    const touch = e.touches[0];
-    if (!touch) return;
-    touchStart.current = { x: touch.clientX, y: touch.clientY, target: e.target as Element | null };
-  };
-  const onTouchEnd = (e: TouchEvent) => {
-    if (!isOwner) return;
-    const start = touchStart.current;
-    touchStart.current = null;
-    if (!start) return;
-    const touch = e.changedTouches[0];
-    if (!touch) return;
-    const dir = classifySwipe(touch.clientX - start.x, touch.clientY - start.y);
-    if (dir !== "up" && dir !== "down") return;
-    if (start.target?.closest?.("button, a, input, select, textarea, [role='button']")) return;
-    if (!shouldSwitchPeriodOnSwipe(start.target, dir)) return;
-    stepPeriod(dir === "up" ? 1 : -1);
-  };
-
-  // Keyboard fallback: up/down switch the screen within the showroom.
-  // Left/right are left to the branch carousel's own handler.
-  const onScreensKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      stepPeriod(-1);
-    } else if (e.key === "ArrowDown") {
-      e.preventDefault();
-      stepPeriod(1);
-    }
+  const exportExcel = () => {
+    if (!data) return;
+    const sheets = buildExportSheets(data, { branchLabel, from, to, today });
+    const safeBranch = branchLabel.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+    downloadXlsx(sheets, `owner-reports_${safeBranch}_${from}_to_${to}.xlsx`);
   };
 
   if (meLoading) {
@@ -268,27 +175,10 @@ function BossDashboard() {
     );
   }
 
-  const combined = combinedTodayTotals(totals);
-  const screensBranch = view.kind === "screens" ? branches[view.branchIndex] : undefined;
-  const period: BossPeriod = view.kind === "screens" ? view.period : "daily";
-  const isScreensFullscreen = isOwner && view.kind === "screens";
-
   return (
-    <div
-      className={
-        isScreensFullscreen
-          ? "mx-auto flex h-[100dvh] w-full max-w-6xl flex-col px-4 py-4 sm:px-6"
-          : "mx-auto w-full max-w-6xl px-4 py-4 sm:px-6"
-      }
-    >
-      {/* Owner fullscreen has no app chrome, so the language switch lives
-          here, at the top of the shell, on every owner screen (home,
-          daily, monthly, yearly). Same switch as the sidebar: setLang
-          from useT, persisted to localStorage, so the choice sticks
-          across the whole app. Non-owner roles already have the sidebar
-          switch, so they never see this row. */}
+    <div className="owner-reports mx-auto w-full max-w-6xl px-4 py-4 sm:px-6">
       {isOwner && (
-        <div className="mb-3 flex justify-end gap-2">
+        <div className="mb-3 flex justify-end gap-2 print:hidden">
           <Button
             variant="outline"
             size="icon"
@@ -320,295 +210,450 @@ function BossDashboard() {
           </div>
         </div>
       )}
-      {view.kind === "home" ? (
-        <div>
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <h2 className="font-display flex items-center gap-2 text-2xl font-bold tracking-tight">
-                <Crown className="h-6 w-6 text-primary" /> {t("Owner dashboard")}
-              </h2>
-              <p className="text-sm text-muted-foreground">{formatDhakaDate(today)}</p>
-            </div>
-            {isOwner && (
-              <>
-                <Button variant="outline" size="icon" asChild aria-label={t("Nightly settings")}>
-                  <Link to="/settings">
-                    <Settings className="h-4 w-4" />
-                  </Link>
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => void signOut()}
-                  aria-label={t("Sign out")}
-                >
-                  <LogOut className="h-4 w-4" />
-                </Button>
-              </>
-            )}
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="font-display flex items-center gap-2 text-2xl font-bold tracking-tight">
+            <Crown className="h-6 w-6 text-primary print:hidden" /> {t("Owner reports")}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {branchLabel} · {formatDhakaDate(from)}
+            {to !== from ? ` — ${formatDhakaDate(to)}` : ""}
+          </p>
+        </div>
+        {isOwner && (
+          <>
             <Button
               variant="outline"
               size="icon"
-              onClick={() => void loadHome()}
-              aria-label={t("Refresh")}
+              asChild
+              aria-label={t("Nightly settings")}
+              className="print:hidden"
             >
-              <RefreshCw className="h-4 w-4" />
+              <Link to="/settings">
+                <Settings className="h-4 w-4" />
+              </Link>
             </Button>
-          </div>
-
-          {loading ? (
-            <p className="py-16 text-center text-sm font-semibold text-muted-foreground">
-              {t("Loading…")}
-            </p>
-          ) : error ? (
-            <div className="rounded-xl border border-destructive/50 bg-card p-8 text-center shadow-sm">
-              <p className="text-sm font-semibold">{error}</p>
-              <Button variant="outline" size="sm" className="mt-4" onClick={() => void loadHome()}>
-                {t("Refresh")}
-              </Button>
-            </div>
-          ) : (
-            <div>
-              <div className={`mb-4 rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}>
-                <div className="text-sm font-semibold text-muted-foreground">
-                  {t("All branches today")}
-                </div>
-                <div className="font-display mt-1 text-4xl font-bold tracking-tight tabular">
-                  {taka(combined.total)}
-                </div>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  {t("Cash collected")} {taka(combined.paid)} · {t("Partner receivables")}{" "}
-                  {taka(combined.receivable)} ·{" "}
-                  {countLabel(combined.count, t("invoice"), t("invoices"))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-                {totals.map((bt, i) => (
-                  <BranchButton
-                    key={bt.branch.id}
-                    branch={bt.branch}
-                    todaySales={bt.sales.total}
-                    invoiceCount={bt.sales.count}
-                    onOpen={() => openScreens(i, "daily")}
-                    onMonthly={() => openScreens(i, "monthly")}
-                  />
-                ))}
-              </div>
-              {totals.length === 0 ? (
-                <p className="py-8 text-center text-sm text-muted-foreground">
-                  {t("No branches yet")}
-                </p>
-              ) : null}
-            </div>
-          )}
-        </div>
-      ) : view.kind === "screens" ? (
-        <div
-          className="flex min-h-0 flex-1 flex-col"
-          onTouchStart={onTouchStart}
-          onTouchEnd={onTouchEnd}
-          onKeyDown={onScreensKeyDown}
-          tabIndex={0}
-        >
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={goHome}>
-              <ArrowLeft className="mr-1 h-4 w-4" /> {t("Back to all branches")}
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={() => void signOut()}
+              aria-label={t("Sign out")}
+              className="print:hidden"
+            >
+              <LogOut className="h-4 w-4" />
             </Button>
-            <div className="min-w-0 flex-1">
-              <h2 className="font-display truncate text-xl font-bold tracking-tight">
-                {screensBranch?.name ?? t("Owner dashboard")}
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                {period === "daily"
-                  ? `${formatDhakaDate(today)} · ${t("Daily screens")}`
-                  : period === "monthly"
-                    ? `${monthLabel(month)} · ${t("Monthly deck")}`
-                    : `${yearLabel(year)} · ${t("Yearly deck")}`}
-              </p>
-            </div>
-            {isOwner && (
-              <Button variant="outline" size="icon" asChild aria-label={t("Nightly settings")}>
-                <Link to="/settings">
-                  <Settings className="h-4 w-4" />
-                </Link>
-              </Button>
-            )}
-          </div>
+          </>
+        )}
+      </div>
 
-          {/* Period tabs — the non-swipe way to change screen, for every
-              role (the owner also swipes up/down; keyboard: ArrowUp/Down). */}
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <div
-              className={`flex rounded-md border bg-card p-0.5 ${BOSS_CARD_BORDER}`}
-              role="tablist"
-              aria-label={t("Period")}
+      {/* Controls — branch, date range, export. Never printed. */}
+      <div
+        className={`mb-5 rounded-xl border bg-card p-4 shadow-sm print:hidden ${BOSS_CARD_BORDER}`}
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex min-w-52 flex-1 flex-col gap-1 text-xs font-semibold text-muted-foreground">
+            {t("Branch")}
+            <select
+              value={branchId}
+              onChange={(e) => setBranchId(e.target.value)}
+              className="h-11 rounded-md border bg-background px-3 text-base font-semibold text-foreground"
+              aria-label={t("Branch")}
             >
-              {BOSS_PERIODS.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  role="tab"
-                  aria-selected={period === p}
-                  onClick={() => setPeriod(p)}
-                  className={`rounded px-3 py-1.5 text-sm font-semibold ${
-                    period === p ? "bg-primary text-primary-foreground" : "text-muted-foreground"
-                  }`}
-                >
-                  {t(p === "daily" ? "Daily" : p === "monthly" ? "Monthly" : "Yearly")}
-                </button>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                  {b.is_dealer_house ? ` (${t("Dealer house")})` : ""}
+                </option>
               ))}
-            </div>
-            <div className="flex gap-1">
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => stepPeriod(-1)}
-                disabled={period === "daily"}
-                aria-label={t("Previous screen")}
-              >
-                <ChevronUp className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => stepPeriod(1)}
-                disabled={period === "yearly"}
-                aria-label={t("Next screen")}
-              >
-                <ChevronDown className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <Carousel
-              key={`screens-${branchSession}`}
-              opts={{ align: "start", startIndex: view.branchIndex }}
-              setApi={setBranchApi}
-            >
-              <CarouselContent>
-                {branches.map((b) => (
-                  <CarouselItem key={b.id}>
-                    {period === "daily" ? (
-                      <DailyBranchScreens
-                        branch={{ id: b.id, name: b.name }}
-                        date={today}
-                        isDealerHouse={b.is_dealer_house}
-                        refreshToken={refreshToken}
-                      />
-                    ) : period === "monthly" ? (
-                      <MonthlyDeck
-                        branch={b}
-                        month={month}
-                        onMonthChange={setMonth}
-                        onBack={goHome}
-                        embedded
-                        slideSwipeEnabled={false}
-                        refreshToken={refreshToken}
-                      />
-                    ) : (
-                      <YearlyDeck
-                        branch={b}
-                        year={year}
-                        onYearChange={setYear}
-                        onBack={goHome}
-                        embedded
-                        slideSwipeEnabled={false}
-                        refreshToken={refreshToken}
-                      />
-                    )}
-                  </CarouselItem>
-                ))}
-              </CarouselContent>
-            </Carousel>
-
-            <div className="mt-4 flex items-center justify-center gap-2 pb-2">
-              {branches.map((b, i) => (
-                <button
-                  key={b.id}
-                  onClick={() => branchApi?.scrollTo(i)}
-                  aria-label={`${b.name} (${i + 1} / ${branches.length})`}
-                  className={`h-2.5 rounded-full transition-all ${
-                    i === branchIndex ? "w-7 bg-primary" : "w-2.5 bg-muted-foreground/40"
-                  }`}
-                />
-              ))}
-              <span className="ml-2 text-xs font-semibold text-muted-foreground">
-                {branches.length > 0 ? `${branchIndex + 1} / ${branches.length}` : ""} ·{" "}
-                {t(period === "daily" ? "Daily" : period === "monthly" ? "Monthly" : "Yearly")}
-              </span>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="py-16 text-center">
-          <Button variant="outline" onClick={goHome}>
-            {t("Back to all branches")}
+              <option value="all">{t("All branches")}</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+            {t("From date")}
+            <input
+              type="date"
+              value={from}
+              max={to || undefined}
+              onChange={(e) => setFrom(e.target.value)}
+              className="h-11 rounded-md border bg-background px-3 text-base font-semibold text-foreground"
+              aria-label={t("From date")}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+            {t("To date")}
+            <input
+              type="date"
+              value={to}
+              min={from || undefined}
+              onChange={(e) => setTo(e.target.value)}
+              className="h-11 rounded-md border bg-background px-3 text-base font-semibold text-foreground"
+              aria-label={t("To date")}
+            />
+          </label>
+          <Button
+            variant="outline"
+            className="h-11"
+            onClick={() => {
+              setFrom(today);
+              setTo(today);
+            }}
+          >
+            {t("Today")}
+          </Button>
+          <Button
+            variant="outline"
+            className="h-11"
+            onClick={() => {
+              setFrom(`${today.slice(0, 8)}01`);
+              setTo(today);
+            }}
+          >
+            {t("This month")}
           </Button>
         </div>
-      )}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button
+            className="h-11 flex-1 sm:flex-none"
+            onClick={() => window.print()}
+            disabled={!data}
+          >
+            <Printer className="mr-2 h-4 w-4" /> {t("Print / PDF")}
+          </Button>
+          <Button
+            variant="outline"
+            className="h-11 flex-1 sm:flex-none"
+            onClick={exportExcel}
+            disabled={!data}
+          >
+            <FileSpreadsheet className="mr-2 h-4 w-4" /> {t("Excel download")}
+          </Button>
+          <Button
+            variant="outline"
+            className="h-11"
+            onClick={() => void load()}
+            aria-label={t("Refresh")}
+          >
+            <RefreshCw className="mr-2 h-4 w-4" /> {t("Refresh")}
+          </Button>
+        </div>
+        {!rangeValid && (
+          <p className="mt-2 text-sm font-semibold text-destructive">
+            {t("The From date cannot be after the To date.")}
+          </p>
+        )}
+      </div>
+
+      {loading && !data ? (
+        <p className="py-16 text-center text-sm font-semibold text-muted-foreground">
+          {t("Loading…")}
+        </p>
+      ) : error && !data ? (
+        <div className="rounded-xl border border-destructive/50 bg-card p-8 text-center shadow-sm">
+          <p className="text-sm font-semibold">{error}</p>
+          <Button variant="outline" size="sm" className="mt-4" onClick={() => void load()}>
+            {t("Refresh")}
+          </Button>
+        </div>
+      ) : data ? (
+        <div className="space-y-6">
+          {error && (
+            <p className="rounded-lg border border-destructive/50 bg-card px-4 py-2 text-sm font-semibold print:hidden">
+              {error}
+            </p>
+          )}
+
+          {/* Summary strip — the day's headline numbers, big and plain. */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <SummaryCard
+              label={t("Sales total")}
+              value={taka(data.salesTotals.total)}
+              sub={`${data.salesTotals.count} ${t("invoices")} · ${data.salesTotals.qty} ${t("phones")}`}
+            />
+            <SummaryCard
+              label={t("Purchases total")}
+              value={taka(data.purchaseTotals.total)}
+              sub={`${data.purchaseTotals.count} ${t("purchases")} · ${data.purchaseTotals.qty} ${t("phones")}`}
+            />
+            <SummaryCard
+              label={t("Customer due")}
+              value={taka(data.customerDueTotal)}
+              sub={`${t("Partner receivable")} ${taka(data.partnerTotal)}`}
+            />
+            <SummaryCard
+              label={t("Stock value (cost)")}
+              value={taka(data.stockTotals.costValue)}
+              sub={`${data.stockTotals.qty} ${t("phones in stock")}`}
+            />
+          </div>
+
+          {/* 1. Customer due + partner receivable groups */}
+          <ReportSection
+            title={t("Customer due")}
+            note={`${t("Current position as of")} ${formatDhakaDate(today)}`}
+            totals={`${t("Customer due")} ${taka(data.customerDueTotal)} · ${t("Partner receivable")} ${taka(data.partnerTotal)}`}
+          >
+            <h3 className="mb-2 text-base font-bold">
+              {t("Customer dues")} — {taka(data.customerDueTotal)}
+              {data.customerOverdueTotal > 0
+                ? ` (${t("Overdue")} ${taka(data.customerOverdueTotal)})`
+                : ""}
+            </h3>
+            <RegisterTable
+              columns={[
+                t("Customer"),
+                t("Phone"),
+                ...(branchId === "all" ? [t("Branch")] : []),
+                t("Oldest due date"),
+                t("Due installments"),
+                t("Overdue"),
+                t("Due amount"),
+              ]}
+              emptyText={t("No customer dues")}
+              rows={data.customerDues.map((r) => [
+                r.name,
+                r.phone || "—",
+                ...(branchId === "all" ? [r.branch] : []),
+                r.oldestDueDate || "—",
+                String(r.dueCount),
+                r.overdue > 0 ? taka(r.overdue) : "—",
+                taka(r.due),
+              ])}
+            />
+            {data.partnerGroups.map((g) => (
+              <div key={g.partner} className="mt-5">
+                <h3 className="mb-2 text-base font-bold">
+                  {t("Partner receivable")}: {g.partner} — {taka(g.subtotal)}
+                </h3>
+                <RegisterTable
+                  columns={[
+                    t("Date"),
+                    t("Customer"),
+                    t("Phone"),
+                    ...(branchId === "all" ? [t("Branch")] : []),
+                    t("Invoice"),
+                    t("Status"),
+                    t("Receivable amount"),
+                  ]}
+                  emptyText={t("No partner receivables")}
+                  rows={g.rows.map((r) => [
+                    r.date,
+                    r.customer,
+                    r.phone || "—",
+                    ...(branchId === "all" ? [r.branch] : []),
+                    r.invoice || "—",
+                    t(r.status === "pending" ? "Pending" : r.status),
+                    taka(r.amount),
+                  ])}
+                />
+              </div>
+            ))}
+            {data.partnerGroups.length === 0 && (
+              <p className="mt-4 text-sm text-muted-foreground">{t("No partner receivables")}</p>
+            )}
+          </ReportSection>
+
+          {/* 2. Stock details — no IMEI anywhere */}
+          <ReportSection
+            title={t("Stock details")}
+            note={`${t("Current position as of")} ${formatDhakaDate(today)} · ${t("IMEI numbers are not shown")}`}
+            totals={`${data.stockTotals.qty} ${t("phones")} · ${t("Cost value")} ${taka(data.stockTotals.costValue)} · ${t("Selling value")} ${taka(data.stockTotals.retailValue)}`}
+          >
+            <RegisterTable
+              columns={[
+                t("Brand"),
+                t("Model"),
+                t("Variant"),
+                t("Qty"),
+                t("Unit cost"),
+                t("Cost value"),
+                t("Unit price"),
+                t("Selling value"),
+                t("Damaged"),
+                t("In transit"),
+              ]}
+              emptyText={t("No stock")}
+              rows={data.stock.map((r) => [
+                r.brand,
+                r.model,
+                r.variant || "—",
+                String(r.qty),
+                taka(r.unitCost),
+                taka(r.costValue),
+                taka(r.unitPrice),
+                taka(r.retailValue),
+                r.damagedQty > 0 ? String(r.damagedQty) : "—",
+                r.inTransitQty > 0 ? String(r.inTransitQty) : "—",
+              ])}
+            />
+          </ReportSection>
+
+          {/* 3. Sales register — all sale types */}
+          <ReportSection
+            title={t("Sales register")}
+            note={`${formatDhakaDate(from)}${to !== from ? ` — ${formatDhakaDate(to)}` : ""} · ${t("All sale types")}`}
+            totals={`${data.salesTotals.count} ${t("invoices")} · ${t("Total")} ${taka(data.salesTotals.total)} · ${t("Paid")} ${taka(data.salesTotals.paid)} · ${t("Due")} ${taka(data.salesTotals.due)}${data.salesTotals.returned > 0 ? ` · ${data.salesTotals.returned} ${t("returned")}` : ""}`}
+          >
+            <RegisterTable
+              columns={[
+                t("Date"),
+                t("Invoice"),
+                ...(branchId === "all" ? [t("Branch")] : []),
+                t("Customer"),
+                t("Products"),
+                t("Qty"),
+                t("Type"),
+                t("Method"),
+                t("Total"),
+                t("Paid"),
+                t("Due"),
+              ]}
+              emptyText={t("No sales in this period")}
+              rows={data.sales.map((r) => [
+                `${r.date} ${r.time}`,
+                r.status === "returned" ? `${r.invoice} (${t("Returned")})` : r.invoice,
+                ...(branchId === "all" ? [r.branch] : []),
+                r.phone ? `${r.customer} · ${r.phone}` : r.customer,
+                r.products,
+                String(r.qty),
+                t(
+                  r.type === "installment"
+                    ? "Installment"
+                    : r.type === "cash"
+                      ? "Cash sale"
+                      : r.type,
+                ),
+                r.method,
+                taka(r.total),
+                taka(r.paid),
+                r.due > 0 ? taka(r.due) : "—",
+              ])}
+            />
+          </ReportSection>
+
+          {/* 4. Purchase register */}
+          <ReportSection
+            title={t("Purchase register")}
+            note={`${formatDhakaDate(from)}${to !== from ? ` — ${formatDhakaDate(to)}` : ""}`}
+            totals={`${data.purchaseTotals.count} ${t("purchases")} · ${t("Total")} ${taka(data.purchaseTotals.total)} · ${t("Paid")} ${taka(data.purchaseTotals.paid)} · ${t("Due")} ${taka(data.purchaseTotals.due)}`}
+          >
+            <RegisterTable
+              columns={[
+                t("Date"),
+                ...(branchId === "all" ? [t("Branch")] : []),
+                t("Supplier"),
+                t("Supplier invoice"),
+                t("Products"),
+                t("Qty"),
+                t("Total"),
+                t("Paid"),
+                t("Due"),
+              ]}
+              emptyText={t("No purchases in this period")}
+              rows={data.purchases.map((r) => [
+                r.date,
+                ...(branchId === "all" ? [r.branch] : []),
+                r.phone ? `${r.supplier} · ${r.phone}` : r.supplier,
+                r.invoice || "—",
+                r.products,
+                r.returnedQty > 0 ? `${r.qty} (−${r.returnedQty} ${t("returned")})` : String(r.qty),
+                taka(r.total - r.returned),
+                taka(r.paid),
+                r.due > 0 ? taka(r.due) : "—",
+              ])}
+            />
+          </ReportSection>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-/** One branch card: name, today's sales, live dot. Flat business card — no brand colour, no gradient, no gloss. */
-function BranchButton({
-  branch,
-  todaySales,
-  invoiceCount,
-  onOpen,
-  onMonthly,
-}: {
-  branch: BossBranch;
-  todaySales: number;
-  invoiceCount: number;
-  onOpen: () => void;
-  onMonthly: () => void;
-}) {
-  const { t } = useT();
+function SummaryCard({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-      className={`min-h-32 cursor-pointer rounded-xl border bg-card p-5 text-left shadow-sm transition-colors hover:border-primary/50 hover:shadow ${BOSS_CARD_BORDER}`}
-    >
-      <span className="flex items-start justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-          <span className="h-2 w-2 rounded-full bg-emerald-600" />
-          {t("Live")}
-        </span>
-        <button
-          type="button"
-          aria-label={`${t("Monthly report")} — ${branch.name}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onMonthly();
-          }}
-          className={`rounded-md border bg-card p-1.5 text-muted-foreground transition-colors hover:text-foreground ${BOSS_CARD_BORDER}`}
-        >
-          <CalendarDays className="h-4 w-4" />
-        </button>
-      </span>
-      <span className="font-display mt-3 block truncate text-lg leading-tight font-bold">
-        {branch.name}
-      </span>
-      <span className="block text-xs font-semibold text-muted-foreground">
-        {branch.is_dealer_house ? t("Dealer house") : (branch.brand ?? t("Branch"))}
-      </span>
-      <span className="font-display mt-2 block text-2xl font-bold tracking-tight tabular">
-        {taka(todaySales)}
-      </span>
-      <span className="block text-[11px] font-semibold text-muted-foreground">
-        {t("Today's sales")} · {countLabel(invoiceCount, t("invoice"), t("invoices"))}
-      </span>
+    <div className={`rounded-xl border bg-card p-4 shadow-sm ${BOSS_CARD_BORDER}`}>
+      <div className="text-xs font-bold tracking-wide text-muted-foreground uppercase">{label}</div>
+      <div className="font-display mt-1 text-2xl font-bold tracking-tight tabular sm:text-3xl">
+        {value}
+      </div>
+      <div className="mt-1 text-xs font-semibold text-muted-foreground">{sub}</div>
+    </div>
+  );
+}
+
+function ReportSection({
+  title,
+  note,
+  totals,
+  children,
+}: {
+  title: string;
+  note: string;
+  totals: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className={`rounded-xl border bg-card p-4 shadow-sm sm:p-5 ${BOSS_CARD_BORDER}`}>
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 border-b pb-3">
+        <div>
+          <h2 className="font-display text-xl font-bold tracking-tight">{title}</h2>
+          <p className="text-xs font-semibold text-muted-foreground">{note}</p>
+        </div>
+        <p className="text-sm font-bold tabular">{totals}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Register table: a real table on desktop/print, labelled cards on
+ * phones (the app-wide .card-table pattern in styles.css), so the
+ * owner can read every figure at ~360px without sideways scrolling.
+ */
+function RegisterTable({
+  columns,
+  rows,
+  emptyText,
+}: {
+  columns: string[];
+  rows: string[][];
+  emptyText: string;
+}) {
+  if (rows.length === 0) {
+    return <p className="py-4 text-sm text-muted-foreground">{emptyText}</p>;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="card-table w-full border-collapse text-sm">
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th
+                key={c}
+                className="border-b-2 px-2 py-2 text-left text-xs font-bold tracking-wide whitespace-nowrap text-muted-foreground uppercase"
+              >
+                {c}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i} className="border-b last:border-b-0">
+              {row.map((cell, j) => (
+                <td
+                  key={j}
+                  data-label={columns[j]}
+                  className={`px-2 py-2 align-top tabular ${j === row.length - 1 ? "font-bold" : ""}`}
+                >
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
