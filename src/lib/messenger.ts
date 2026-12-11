@@ -29,3 +29,21 @@ export function openMessenger(conversationId?: string, options?: { reply?: boole
 export function dispatchChatUnreadRefresh(): void {
   window.dispatchEvent(new CustomEvent(CHAT_UNREAD_REFRESH_EVENT));
 }
+
+/**
+ * Start-call requests from a direct-chat header. The call provider
+ * (mounted in the authenticated layout, always listening — unlike the
+ * Messenger panel) owns the call; the header just asks.
+ */
+export const START_CALL_EVENT = "chat:start-call";
+
+export function startChatCall(conversationId: string, otherName: string): void {
+  window.dispatchEvent(
+    new CustomEvent<{ conversationId: string; otherName: string }>(START_CALL_EVENT, {
+      detail: { conversationId, otherName },
+    }),
+  );
+}
+
+/** Wake the call provider: a queued open-call request is waiting. */
+export const OPEN_CALL_EVENT = "chat:open-call";

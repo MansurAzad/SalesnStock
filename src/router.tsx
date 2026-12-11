@@ -2,12 +2,16 @@ import { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 import { captureOpenChatFromUrl } from "./lib/open-chat";
+import { captureOpenCallFromUrl } from "./lib/open-call";
 
 export const getRouter = () => {
   // Notification tap cold start (/?chat=<id>): capture into the
   // pending-open queue BEFORE the index route redirects and drops
   // the query string. No-op on the server / without the param.
   captureOpenChatFromUrl();
+  // Incoming-call push tap cold start (/?call=<id>): same capture,
+  // before the redirect drops it. The call provider consumes it.
+  captureOpenCallFromUrl();
   const queryClient = new QueryClient({
     defaultOptions: {
       // Queries pause while offline (navigator.onLine) so saved data is shown instead of being wiped.

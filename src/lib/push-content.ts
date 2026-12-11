@@ -81,3 +81,33 @@ export function buildChatPushPayload(input: {
     badgeCount: Math.max(0, Math.floor(input.badgeCount) || 0),
   };
 }
+
+/** Incoming audio-call push payload (Phase 2). */
+export interface CallPushPayload {
+  /** Discriminator the service worker branches on. */
+  type: "call";
+  title: string;
+  body: string;
+  /** One notification per call; replaces any earlier ring for it. */
+  tag: string;
+  /** App-relative URL the notification click opens. */
+  url: string;
+  callId: string;
+  conversationId: string;
+}
+
+export function buildCallPushPayload(input: {
+  callId: string;
+  conversationId: string;
+  callerName: string;
+}): CallPushPayload {
+  return {
+    type: "call",
+    title: truncate(input.callerName || "অডিও কল", 60),
+    body: "অডিও কল আসছে…",
+    tag: `call-${input.callId}`,
+    url: `/?call=${encodeURIComponent(input.callId)}`,
+    callId: input.callId,
+    conversationId: input.conversationId,
+  };
+}

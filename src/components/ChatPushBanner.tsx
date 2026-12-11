@@ -7,6 +7,7 @@ import {
   ensurePushSubscription,
   getPushDiagnostics,
   pushBannerVisible,
+  pushErrorGuidanceKey,
   sendTestPush,
   type PushDiagnostics,
   type PushTestResult,
@@ -59,7 +60,9 @@ export function ChatPushBanner() {
       if (next === "enabled") toast.success(t("Notifications are on"));
       else if (next === "blocked") toast.error(t("Notifications are blocked on this phone"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("Could not turn on notifications"));
+      const message = e instanceof Error ? e.message : "";
+      const guidance = message ? pushErrorGuidanceKey(message) : null;
+      toast.error(guidance ? t(guidance) : message || t("Could not turn on notifications"));
     } finally {
       setBusy(false);
       void refresh();
@@ -126,10 +129,16 @@ export function ChatPushBanner() {
     </p>
   ) : null;
 
+  const errorGuidance = diag.lastError ? pushErrorGuidanceKey(diag.lastError) : null;
   const errorLine = diag.lastError ? (
-    <p className="w-full text-xs text-destructive">
-      {t("Last error")}: {diag.lastError}
-    </p>
+    <div className="w-full">
+      {errorGuidance ? (
+        <p className="text-sm font-medium text-destructive">{t(errorGuidance)}</p>
+      ) : null}
+      <p className="text-xs text-muted-foreground">
+        {t("Last error")}: {diag.lastError}
+      </p>
+    </div>
   ) : null;
 
   if (state === "enabled") {

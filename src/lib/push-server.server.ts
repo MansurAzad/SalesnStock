@@ -13,6 +13,7 @@ import {
   normalizeVapidSubject,
   sendWebPush,
   vapidProblem,
+  type PushSendOptions,
   type PushSendResult,
   type VapidConfig,
 } from "@/lib/web-push.server";
@@ -109,13 +110,20 @@ export async function sendToSubscriptions(
   subs: StoredSubscription[],
   payloadFor: (sub: StoredSubscription) => string,
   vapid: VapidConfig,
+  options?: PushSendOptions,
 ): Promise<{ sent: number; failed: number; pruned: number; attempts: PushAttempt[] }> {
   const attempts: PushAttempt[] = [];
   const deadEndpoints: string[] = [];
   let sent = 0;
   await Promise.all(
     subs.map(async (sub) => {
-      const result: PushSendResult = await sendWebPush(sub, payloadFor(sub), vapid);
+      const result: PushSendResult = await sendWebPush(
+        sub,
+        payloadFor(sub),
+        vapid,
+        undefined,
+        options,
+      );
       attempts.push({
         host: endpointHost(sub.endpoint),
         ok: result.ok,
@@ -166,6 +174,7 @@ export async function unreadCountFor(admin: SupabaseClient, userId: string): Pro
       rows.map((r) => r.conversation_id),
     )
     .neq("sender_id", userId)
+    .neq("kind", "call")
     .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(1000);

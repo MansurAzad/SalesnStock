@@ -318,6 +318,43 @@ export async function getPushDiagnostics(): Promise<PushDiagnostics> {
   };
 }
 
+/**
+ * Is this PostgREST error "the save_push_subscription RPC does not
+ * exist yet" (migration 0083 not applied)? Then the client falls back
+ * to the direct own-row upsert so nothing regresses before the apply.
+ * Pure; unit-tested.
+ */
+export function isMissingSavePushRpcError(error: {
+  code?: string | null;
+  message?: string | null;
+}): boolean {
+  if (error.code === "PGRST202") return true;
+  const message = (error.message ?? "").toLowerCase();
+  return (
+    message.includes("save_push_subscription") &&
+    (message.includes("could not find") ||
+      message.includes("schema cache") ||
+      message.includes("does not exist"))
+  );
+}
+
+/**
+ * Translate a raw save failure into a plain-language guidance key for
+ * the banner (i18n key, English source). The shared-browser case: the
+ * endpoint row belongs to another account, so the direct upsert hits
+ * the own-row RLS policy. After 0083 the RPC reassigns the device on
+ * Turn on; before it is applied this tells the user what happened
+ * instead of showing raw SQL. Returns null for unknown errors (raw
+ * detail stays secondary). Pure; unit-tested.
+ */
+export function pushErrorGuidanceKey(message: string): string | null {
+  const m = message.toLowerCase();
+  if (m.includes("row-level security") && m.includes("push_subscriptions")) {
+    return "This browser is saved for another account — tap Turn on again and notifications will move to this account";
+  }
+  return null;
+}
+
 async function saveSubscription(subscription: PushSubscription): Promise<void> {
   const {
     data: { user },
@@ -326,6 +363,21 @@ async function saveSubscription(subscription: PushSubscription): Promise<void> {
   const json = subscription.toJSON();
   const row = subscriptionToRow(user.id, json, navigator.userAgent ?? "");
   if (!row) throw new Error("Could not read the push subscription");
+  // Preferred path (migration 0083): SECURITY DEFINER RPC reassigns
+  // this browser's endpoint to the signed-in account — on a shared
+  // desktop the row may belong to whoever enabled notifications
+  // before, which the own-row RLS upsert below cannot touch.
+  const { error: rpcError } = await db.rpc("save_push_subscription", {
+    _endpoint: row.endpoint,
+    _p256dh: row.p256dh,
+    _auth: row.auth,
+    _user_agent: row.user_agent,
+  });
+  if (!rpcError) return;
+  if (!isMissingSavePushRpcError(rpcError)) {
+    throw new Error(rpcError.message || "Could not save the push subscription");
+  }
+  // 0083 not applied yet: direct own-row upsert (pre-0083 behaviour).
   const { error } = await db.from("push_subscriptions").upsert(row, { onConflict: "endpoint" });
   if (error) throw new Error(error.message || "Could not save the push subscription");
 }

@@ -1,0 +1,280 @@
+/**
+ * 1-to-1 audio calls — pure logic shared by the call UI, the server
+ * routes and unit tests. No Supabase, no browser APIs here; the data
+ * layer is src/lib/call-api.ts and the WebRTC engine is
+ * src/lib/call-engine.ts.
+ *
+ * The durable state machine lives in migration 0082 (chat_calls +
+ * SECURITY DEFINER RPCs). This module mirrors it for the UI so screens
+ * can be decided locally without guessing: which screen a call row
+ * means for me, when a ring has timed out, what a call-log line says.
+ */
+
+export type ChatCallStatus =
+  "ringing" | "accepted" | "declined" | "ended" | "missed" | "cancelled" | "busy";
+
+export interface ChatCall {
+  id: string;
+  conversation_id: string;
+  caller_id: string;
+  callee_id: string;
+  status: ChatCallStatus;
+  started_at: string;
+  answered_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+}
+
+/** How long the callee's phone rings before the call is missed. */
+export const CALL_RING_TIMEOUT_MS = 45_000;
+
+export const TERMINAL_CALL_STATUSES: readonly ChatCallStatus[] = [
+  "declined",
+  "ended",
+  "missed",
+  "cancelled",
+  "busy",
+];
+
+export function isTerminalCallStatus(status: ChatCallStatus): boolean {
+  return TERMINAL_CALL_STATUSES.includes(status);
+}
+
+/** The other party's user id, or null when I am not in this call. */
+export function otherPartyId(
+  call: Pick<ChatCall, "caller_id" | "callee_id">,
+  myId: string,
+): string | null {
+  if (call.caller_id === myId) return call.callee_id;
+  if (call.callee_id === myId) return call.caller_id;
+  return null;
+}
+
+export type CallScreen =
+  | "outgoing" // I called, waiting for an answer
+  | "incoming" // they called, I can answer/decline
+  | "in-call" // connected (or connecting media)
+  | "finished"; // terminal: show the plain-language result briefly
+
+/** Which screen a call row means for me. Null when it is not my call. */
+export function callScreenFor(
+  call: Pick<ChatCall, "caller_id" | "callee_id" | "status">,
+  myId: string,
+): CallScreen | null {
+  if (otherPartyId(call, myId) === null) return null;
+  if (isTerminalCallStatus(call.status)) return "finished";
+  if (call.status === "accepted") return "in-call";
+  return call.caller_id === myId ? "outgoing" : "incoming";
+}
+
+/**
+ * Plain Bangla result line for a finished call, from MY point of view.
+ * Staff read these on the call screen and in the chat call-log.
+ */
+export function callResultLabel(
+  call: Pick<ChatCall, "caller_id" | "callee_id" | "status" | "answered_at" | "ended_at">,
+  myId: string,
+): string {
+  const iCalled = call.caller_id === myId;
+  switch (call.status) {
+    case "ended": {
+      const seconds = callDurationSeconds(call);
+      return seconds !== null ? `কল শেষ • ${formatCallDuration(seconds)}` : "কল শেষ";
+    }
+    case "missed":
+      return iCalled ? "কল ধরা হয়নি" : "মিসড কল";
+    case "declined":
+      return iCalled ? "কল কেটে দেওয়া হয়েছে" : "কল বাতিল করেছেন";
+    case "cancelled":
+      return iCalled ? "কল বাতিল করেছেন" : "কল বাতিল করা হয়েছে";
+    case "busy":
+      return "ব্যস্ত আছেন — পরে আবার চেষ্টা করুন";
+    default:
+      return "";
+  }
+}
+
+/** Talk seconds for an answered call, else null. */
+export function callDurationSeconds(
+  call: Pick<ChatCall, "answered_at" | "ended_at">,
+  nowMs: number = Date.now(),
+): number | null {
+  if (!call.answered_at) return null;
+  const start = new Date(call.answered_at).getTime();
+  const end = call.ended_at ? new Date(call.ended_at).getTime() : nowMs;
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  return Math.max(0, Math.floor((end - start) / 1000));
+}
+
+/** "0:07", "12:34", "1:02:03" — call timer / duration label. */
+export function formatCallDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds) || 0);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+/** True when a ringing call has rung past the timeout (→ missed). */
+export function isRingExpired(
+  call: Pick<ChatCall, "status" | "started_at">,
+  nowMs: number = Date.now(),
+  timeoutMs: number = CALL_RING_TIMEOUT_MS,
+): boolean {
+  if (call.status !== "ringing") return false;
+  const started = new Date(call.started_at).getTime();
+  return !Number.isNaN(started) && nowMs - started >= timeoutMs;
+}
+
+/** Milliseconds of ring left (0 when expired / not ringing). */
+export function ringRemainingMs(
+  call: Pick<ChatCall, "status" | "started_at">,
+  nowMs: number = Date.now(),
+  timeoutMs: number = CALL_RING_TIMEOUT_MS,
+): number {
+  if (call.status !== "ringing") return 0;
+  const started = new Date(call.started_at).getTime();
+  if (Number.isNaN(started)) return 0;
+  return Math.max(0, timeoutMs - (nowMs - started));
+}
+
+/**
+ * Should this incoming ringing call take over my screen? Only when it
+ * is addressed to me, still ringing, not expired, and I am not already
+ * in another live call (that case is 'busy' server-side; a second
+ * ringing row for me should never hijack the current call screen).
+ */
+export function shouldShowIncoming(
+  call: ChatCall,
+  myId: string,
+  activeCallId: string | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (call.callee_id !== myId || call.status !== "ringing") return false;
+  if (isRingExpired(call, nowMs)) return false;
+  if (activeCallId && activeCallId !== call.id) return false;
+  return true;
+}
+
+// ------------------------------------------------------------ signaling
+/**
+ * WebRTC signaling payloads over the private broadcast channel
+ * call:<call-id> (migration 0082 authorizes only caller+callee).
+ * Validation here is defence in depth: a payload is accepted only for
+ * THIS call and only from the OTHER party, with sane SDP/ICE shapes
+ * and size caps, so a stray or spoofed message can never drive the
+ * peer connection.
+ */
+export type SignalKind = "offer" | "answer" | "ice" | "hangup" | "ready";
+
+export interface SignalMessage {
+  kind: SignalKind;
+  callId: string;
+  from: string;
+  /** SDP text for offer/answer. */
+  sdp?: string;
+  /** ICE candidate fields (candidate string may be empty = end). */
+  candidate?: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+}
+
+const SIGNAL_KINDS: readonly SignalKind[] = ["offer", "answer", "ice", "hangup", "ready"];
+const MAX_SDP_CHARS = 64_000;
+const MAX_CANDIDATE_CHARS = 2_000;
+
+export function parseSignalMessage(
+  raw: unknown,
+  expected: { callId: string; otherUserId: string },
+): SignalMessage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const msg = raw as Record<string, unknown>;
+  if (typeof msg["kind"] !== "string" || !SIGNAL_KINDS.includes(msg["kind"] as SignalKind)) {
+    return null;
+  }
+  if (msg["callId"] !== expected.callId) return null;
+  if (msg["from"] !== expected.otherUserId) return null;
+  const kind = msg["kind"] as SignalKind;
+  const out: SignalMessage = { kind, callId: expected.callId, from: expected.otherUserId };
+  if (kind === "offer" || kind === "answer") {
+    if (typeof msg["sdp"] !== "string" || msg["sdp"].length === 0) return null;
+    if (msg["sdp"].length > MAX_SDP_CHARS) return null;
+    out.sdp = msg["sdp"];
+  }
+  if (kind === "ice") {
+    if (typeof msg["candidate"] !== "string") return null;
+    if (msg["candidate"].length > MAX_CANDIDATE_CHARS) return null;
+    out.candidate = msg["candidate"];
+    out.sdpMid = typeof msg["sdpMid"] === "string" ? msg["sdpMid"].slice(0, 64) : null;
+    out.sdpMLineIndex =
+      typeof msg["sdpMLineIndex"] === "number" && Number.isFinite(msg["sdpMLineIndex"])
+        ? Math.floor(msg["sdpMLineIndex"])
+        : null;
+  }
+  return out;
+}
+
+/** Broadcast channel name for a call's signaling. */
+export function callChannelName(callId: string): string {
+  return `call:${callId}`;
+}
+
+// ------------------------------------------------------------------ ICE
+export interface IceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+/** Free Google STUN — enough on most home/shop Wi-Fi and mobile data. */
+export const DEFAULT_ICE_SERVERS: IceServerConfig[] = [
+  { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+];
+
+/**
+ * Shape /api/ice-servers output into RTCIceServer[]. Anything malformed
+ * falls back to STUN-only — a bad TURN config must never break calling
+ * outright. Only stun:/turn:/turns: URLs are accepted.
+ */
+export function shapeIceServers(raw: unknown): IceServerConfig[] {
+  const list = (raw as { iceServers?: unknown } | null)?.iceServers;
+  if (!Array.isArray(list)) return DEFAULT_ICE_SERVERS;
+  const out: IceServerConfig[] = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue;
+    const e = entry as Record<string, unknown>;
+    const urlsRaw = Array.isArray(e["urls"]) ? e["urls"] : [e["urls"]];
+    const urls = urlsRaw.filter(
+      (u): u is string => typeof u === "string" && /^(stun|turn|turns):[^\s]+$/.test(u.trim()),
+    );
+    if (urls.length === 0) continue;
+    const server: IceServerConfig = { urls: urls.length === 1 ? urls[0]! : urls };
+    if (typeof e["username"] === "string" && e["username"]) server.username = e["username"];
+    if (typeof e["credential"] === "string" && e["credential"]) {
+      server.credential = e["credential"];
+    }
+    out.push(server);
+  }
+  return out.length > 0 ? out : DEFAULT_ICE_SERVERS;
+}
+
+/**
+ * Server-side: build the ICE list from TURN env values. TURN_URLS is
+ * comma/space separated; username/credential apply to turn:/turns:
+ * entries. Returns STUN-only when TURN is not configured.
+ */
+export function iceServersFromEnv(env: {
+  TURN_URLS?: string;
+  TURN_USERNAME?: string;
+  TURN_CREDENTIAL?: string;
+}): IceServerConfig[] {
+  const urls = (env.TURN_URLS ?? "")
+    .split(/[\s,]+/)
+    .map((u) => u.trim())
+    .filter((u) => /^(turn|turns):[^\s]+$/.test(u));
+  if (urls.length === 0) return DEFAULT_ICE_SERVERS;
+  const turn: IceServerConfig = { urls };
+  if (env.TURN_USERNAME?.trim()) turn.username = env.TURN_USERNAME.trim();
+  if (env.TURN_CREDENTIAL?.trim()) turn.credential = env.TURN_CREDENTIAL.trim();
+  return [...DEFAULT_ICE_SERVERS, turn];
+}

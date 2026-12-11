@@ -84,6 +84,12 @@ export const Route = createFileRoute("/api/chat-push")({
           return new Response("Only the sender can notify", { status: 403 });
         }
         if (message.deleted_at) return Response.json({ ok: true, skipped: "deleted" });
+        // Call-log rows (kind 'call', migration 0082) never push: the
+        // ring already notified, and a "missed call" buzz after the
+        // fact would only confuse. The client never asks either.
+        if (message.kind === "call") {
+          return Response.json({ ok: true, sent: 0, skipped: "call log" });
+        }
         if (Date.now() - new Date(message.created_at as string).getTime() > FRESH_MS) {
           return Response.json({ ok: true, skipped: "stale message" });
         }

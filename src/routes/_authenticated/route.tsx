@@ -51,6 +51,7 @@ import { GlobalSearch } from "@/components/GlobalSearch";
 import { ChatFab } from "@/components/ChatFab";
 import { ChatBell } from "@/components/ChatBell";
 import { Messenger } from "@/components/Messenger";
+import { ChatCallProvider } from "@/components/ChatCallProvider";
 import { openMessenger } from "@/lib/messenger";
 import { useEffect, useState } from "react";
 import { logoSrc } from "@/lib/brand";
@@ -174,6 +175,8 @@ function Layout() {
         {/* Messenger only — no FAB, no sidebar here: the boss page
             carries its own messages button in its top bar. */}
         <Messenger />
+        {/* Audio calls: always listening, even on the owner screen. */}
+        <ChatCallProvider />
       </div>
     );
   }
@@ -338,6 +341,8 @@ function Layout() {
           itself, available on every page in the normal layout. */}
       <ChatFab />
       <Messenger />
+      {/* Audio calls: incoming ring + call screen on every page. */}
+      <ChatCallProvider />
     </div>
   );
 }
