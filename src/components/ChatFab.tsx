@@ -3,6 +3,7 @@ import { MessageSquare } from "lucide-react";
 import { fetchConversations, totalUnread } from "@/lib/chat";
 import { useMe } from "@/lib/erp";
 import { CHAT_UNREAD_REFRESH_EVENT, openMessenger } from "@/lib/messenger";
+import { ensurePushSubscription, syncAppBadge } from "@/lib/push";
 import { useT } from "@/lib/i18n";
 
 /**
@@ -28,7 +29,10 @@ export function ChatFab() {
   const refresh = useCallback(async () => {
     try {
       const list = await fetchConversations();
-      setUnread(totalUnread(list, myId));
+      const count = totalUnread(list, myId);
+      setUnread(count);
+      // App-icon badge follows the same count (muted excluded).
+      void syncAppBadge(count);
     } catch {
       // Badge keeps its last value; the panel surfaces the error.
     }
@@ -36,6 +40,9 @@ export function ChatFab() {
 
   useEffect(() => {
     void refresh();
+    // If notification permission was already granted, keep this
+    // device's push subscription stored (never prompts here).
+    void ensurePushSubscription();
   }, [refresh]);
 
   useEffect(() => {
@@ -49,13 +56,13 @@ export function ChatFab() {
       type="button"
       onClick={() => openMessenger()}
       aria-label={t("Messages")}
-      className="fixed right-4 bottom-20 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:right-6 md:bottom-6 print:hidden"
+      className="fixed right-4 bottom-20 z-40 flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:right-6 md:bottom-6 md:h-14 md:w-14 print:hidden"
     >
-      <MessageSquare className="h-6 w-6" />
+      <MessageSquare className="h-5 w-5 md:h-6 md:w-6" />
       {unread > 0 && (
         <span
           aria-label={`${unread} ${t("unread messages")}`}
-          className="absolute -top-1 -right-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-destructive px-1.5 text-xs font-bold text-destructive-foreground"
+          className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground md:h-6 md:min-w-6 md:px-1.5 md:text-xs"
         >
           {unread > 99 ? "99+" : unread}
         </span>

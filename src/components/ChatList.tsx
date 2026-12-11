@@ -9,6 +9,7 @@ import {
   type ChatUser,
 } from "@/lib/chat";
 import { useT } from "@/lib/i18n";
+import { ChatPushBanner } from "./ChatPushBanner";
 
 /** Display title: group title, or the other person's name for a direct chat. */
 export function chatTitle(
@@ -151,6 +152,8 @@ export function ChatList({
           </button>
         )}
       </div>
+
+      <ChatPushBanner />
 
       {loading ? (
         <p className="py-16 text-center text-sm text-muted-foreground">{t("Loading…")}</p>

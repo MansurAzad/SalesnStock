@@ -108,6 +108,34 @@ export function Messenger() {
     return () => window.removeEventListener(MESSENGER_OPEN_EVENT, onOpen);
   }, []);
 
+  // Push notification click: the service worker either focuses this
+  // window and posts { type: "open-chat", conversationId }, or opens
+  // a fresh window at /?chat=<id>. Handle both.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const chatId = params.get("chat");
+    if (chatId) {
+      pendingConversationId.current = chatId;
+      setOpen(true);
+      params.delete("chat");
+      const query = params.toString();
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+      );
+    }
+    if (!("serviceWorker" in navigator)) return;
+    const onSwMessage = (e: MessageEvent) => {
+      const data = e.data as { type?: string; conversationId?: string | null } | null;
+      if (data?.type !== "open-chat") return;
+      pendingConversationId.current = data.conversationId ?? null;
+      setOpen(true);
+    };
+    navigator.serviceWorker.addEventListener("message", onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onSwMessage);
+  }, []);
+
   // Every open refetches the list + directory, so a message that
   // arrived while the panel was closed is already there.
   useEffect(() => {
