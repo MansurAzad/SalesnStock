@@ -18,10 +18,10 @@
 export const MESSENGER_OPEN_EVENT = "messenger:open";
 export const CHAT_UNREAD_REFRESH_EVENT = "chat:unread-refresh";
 
-export function openMessenger(conversationId?: string): void {
+export function openMessenger(conversationId?: string, options?: { reply?: boolean }): void {
   window.dispatchEvent(
-    new CustomEvent<{ conversationId: string | null }>(MESSENGER_OPEN_EVENT, {
-      detail: { conversationId: conversationId ?? null },
+    new CustomEvent<{ conversationId: string | null; reply: boolean }>(MESSENGER_OPEN_EVENT, {
+      detail: { conversationId: conversationId ?? null, reply: options?.reply === true },
     }),
   );
 }

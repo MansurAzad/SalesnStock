@@ -18,6 +18,8 @@ import { LangProvider } from "@/lib/i18n";
 import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 import { registerOfflineShell } from "@/lib/sw-register";
+import { parseOpenChatMessage, queueOpenChat } from "@/lib/open-chat";
+import { openMessenger } from "@/lib/messenger";
 import { installChunkErrorReload, reloadOnceForChunkError } from "@/lib/chunk-error";
 import { dropStaleMoneyQueries } from "@/lib/query-invalidation";
 import { useMoneyRealtime } from "@/lib/realtime-money";
@@ -186,6 +188,22 @@ function RootComponent() {
   useEffect(() => {
     void registerOfflineShell();
     return installChunkErrorReload();
+  }, []);
+  // Push-notification tap while the app is already open: the SW
+  // focuses this window and posts { type: "open-chat", ... }. Listen
+  // here (always mounted) rather than only in Messenger, queue the
+  // request so it survives the panel/layout not being mounted yet
+  // (e.g. signed out on /auth), then ask Messenger to open.
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const onSwMessage = (e: MessageEvent) => {
+      const req = parseOpenChatMessage(e.data);
+      if (!req) return;
+      queueOpenChat(req);
+      openMessenger(req.conversationId, { reply: req.reply });
+    };
+    navigator.serviceWorker.addEventListener("message", onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onSwMessage);
   }, []);
   // H-1, fix (c): a money row deleted anywhere (SQL Editor, another
   // device) invalidates the money lists on this device via Realtime.

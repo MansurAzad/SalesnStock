@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileUp, ImagePlus, Mic, Paperclip, Send, X } from "lucide-react";
 import { CHAT_MAX_TEXT_LENGTH } from "@/lib/chat";
 import { useT } from "@/lib/i18n";
@@ -24,6 +24,7 @@ export function ChatComposer({
   onSendMedia,
   onTyping,
   disabled,
+  autoFocus,
 }: {
   replyTo: ReplyTarget | null;
   onCancelReply: () => void;
@@ -33,6 +34,8 @@ export function ChatComposer({
   onSendMedia?: (file: File) => Promise<void>;
   onTyping: () => void;
   disabled?: boolean;
+  /** Focus the input on mount (notification Reply action). */
+  autoFocus?: boolean | undefined;
 }) {
   const { t } = useT();
   const [text, setText] = useState("");
@@ -40,7 +43,18 @@ export function ChatComposer({
   const [error, setError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Reply-from-notification: focus once mounted. A short retry
+  // covers the panel slide-in / keyboard timing on Android; the
+  // platform decides whether the keyboard actually opens.
+  useEffect(() => {
+    if (!autoFocus) return;
+    textareaRef.current?.focus();
+    const id = setTimeout(() => textareaRef.current?.focus(), 350);
+    return () => clearTimeout(id);
+  }, [autoFocus]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const send = async () => {
@@ -114,6 +128,7 @@ export function ChatComposer({
       )}
       <div className="flex items-end gap-2">
         <textarea
+          ref={textareaRef}
           value={text}
           onChange={(e) => {
             setText(e.target.value.slice(0, CHAT_MAX_TEXT_LENGTH));

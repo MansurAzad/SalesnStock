@@ -106,8 +106,11 @@ export function ChatBell() {
       {open && (
         <>
           <span className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden />
-          <span className="absolute top-11 right-0 z-50 w-80 max-w-[90vw] overflow-hidden rounded-lg border bg-card shadow-lg">
-            <span className="block border-b px-4 py-2 text-sm font-semibold">
+          {/* Mobile: full-width sheet under the header so Bangla
+              previews wrap readably instead of squeezing into a
+              320px dropdown. Desktop: anchored dropdown. */}
+          <span className="fixed inset-x-3 top-16 z-50 flex max-h-[75dvh] flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-lg sm:absolute sm:inset-x-auto sm:top-11 sm:right-0 sm:max-h-none sm:w-96">
+            <span className="block shrink-0 border-b px-4 py-3 text-base font-semibold">
               {t("Notifications")}
             </span>
             {unreadList.length === 0 ? (
@@ -115,7 +118,7 @@ export function ChatBell() {
                 {t("No unread messages")}
               </span>
             ) : (
-              <ul className="max-h-96 overflow-y-auto">
+              <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain sm:max-h-96">
                 {unreadList.map((conv) => {
                   const title = chatTitle(conv, myId, usersById, t("Chat"));
                   const last = conv.lastMessage;
@@ -127,28 +130,28 @@ export function ChatBell() {
                           setOpen(false);
                           openMessenger(conv.id);
                         }}
-                        className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent/50"
+                        className="flex min-h-16 w-full items-start gap-3 px-4 py-3.5 text-left hover:bg-accent/50 active:bg-accent/60"
                       >
                         <ChatAvatar
                           conversation={conv}
                           myId={myId}
                           usersById={usersById}
-                          className="h-10 w-10"
+                          className="mt-0.5 h-11 w-11 shrink-0"
                         />
                         <span className="min-w-0 flex-1">
-                          <span className="flex items-baseline gap-2">
-                            <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+                          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <span className="min-w-0 text-[15px] leading-snug font-semibold break-words">
                               {title}
                             </span>
-                            <span className="shrink-0 text-xs text-muted-foreground">
+                            <span className="text-xs whitespace-nowrap text-muted-foreground">
                               {formatChatTime(conv.last_message_at ?? conv.created_at, lang)}
                             </span>
                           </span>
-                          <span className="mt-0.5 flex items-center gap-1.5">
-                            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+                          <span className="mt-1 flex items-start gap-2">
+                            <span className="line-clamp-3 min-w-0 flex-1 text-sm leading-relaxed font-medium break-words whitespace-normal text-foreground">
                               {last ? listPreview(last, t) : ""}
                             </span>
-                            <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-primary-foreground">
+                            <span className="mt-0.5 flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-bold text-primary-foreground">
                               {(conv.unreadCount ?? 0) > 99 ? "99+" : conv.unreadCount}
                             </span>
                           </span>

@@ -84,14 +84,24 @@ export function VoiceBubble({ message }: { message: ChatMessage }) {
   }
 
   const toggle = async () => {
-    const audio = audioRef.current;
-    if (!audio || !src) return;
     if (playing) {
-      audio.pause();
+      audioRef.current?.pause();
       setPlaying(false);
       return;
     }
     try {
+      // One tap must play even if the prefetch has not landed (or
+      // failed): fetch the signed URL on demand, then play. The
+      // <audio> element mounts once src is set, so wait a frame for
+      // the ref before calling play().
+      if (!src) {
+        const url = await signedUrlFor(message);
+        setLoadError(null);
+        setSrc(url);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      const audio = audioRef.current;
+      if (!audio) return;
       await audio.play();
       setPlaying(true);
     } catch {
@@ -115,9 +125,8 @@ export function VoiceBubble({ message }: { message: ChatMessage }) {
       <button
         type="button"
         onClick={() => void toggle()}
-        disabled={!src}
         aria-label={playing ? t("Pause") : t("Play voice message")}
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary disabled:opacity-40"
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"
       >
         {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
       </button>
