@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   fetchConversations,
   fetchUserDirectory,
@@ -42,6 +43,7 @@ import { NewChatDialog } from "./NewChatDialog";
  */
 export function Messenger() {
   const { t } = useT();
+  const qc = useQueryClient();
   const { data: me } = useMe();
   const myId = me?.id ?? null;
   const myName = me?.full_name ?? me?.email ?? "";
@@ -204,6 +206,12 @@ export function Messenger() {
           <ChatList
             conversations={conversations}
             myId={myId ?? ""}
+            myName={myName}
+            myAvatarPath={me?.avatar_url ?? null}
+            onPhotoChanged={() => {
+              void qc.invalidateQueries({ queryKey: ["me"] });
+              void refreshDirectory();
+            }}
             usersById={usersById}
             loading={listLoading}
             error={listError}

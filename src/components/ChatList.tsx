@@ -10,6 +10,13 @@ import {
 } from "@/lib/chat";
 import { useT } from "@/lib/i18n";
 import { ChatPushBanner } from "./ChatPushBanner";
+import { UserAvatar } from "./UserAvatar";
+import { avatarColorFor } from "@/lib/avatar";
+import { MyPhotoDialog } from "./MyPhoto";
+
+// Initials/colour now live in src/lib/avatar.ts (shared with
+// UserAvatar); re-exported so existing imports keep working.
+export { avatarColorFor, initialsFor } from "@/lib/avatar";
 
 /** Display title: group title, or the other person's name for a direct chat. */
 export function chatTitle(
@@ -23,40 +30,11 @@ export function chatTitle(
   return (other && usersById.get(other.user_id)?.name) ?? fallback;
 }
 
-/** Initials for the avatar circle: first letters of the first two words. */
-export function initialsFor(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  return parts
-    .slice(0, 2)
-    .map((p) => p[0])
-    .join("")
-    .toUpperCase();
-}
-
-/** A stable avatar colour picked from the name, so chats are recognisable. */
-const AVATAR_COLORS = [
-  "bg-emerald-600",
-  "bg-sky-600",
-  "bg-amber-600",
-  "bg-rose-600",
-  "bg-violet-600",
-  "bg-teal-600",
-  "bg-orange-600",
-  "bg-indigo-600",
-];
-
-export function avatarColorFor(name: string): string {
-  let hash = 0;
-  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  return AVATAR_COLORS[hash % AVATAR_COLORS.length] ?? AVATAR_COLORS[0]!;
-}
-
 /**
- * Chat avatar (v2 feature 7): a group photo when the group has one
- * (signed URL from the private chat-media bucket, fetched on demand),
- * otherwise the initials+colour circle — Users icon for groups,
- * initials for direct chats. Direct chats never have a photo in v1.
+ * Chat avatar: a group photo when the group has one (signed URL from
+ * the private chat-media bucket, fetched on demand), the other
+ * person's profile photo for direct chats (migration 0084), otherwise
+ * the initials+colour circle — Users icon for groups without a photo.
  */
 export function ChatAvatar({
   conversation,
@@ -73,6 +51,11 @@ export function ChatAvatar({
   const [url, setUrl] = useState<string | null>(null);
   const isGroup = conversation.kind === "group";
   const title = chatTitle(conversation, myId, usersById, t("Chat"));
+
+  const other = !isGroup
+    ? (conversation.participants ?? []).find((p) => p.user_id !== myId)
+    : undefined;
+  const otherUser = other ? usersById.get(other.user_id) : undefined;
 
   useEffect(() => {
     if (!isGroup || !conversation.avatar_url) return;
@@ -94,12 +77,15 @@ export function ChatAvatar({
       <img src={url} alt={title} className={`${className} shrink-0 rounded-full object-cover`} />
     );
   }
+  if (!isGroup) {
+    return <UserAvatar name={title} avatarPath={otherUser?.avatarUrl} className={className} />;
+  }
   return (
     <span
       aria-hidden
       className={`flex shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${avatarColorFor(title)} ${className}`}
     >
-      {isGroup ? <Users className="h-5 w-5" /> : initialsFor(title)}
+      <Users className="h-5 w-5" />
     </span>
   );
 }
@@ -107,6 +93,9 @@ export function ChatAvatar({
 export function ChatList({
   conversations,
   myId,
+  myName,
+  myAvatarPath,
+  onPhotoChanged,
   usersById,
   loading,
   error,
@@ -118,6 +107,10 @@ export function ChatList({
 }: {
   conversations: ChatConversation[];
   myId: string;
+  /** My display name + photo path, for the "আমার ছবি" header button. */
+  myName?: string;
+  myAvatarPath?: string | null | undefined;
+  onPhotoChanged?: (() => void) | undefined;
   usersById: Map<string, ChatUser>;
   loading: boolean;
   error: string | null;
@@ -128,10 +121,20 @@ export function ChatList({
   onToggleMute?: (conv: ChatConversation) => void;
 }) {
   const { t, lang } = useT();
+  const [showMyPhoto, setShowMyPhoto] = useState(false);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b px-4 py-3">
+        <button
+          type="button"
+          onClick={() => setShowMyPhoto(true)}
+          aria-label={t("My photo")}
+          title={t("My photo")}
+          className="shrink-0 rounded-full transition-transform active:scale-95"
+        >
+          <UserAvatar name={myName || t("You")} avatarPath={myAvatarPath} className="h-10 w-10" />
+        </button>
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{t("Messages")}</h2>
         <button
           type="button"
@@ -252,6 +255,12 @@ export function ChatList({
           })}
         </ul>
       )}
+      <MyPhotoDialog
+        open={showMyPhoto}
+        onOpenChange={setShowMyPhoto}
+        myName={myName ?? ""}
+        onChanged={onPhotoChanged}
+      />
     </div>
   );
 }

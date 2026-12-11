@@ -16,6 +16,7 @@ import { Route as AuthenticatedAccountsRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedAuditRouteImport } from './routes/_authenticated/audit'
 import { Route as AuthenticatedBossRouteImport } from './routes/_authenticated/boss'
 import { Route as AuthenticatedBranchesRouteImport } from './routes/_authenticated/branches'
+import { Route as AuthenticatedCallRecordingsRouteImport } from './routes/_authenticated/call-recordings'
 import { Route as AuthenticatedCustomersRouteImport } from './routes/_authenticated/customers'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedEmployeesRouteImport } from './routes/_authenticated/employees'
@@ -84,6 +85,12 @@ const AuthenticatedBranchesRoute = AuthenticatedBranchesRouteImport.update({
   path: '/branches',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedCallRecordingsRoute =
+  AuthenticatedCallRecordingsRouteImport.update({
+    id: '/call-recordings',
+    path: '/call-recordings',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedCustomersRoute = AuthenticatedCustomersRouteImport.update({
   id: '/customers',
   path: '/customers',
@@ -263,6 +270,7 @@ export interface FileRoutesByFullPath {
   '/audit': typeof AuthenticatedAuditRoute
   '/boss': typeof AuthenticatedBossRoute
   '/branches': typeof AuthenticatedBranchesRoute
+  '/call-recordings': typeof AuthenticatedCallRecordingsRoute
   '/customers': typeof AuthenticatedCustomersRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/employees': typeof AuthenticatedEmployeesRoute
@@ -304,6 +312,7 @@ export interface FileRoutesByTo {
   '/audit': typeof AuthenticatedAuditRoute
   '/boss': typeof AuthenticatedBossRoute
   '/branches': typeof AuthenticatedBranchesRoute
+  '/call-recordings': typeof AuthenticatedCallRecordingsRoute
   '/customers': typeof AuthenticatedCustomersRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/employees': typeof AuthenticatedEmployeesRoute
@@ -347,6 +356,7 @@ export interface FileRoutesById {
   '/_authenticated/audit': typeof AuthenticatedAuditRoute
   '/_authenticated/boss': typeof AuthenticatedBossRoute
   '/_authenticated/branches': typeof AuthenticatedBranchesRoute
+  '/_authenticated/call-recordings': typeof AuthenticatedCallRecordingsRoute
   '/_authenticated/customers': typeof AuthenticatedCustomersRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/employees': typeof AuthenticatedEmployeesRoute
@@ -390,6 +400,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/boss'
     | '/branches'
+    | '/call-recordings'
     | '/customers'
     | '/dashboard'
     | '/employees'
@@ -431,6 +442,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/boss'
     | '/branches'
+    | '/call-recordings'
     | '/customers'
     | '/dashboard'
     | '/employees'
@@ -473,6 +485,7 @@ export interface FileRouteTypes {
     | '/_authenticated/audit'
     | '/_authenticated/boss'
     | '/_authenticated/branches'
+    | '/_authenticated/call-recordings'
     | '/_authenticated/customers'
     | '/_authenticated/dashboard'
     | '/_authenticated/employees'
@@ -572,6 +585,13 @@ declare module '@tanstack/react-router' {
       path: '/branches'
       fullPath: '/branches'
       preLoaderRoute: typeof AuthenticatedBranchesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/call-recordings': {
+      id: '/_authenticated/call-recordings'
+      path: '/call-recordings'
+      fullPath: '/call-recordings'
+      preLoaderRoute: typeof AuthenticatedCallRecordingsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/customers': {
@@ -813,6 +833,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAuditRoute: typeof AuthenticatedAuditRoute
   AuthenticatedBossRoute: typeof AuthenticatedBossRoute
   AuthenticatedBranchesRoute: typeof AuthenticatedBranchesRoute
+  AuthenticatedCallRecordingsRoute: typeof AuthenticatedCallRecordingsRoute
   AuthenticatedCustomersRoute: typeof AuthenticatedCustomersRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedEmployeesRoute: typeof AuthenticatedEmployeesRoute
@@ -844,6 +865,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAuditRoute: AuthenticatedAuditRoute,
   AuthenticatedBossRoute: AuthenticatedBossRoute,
   AuthenticatedBranchesRoute: AuthenticatedBranchesRoute,
+  AuthenticatedCallRecordingsRoute: AuthenticatedCallRecordingsRoute,
   AuthenticatedCustomersRoute: AuthenticatedCustomersRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedEmployeesRoute: AuthenticatedEmployeesRoute,

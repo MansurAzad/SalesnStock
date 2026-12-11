@@ -46,6 +46,7 @@ import { ChatComposer, type ReplyTarget } from "./ChatComposer";
 import { VoiceBubble } from "./VoiceBubble";
 import { MediaBubble } from "./MediaBubble";
 import { ChatAvatar, chatTitle } from "./ChatList";
+import { UserAvatar } from "./UserAvatar";
 
 const PAGE_SIZE = 50;
 
@@ -439,7 +440,13 @@ export function ChatView({
         {!isGroup && otherId && (
           <button
             type="button"
-            onClick={() => startChatCall(conversation.id, title)}
+            onClick={() =>
+              startChatCall(
+                conversation.id,
+                title,
+                otherId ? usersById.get(otherId)?.avatarUrl : null,
+              )
+            }
             aria-label={t("Audio call")}
             title={t("Audio call")}
             className="rounded-full bg-emerald-600 p-2.5 text-white shadow-sm transition-transform hover:bg-emerald-500 active:scale-95"
@@ -622,6 +629,14 @@ export function ChatView({
                 const editing = editingId === msg.id;
                 return (
                   <li key={msg.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                    {isGroup && !mine && (
+                      <UserAvatar
+                        name={senderName}
+                        avatarPath={usersById.get(msg.sender_id)?.avatarUrl}
+                        className="mt-4 mr-1.5 h-7 w-7"
+                        textClassName="text-[10px]"
+                      />
+                    )}
                     <div
                       className={`max-w-[80%] ${mine ? "items-end" : "items-start"} flex flex-col`}
                     >

@@ -589,6 +589,20 @@
       "when": 1797017689347,
       "tag": "0083_save_push_subscription_rpc",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797104089347,
+      "tag": "0084_profile_avatars",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1797190489347,
+      "tag": "0085_call_recordings",
+      "breakpoints": true
     }
   ]
 }

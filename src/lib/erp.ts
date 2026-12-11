@@ -308,6 +308,8 @@ export type Me = {
   id: string;
   email: string | null;
   full_name: string | null;
+  /** Profile-photo storage path (migration 0084), or null. */
+  avatar_url: string | null;
   branch_id: string | null;
   roles: string[];
   menuGrants: string[];
@@ -331,6 +333,7 @@ export function useMe() {
         id,
         email: p?.email ?? u.user.email ?? null,
         full_name: p?.full_name ?? null,
+        avatar_url: (p as { avatar_url?: string | null } | null)?.avatar_url ?? null,
         branch_id: p?.branch_id ?? null,
         roles,
         menuGrants: (r ?? []).flatMap((role) => role.extra_menus ?? []),

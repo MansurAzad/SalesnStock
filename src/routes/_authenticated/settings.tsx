@@ -1,5 +1,5 @@
 import { logoSrc } from "@/lib/brand";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/BranchPicker";
 import { useMe, useSettings } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { HqOnly } from "@/components/HqOnly";
+import { MyPhotoRow } from "@/components/MyPhoto";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -548,6 +549,30 @@ function SettingsPage() {
     <HqOnly>
       <div className="max-w-5xl space-y-6">
         <PageHeader title={t("Settings")} />
+        {/* My profile photo (0084) — own photo only. Staff who cannot
+            open Settings use the same dialog from the Messenger list
+            header (their own photo button). */}
+        <Card className="space-y-3 p-6">
+          <h2 className="font-semibold">{t("My photo")}</h2>
+          <MyPhotoRow
+            myName={me?.full_name ?? me?.email ?? ""}
+            myAvatarPath={me?.avatar_url ?? null}
+            onChanged={() => void qc.invalidateQueries({ queryKey: ["me"] })}
+          />
+        </Card>
+        {isSuperAdmin && (
+          <Card className="space-y-3 p-6">
+            <h2 className="font-semibold">{t("Call recordings")}</h2>
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "Every connected staff call is recorded on both phones — both sides see the recording notice during the call. Only Super Admin can listen here.",
+              )}
+            </p>
+            <Button asChild variant="outline" className="w-fit">
+              <Link to="/call-recordings">{t("Open call recordings")}</Link>
+            </Button>
+          </Card>
+        )}
         {!isOwner && (
           <Card className="space-y-4 p-6">
             {fields.map(([k, l]) => (

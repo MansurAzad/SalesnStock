@@ -37,10 +37,18 @@ export function dispatchChatUnreadRefresh(): void {
  */
 export const START_CALL_EVENT = "chat:start-call";
 
-export function startChatCall(conversationId: string, otherName: string): void {
+export function startChatCall(
+  conversationId: string,
+  otherName: string,
+  otherAvatarUrl?: string | null,
+): void {
   window.dispatchEvent(
-    new CustomEvent<{ conversationId: string; otherName: string }>(START_CALL_EVENT, {
-      detail: { conversationId, otherName },
+    new CustomEvent<{
+      conversationId: string;
+      otherName: string;
+      otherAvatarUrl: string | null;
+    }>(START_CALL_EVENT, {
+      detail: { conversationId, otherName, otherAvatarUrl: otherAvatarUrl ?? null },
     }),
   );
 }

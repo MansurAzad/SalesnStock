@@ -110,6 +110,8 @@ export interface ChatUser {
   email: string | null;
   branchName: string | null;
   roles: string[];
+  /** Profile-photo storage path in the avatars bucket (0084), or null. */
+  avatarUrl: string | null;
 }
 
 // ------------------------------------------------------------------ pure
@@ -506,6 +508,9 @@ export async function fetchUserDirectory(): Promise<ChatUser[]> {
       email: p.email as string | null,
       branchName: branchName.get(p.branch_id as string) ?? null,
       roles: rolesByUser.get(p.id as string) ?? [],
+      // avatar_url (0084) is not in the generated profiles type yet;
+      // select("*") above already returns it once the migration lands.
+      avatarUrl: (p as { avatar_url?: string | null }).avatar_url ?? null,
     }))
     .filter((u) => u.roles.length > 0)
     .sort((a, b) => a.name.localeCompare(b.name));

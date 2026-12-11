@@ -50,6 +50,7 @@ import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { ChatFab } from "@/components/ChatFab";
 import { ChatBell } from "@/components/ChatBell";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Messenger } from "@/components/Messenger";
 import { ChatCallProvider } from "@/components/ChatCallProvider";
 import { openMessenger } from "@/lib/messenger";
@@ -248,12 +249,20 @@ function Layout() {
               </button>
             ))}
           </div>
-          <div>
-            <div className="truncate font-medium text-sidebar-accent-foreground">
-              {me?.full_name ?? me?.email}
-            </div>
-            <div className="opacity-60">
-              {me?.roles.map((r) => roleLabel[r]).join(", ") || "No role"}
+          <div className="flex items-center gap-2">
+            <UserAvatar
+              name={me?.full_name ?? me?.email ?? "?"}
+              avatarPath={me?.avatar_url}
+              className="h-9 w-9"
+              textClassName="text-xs"
+            />
+            <div className="min-w-0">
+              <div className="truncate font-medium text-sidebar-accent-foreground">
+                {me?.full_name ?? me?.email}
+              </div>
+              <div className="opacity-60">
+                {me?.roles.map((r) => roleLabel[r]).join(", ") || "No role"}
+              </div>
             </div>
           </div>
           <button
