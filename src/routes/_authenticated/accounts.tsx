@@ -21,6 +21,7 @@ import {
   isEditableManualIncome,
   isHqDepositRow,
   isSuperAdmin,
+  toManualIncomeIdSet,
 } from "@/lib/full-crud-phase1";
 import { invalidateQueryRoots } from "@/lib/query-invalidation";
 import { EditHqDepositDialog, EditManualIncomeDialog } from "@/components/FullCrudDialogs";
@@ -479,20 +480,27 @@ function Accounts() {
   // Ids of transactions add_manual_income actually created (audit log).
   // The reverse RPC only reverses those; see isReversibleTransaction.
   // audit_logs is HQ-readable only, so this stays disabled for branch staff.
+  // The query data MUST stay JSON-serializable (string[]): the React
+  // Query cache is persisted to IndexedDB as JSON, and a Set round-trips
+  // to a plain {} — the restored value then crashed Accounts render on
+  // `manualIncomeIds.has(...)` ("has is not a function") for HQ users
+  // after every app reload. `select` rebuilds the Set on every read,
+  // including restored data, and tolerates a poisoned pre-fix cache.
   const { data: manualIncomeIds } = useQuery({
     queryKey: ["manual-income-transactions"],
     gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!me?.isHq,
+    select: toManualIncomeIdSet,
     queryFn: async () => {
       const rows = await fetchAllPages(
         supabase.from("audit_logs").select("details").eq("action", "add_manual_income"),
       );
-      const ids = new Set<string>();
+      const ids: string[] = [];
       for (const row of rows) {
         const details: unknown = row.details;
         if (typeof details === "object" && details !== null) {
           const id = (details as { transaction?: unknown }).transaction;
-          if (typeof id === "string") ids.add(id);
+          if (typeof id === "string") ids.push(id);
         }
       }
       return ids;
