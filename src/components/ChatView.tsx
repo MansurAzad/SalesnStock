@@ -75,6 +75,7 @@ export function ChatView({
   onOpenGroupInfo,
   onConversationChanged,
   onClose,
+  focusComposer,
 }: {
   conversation: ChatConversation;
   myId: string;
@@ -86,6 +87,8 @@ export function ChatView({
   onOpenGroupInfo: () => void;
   onConversationChanged: () => void;
   onClose?: () => void;
+  /** Notification "Reply" action: focus the composer on open. */
+  focusComposer?: boolean;
 }) {
   const { t, lang } = useT();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -755,6 +758,7 @@ export function ChatView({
       </div>
 
       <ChatComposer
+        autoFocus={focusComposer}
         replyTo={replyTo}
         onCancelReply={() => setReplyTo(null)}
         onSendText={sendText}

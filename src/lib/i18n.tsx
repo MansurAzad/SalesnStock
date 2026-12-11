@@ -887,10 +887,7 @@ const dict: Record<string, string> = {
   Notifications: "নোটিফিকেশন",
   "Turn on notifications to know when a message arrives": "মেসেজ এলে জানতে নোটিফিকেশন চালু করুন",
   "Turn on": "চালু করুন",
-  "Turn off": "বন্ধ করুন",
   "Notifications are on": "নোটিফিকেশন চালু হয়েছে",
-  "Notifications are off": "নোটিফিকেশন বন্ধ হয়েছে",
-  "Notifications are on for this phone": "এই ফোনে নোটিফিকেশন চালু আছে",
   "Notifications are blocked on this phone": "এই ফোনে নোটিফিকেশন বন্ধ করা আছে",
   "Notifications are blocked on this phone — allow them in the phone settings":
     "এই ফোনে নোটিফিকেশন বন্ধ করা আছে — ফোনের সেটিংস থেকে অনুমতি দিন",
@@ -906,10 +903,8 @@ const dict: Record<string, string> = {
     "ফোনে কিছু না এলে ফোনের নোটিফিকেশন ও ব্যাটারি সেটিংস দেখুন",
   "the VAPID keys on the server do not match this phone's subscription":
     "সার্ভারের VAPID চাবি এই ফোনের সাবস্ক্রিপশনের সঙ্গে মিলছে না",
-  "the saved subscription had expired — tap Turn off, then Turn on again":
-    "সেভ করা সাবস্ক্রিপশনের মেয়াদ শেষ — বন্ধ করে আবার চালু করুন",
-  "saved on the server": "সার্ভারে সেভ করা আছে",
-  "but this phone is not saved on the server yet": "কিন্তু এই ফোন এখনো সার্ভারে সেভ হয়নি",
+  "the saved subscription had expired — tap Turn on again":
+    "সেভ করা সাবস্ক্রিপশনের মেয়াদ শেষ — আবার চালু করুন চাপুন",
   "Notifications are allowed but this phone is not saved yet — tap Turn on to finish":
     "নোটিফিকেশনের অনুমতি আছে, কিন্তু এই ফোন এখনো সেভ হয়নি — শেষ করতে চালু করুন চাপুন",
   "Last error": "শেষ ত্রুটি",

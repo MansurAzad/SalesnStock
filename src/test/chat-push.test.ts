@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildChatPushPayload, chatPushPreview } from "@/lib/push-content";
 import {
   applicationServerKeyMatches,
+  pushBannerVisible,
   resolvePushUiState,
   shapePushTestResult,
   subscriptionToRow,
@@ -80,6 +81,22 @@ describe("push UI state", () => {
       "enabled",
     );
     expect(resolvePushUiState({ ...base, permission: "granted" })).toBe("prompt");
+  });
+
+  it("banner hides once enabled and saved; shows only when action is needed", () => {
+    const diag = { savedInDb: true, lastError: null } as const;
+    // Always-on: enabled + saved -> nothing visible (no text/buttons).
+    expect(pushBannerVisible({ ...diag, state: "enabled" })).toBe(false);
+    // Granted but not saved / unknown / repair error -> visible to fix.
+    expect(pushBannerVisible({ ...diag, state: "enabled", savedInDb: false })).toBe(true);
+    expect(pushBannerVisible({ ...diag, state: "enabled", savedInDb: null })).toBe(true);
+    expect(pushBannerVisible({ ...diag, state: "enabled", lastError: "boom" })).toBe(true);
+    // Action-needed states stay visible; inert states stay hidden.
+    expect(pushBannerVisible({ ...diag, state: "prompt" })).toBe(true);
+    expect(pushBannerVisible({ ...diag, state: "blocked" })).toBe(true);
+    expect(pushBannerVisible({ ...diag, state: "unsupported" })).toBe(false);
+    expect(pushBannerVisible({ ...diag, state: "unconfigured" })).toBe(false);
+    expect(pushBannerVisible({ ...diag, state: "dismissed" })).toBe(false);
   });
 
   it("dismissal silences the prompt for 30 days only", () => {

@@ -16,6 +16,7 @@ import {
   dispatchChatUnreadRefresh,
   openMessenger,
 } from "@/lib/messenger";
+import { consumeOpenChat, isOpenChatFresh, type OpenChatRequest } from "@/lib/open-chat";
 import { ChatList } from "./ChatList";
 import { ChatView } from "./ChatView";
 import { GroupInfo } from "./GroupInfo";
@@ -53,7 +54,8 @@ export function Messenger() {
   const [showNewChat, setShowNewChat] = useState(false);
   const [showGroupInfo, setShowGroupInfo] = useState(false);
   const [usersById, setUsersById] = useState<Map<string, ChatUser>>(new Map());
-  const pendingConversationId = useRef<string | null>(null);
+  const pendingOpen = useRef<OpenChatRequest | null>(null);
+  const [focusComposer, setFocusComposer] = useState(false);
 
   const { onlineUserIds } = useChatPresence(myId, myName);
 
@@ -100,40 +102,34 @@ export function Messenger() {
   // Open requests from the FAB, the sidebar entry and the boss button.
   useEffect(() => {
     const onOpen = (e: Event) => {
-      const detail = (e as CustomEvent<{ conversationId: string | null }>).detail;
-      pendingConversationId.current = detail?.conversationId ?? null;
+      const detail = (e as CustomEvent<{ conversationId: string | null; reply?: boolean }>).detail;
+      // A queued notification tap (root listener) wins; otherwise use
+      // the id carried by the event itself.
+      const queued = consumeOpenChat();
+      if (queued) pendingOpen.current = queued;
+      else if (detail?.conversationId) {
+        pendingOpen.current = {
+          conversationId: detail.conversationId,
+          reply: detail.reply === true,
+          at: Date.now(),
+        };
+      }
       setOpen(true);
     };
     window.addEventListener(MESSENGER_OPEN_EVENT, onOpen);
     return () => window.removeEventListener(MESSENGER_OPEN_EVENT, onOpen);
   }, []);
 
-  // Push notification click: the service worker either focuses this
-  // window and posts { type: "open-chat", conversationId }, or opens
-  // a fresh window at /?chat=<id>. Handle both.
+  // Notification tap cold start: the request was queued before
+  // routing (src/router.tsx) or by the root SW listener. Consume it
+  // on mount — auth/layout timing no longer matters, because this
+  // panel only mounts inside the authenticated layout.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const chatId = params.get("chat");
-    if (chatId) {
-      pendingConversationId.current = chatId;
+    const queued = consumeOpenChat();
+    if (queued) {
+      pendingOpen.current = queued;
       setOpen(true);
-      params.delete("chat");
-      const query = params.toString();
-      window.history.replaceState(
-        null,
-        "",
-        `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
-      );
     }
-    if (!("serviceWorker" in navigator)) return;
-    const onSwMessage = (e: MessageEvent) => {
-      const data = e.data as { type?: string; conversationId?: string | null } | null;
-      if (data?.type !== "open-chat") return;
-      pendingConversationId.current = data.conversationId ?? null;
-      setOpen(true);
-    };
-    navigator.serviceWorker.addEventListener("message", onSwMessage);
-    return () => navigator.serviceWorker.removeEventListener("message", onSwMessage);
   }, []);
 
   // Every open refetches the list + directory, so a message that
@@ -147,12 +143,19 @@ export function Messenger() {
   // A requested conversation (e.g. just created from NewChatDialog)
   // is selected once it appears in the fetched list.
   useEffect(() => {
-    const pending = pendingConversationId.current;
+    const pending = pendingOpen.current;
     if (!pending) return;
-    if (conversations.some((c) => c.id === pending)) {
-      setSelectedId(pending);
-      pendingConversationId.current = null;
+    if (!isOpenChatFresh(pending)) {
+      pendingOpen.current = null;
+      return;
     }
+    if (conversations.some((c) => c.id === pending.conversationId)) {
+      setSelectedId(pending.conversationId);
+      setFocusComposer(pending.reply);
+      pendingOpen.current = null;
+    }
+    // Not in the list yet: keep pending — the open-triggered refetch
+    // (and any later refresh) re-runs this effect when it appears.
   }, [conversations]);
 
   // Escape closes the panel.
@@ -179,7 +182,7 @@ export function Messenger() {
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
 
   const openConversation = useCallback((conv: ChatConversation) => {
-    pendingConversationId.current = null;
+    pendingOpen.current = null;
     setConversations((current) =>
       current.some((c) => c.id === conv.id) ? current : [conv, ...current],
     );
@@ -204,7 +207,10 @@ export function Messenger() {
             usersById={usersById}
             loading={listLoading}
             error={listError}
-            onSelect={(conv) => setSelectedId(conv.id)}
+            onSelect={(conv) => {
+              setFocusComposer(false);
+              setSelectedId(conv.id);
+            }}
             onNewChat={() => setShowNewChat(true)}
             onRetry={() => void refreshConversations()}
             onClose={() => setOpen(false)}
@@ -227,7 +233,11 @@ export function Messenger() {
             isSuperAdmin={!!me && me.roles.includes("super_admin")}
             usersById={usersById}
             onlineUserIds={onlineUserIds}
-            onBack={() => setSelectedId(null)}
+            focusComposer={focusComposer}
+            onBack={() => {
+              setSelectedId(null);
+              setFocusComposer(false);
+            }}
             onOpenGroupInfo={() => setShowGroupInfo(true)}
             onConversationChanged={() => void refreshConversations()}
             onClose={() => setOpen(false)}

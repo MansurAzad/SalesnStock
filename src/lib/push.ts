@@ -264,6 +264,25 @@ export interface PushDiagnostics {
   lastError: string | null;
 }
 
+/**
+ * Banner visibility (user requirement 2026-12-12): notifications stay
+ * always on from the app side — once enabled AND saved on the server,
+ * the banner (text, on/off and test buttons) disappears completely.
+ * It only shows when action is needed: not yet enabled, permission
+ * blocked, granted-but-not-saved, or a repair error to fix. If the
+ * user revokes permission in phone settings, state leaves "enabled"
+ * and the prompt returns — the app cannot override the OS.
+ */
+export function pushBannerVisible(
+  diag: Pick<PushDiagnostics, "state" | "savedInDb" | "lastError">,
+): boolean {
+  if (diag.state === "unsupported" || diag.state === "unconfigured" || diag.state === "dismissed") {
+    return false;
+  }
+  if (diag.state === "enabled") return diag.savedInDb !== true || diag.lastError !== null;
+  return true; // prompt | blocked
+}
+
 /** Full visible state for the banner — no silent unknowns. */
 export async function getPushDiagnostics(): Promise<PushDiagnostics> {
   const state = await getPushUiState();

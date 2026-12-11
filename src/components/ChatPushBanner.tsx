@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { Bell, BellOff, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import {
-  disablePushNotifications,
   dismissPushPrompt,
   enablePushNotifications,
+  ensurePushSubscription,
   getPushDiagnostics,
+  pushBannerVisible,
   sendTestPush,
   type PushDiagnostics,
   type PushTestResult,
@@ -13,11 +14,12 @@ import {
 import { useT } from "@/lib/i18n";
 
 /**
- * Notification enable/disable + self-test strip at the top of the
- * chat list. Plain Bangla-first wording. The first phone test failed
- * silently, so this strip now shows the real state (permission,
- * subscription saved or not, last error) and a test button whose
- * result pinpoints the failing step in plain language.
+ * Notification strip at the top of the chat list. Notifications stay
+ * always on from the app side (user requirement 2026-12-12): once
+ * enabled and saved on the server this renders nothing — no text, no
+ * on/off button, no test button. It only appears when action is
+ * needed (not enabled, blocked, granted-but-not-saved, repair error),
+ * where the test button pinpoints the failing step in plain language.
  */
 export function ChatPushBanner() {
   const { t } = useT();
@@ -27,7 +29,15 @@ export function ChatPushBanner() {
 
   const refresh = useCallback(async () => {
     try {
-      setDiag(await getPushDiagnostics());
+      let next = await getPushDiagnostics();
+      // Always-on self-heal: permission granted but not saved (or a
+      // stale error) — silently re-save/repair, then re-check. Only
+      // if repair fails does the banner stay visible with the error.
+      if (next.permission === "granted" && (next.savedInDb !== true || next.lastError)) {
+        await ensurePushSubscription();
+        next = await getPushDiagnostics();
+      }
+      setDiag(next);
     } catch {
       setDiag(null);
     }
@@ -39,7 +49,7 @@ export function ChatPushBanner() {
 
   if (diag === null) return null;
   const { state } = diag;
-  if (state === "unsupported" || state === "unconfigured" || state === "dismissed") return null;
+  if (!pushBannerVisible(diag)) return null;
 
   const enable = async () => {
     setBusy(true);
@@ -50,17 +60,6 @@ export function ChatPushBanner() {
       else if (next === "blocked") toast.error(t("Notifications are blocked on this phone"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("Could not turn on notifications"));
-    } finally {
-      setBusy(false);
-      void refresh();
-    }
-  };
-
-  const disable = async () => {
-    setBusy(true);
-    try {
-      await disablePushNotifications();
-      toast.success(t("Notifications are off"));
     } finally {
       setBusy(false);
       void refresh();
@@ -84,7 +83,7 @@ export function ChatPushBanner() {
       first && (first.status === 401 || first.status === 403)
         ? t("the VAPID keys on the server do not match this phone's subscription")
         : first && (first.status === 404 || first.status === 410)
-          ? t("the saved subscription had expired — tap Turn off, then Turn on again")
+          ? t("the saved subscription had expired — tap Turn on again")
           : (first?.error ?? "");
     return `${t("Test failed")} ${status} — ${hint}`;
   };
@@ -127,34 +126,30 @@ export function ChatPushBanner() {
     </p>
   ) : null;
 
-  const errorLine =
-    diag.lastError && state !== "enabled" ? (
-      <p className="w-full text-xs text-destructive">
-        {t("Last error")}: {diag.lastError}
-      </p>
-    ) : null;
+  const errorLine = diag.lastError ? (
+    <p className="w-full text-xs text-destructive">
+      {t("Last error")}: {diag.lastError}
+    </p>
+  ) : null;
 
   if (state === "enabled") {
+    // Enabled but not saved on the server, or a repair error — the
+    // only enabled sub-state that stays visible (see pushBannerVisible).
     return (
-      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-4 py-2">
-        <Bell className="h-4 w-4 shrink-0 text-primary" />
+      <div className="flex flex-wrap items-center gap-2 border-b bg-primary/5 px-4 py-2.5">
+        <Bell className="h-5 w-5 shrink-0 text-primary" />
         <p className="min-w-0 flex-1 text-sm">
-          {t("Notifications are on for this phone")}
-          {diag.savedInDb === false
-            ? ` — ${t("but this phone is not saved on the server yet")}`
-            : diag.savedInDb === true
-              ? ` — ${t("saved on the server")}`
-              : ""}
+          {t("Notifications are allowed but this phone is not saved yet — tap Turn on to finish")}
         </p>
-        {testButton}
         <button
           type="button"
           disabled={busy}
-          onClick={() => void disable()}
-          className="shrink-0 rounded-md border px-2.5 py-1 text-sm font-semibold hover:bg-accent disabled:opacity-50"
+          onClick={() => void enable()}
+          className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
         >
-          {t("Turn off")}
+          {t("Turn on")}
         </button>
+        {testButton}
         {resultLine}
         {errorLine}
       </div>
