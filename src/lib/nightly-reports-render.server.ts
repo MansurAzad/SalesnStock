@@ -35,6 +35,8 @@ import { fontkitForPdfLib, renderPngWithText, type PngTextSpec } from "@/lib/nig
 import {
   CATEGORY_LABEL_BN,
   formatDateBn,
+  missingBranchesWarning,
+  truncateGraphemes,
   formatMonthBn,
   formatTaka,
   type BranchMonthlyReport,
@@ -102,7 +104,7 @@ function stockTable(b: BranchNightlyReport, includeCost: boolean): Table {
   columns.push({ label: "বিক্রয়মূল্য (মোট)", w: includeCost ? 0.22 : 0.3, align: "right" });
   return {
     title: CATEGORY_LABEL_BN.stock,
-    subtitle: `বর্তমান স্টক · ${b.stockTotals.products}টি মডেল, ${b.stockTotals.qty}টি ফোন (IMEI ছাড়া)`,
+    subtitle: `রিপোর্ট তৈরির সময়ের স্টক · ${b.stockTotals.products}টি মডেল, ${b.stockTotals.qty}টি ফোন (IMEI ছাড়া)`,
     columns,
     rows: b.stock.map((s) => {
       const row = [`${s.brand} ${s.model}`.trim(), s.variant || "—", String(s.qty)];
@@ -174,7 +176,7 @@ function dueTable(b: BranchNightlyReport): Table {
   }
   return {
     title: CATEGORY_LABEL_BN.due,
-    subtitle: "বর্তমান বকেয়া · গ্রাহক বকেয়া ও পার্টনার কোম্পানির পাওনা আলাদা",
+    subtitle: "রিপোর্ট তৈরির সময়ের বকেয়া · গ্রাহক বকেয়া ও পার্টনার কোম্পানির পাওনা আলাদা",
     columns: [
       { label: "নাম", w: 0.38 },
       { label: "ফোন / ইনভয়েস", w: 0.32 },
@@ -205,7 +207,10 @@ function branchSummaryLines(b: BranchNightlyReport, includeCost: boolean): [stri
     ["আজকের বিক্রি", `${b.salesTotals.count}টি · ${formatTaka(b.salesTotals.total)}`],
     ["জমা হয়েছে", formatTaka(b.salesTotals.paid)],
     ["আজকের খরচ", formatTaka(b.expenseTotal)],
-    ["স্টক (বিক্রয়মূল্য)", `${b.stockTotals.qty}টি · ${formatTaka(b.stockTotals.retailValue)}`],
+    [
+      "স্টক, তৈরির সময় (বিক্রয়মূল্য)",
+      `${b.stockTotals.qty}টি · ${formatTaka(b.stockTotals.retailValue)}`,
+    ],
   ];
   if (includeCost) lines.push(["স্টক ক্রয়মূল্য", formatTaka(b.stockTotals.costValue)]);
   lines.push(
@@ -240,9 +245,18 @@ type PdfCtx = {
 
 function truncateToWidth(font: PDFFont, text: string, size: number, maxWidth: number): string {
   if (font.widthOfTextAtSize(text, size) <= maxWidth) return text;
+  // Drop whole grapheme clusters — slice(0,-1) can split a Bengali
+  // conjunct or combining mark and render tofu.
   let out = text;
   while (out.length > 1 && font.widthOfTextAtSize(`${out}…`, size) > maxWidth) {
-    out = out.slice(0, -1);
+    const seg =
+      typeof Intl !== "undefined" && "Segmenter" in Intl
+        ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(out)].map(
+            (x) => x.segment,
+          )
+        : [...out];
+    out = seg.slice(0, -1).join("");
+    if (!out) break;
   }
   return `${out}…`;
 }
@@ -462,9 +476,10 @@ export async function renderBranchPdf(b: BranchNightlyReport): Promise<Uint8Arra
 
 export async function renderCombinedPdf(c: CombinedNightlyReport): Promise<Uint8Array> {
   const t = c.totals;
+  const warning = missingBranchesWarning(c.missingBranches);
   const summaryTable: Table = {
     title: "সব শাখার সারসংক্ষেপ",
-    subtitle: formatDateBn(c.date),
+    subtitle: warning ? `${formatDateBn(c.date)} · ${warning}` : formatDateBn(c.date),
     columns: [
       { label: "শাখা", w: 0.28 },
       { label: "বিক্রি", w: 0.18, align: "right" },
@@ -491,27 +506,31 @@ export async function renderCombinedPdf(c: CombinedNightlyReport): Promise<Uint8
     ],
     emptyText: "কোনো শাখা নেই",
   };
-  return buildPdf("সব শাখার রিপোর্ট", `দৈনিক রিপোর্ট · ${formatDateBn(c.date)}`, [
-    {
-      summary: [
-        ["মোট বিক্রি", `${t.salesCount}টি · ${formatTaka(t.salesTotal)}`],
-        ["জমা হয়েছে", formatTaka(t.salesPaid)],
-        ["মোট খরচ", formatTaka(t.expenseTotal)],
-        ["মোট স্টক", `${t.stockQty}টি · ক্রয়মূল্য ${formatTaka(t.stockCostValue)}`],
-        ["গ্রাহক বকেয়া", formatTaka(t.customerDueTotal)],
-        ["পার্টনার পাওনা", formatTaka(t.partnerTotal)],
-      ],
-      tables: [summaryTable],
-    },
-    ...c.branches.map((b) => ({
-      title: b.branchName,
-      pageBreakBefore: true,
-      summary: branchSummaryLines(b, true),
-      tables: (["sales", "stock", "expense", "due"] as ReportCategory[]).map((cat) =>
-        branchTable(b, cat, true),
-      ),
-    })),
-  ]);
+  return buildPdf(
+    "সব শাখার রিপোর্ট",
+    `দৈনিক রিপোর্ট · ${formatDateBn(c.date)}${warning ? ` · ${warning}` : ""}`,
+    [
+      {
+        summary: [
+          ["মোট বিক্রি", `${t.salesCount}টি · ${formatTaka(t.salesTotal)}`],
+          ["জমা হয়েছে", formatTaka(t.salesPaid)],
+          ["মোট খরচ", formatTaka(t.expenseTotal)],
+          ["মোট স্টক", `${t.stockQty}টি · ক্রয়মূল্য ${formatTaka(t.stockCostValue)}`],
+          ["গ্রাহক বকেয়া", formatTaka(t.customerDueTotal)],
+          ["পার্টনার পাওনা", formatTaka(t.partnerTotal)],
+        ],
+        tables: [summaryTable],
+      },
+      ...c.branches.map((b) => ({
+        title: b.branchName,
+        pageBreakBefore: true,
+        summary: branchSummaryLines(b, true),
+        tables: (["sales", "stock", "expense", "due"] as ReportCategory[]).map((cat) =>
+          branchTable(b, cat, true),
+        ),
+      })),
+    ],
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -522,7 +541,7 @@ const PNG_W = 1080;
 const MAX_IMAGE_ROWS = 60;
 
 function truncateChars(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return truncateGraphemes(text, max);
 }
 
 async function tablePng(input: {
@@ -734,7 +753,7 @@ function combinedCategoryTable(c: CombinedNightlyReport, category: ReportCategor
     case "stock":
       return {
         title: "সব শাখা — স্টক",
-        subtitle: "বর্তমান স্টক (IMEI ছাড়া)",
+        subtitle: "রিপোর্ট তৈরির সময়ের স্টক (IMEI ছাড়া)",
         columns: [
           { label: "শাখা", w: 0.34 },
           { label: "ফোন (টি)", w: 0.16, align: "right" },
@@ -775,7 +794,7 @@ function combinedCategoryTable(c: CombinedNightlyReport, category: ReportCategor
     case "due":
       return {
         title: "সব শাখা — বকেয়া",
-        subtitle: "বর্তমান বকেয়া",
+        subtitle: "রিপোর্ট তৈরির সময়ের বকেয়া",
         columns: [
           { label: "শাখা", w: 0.4 },
           { label: "গ্রাহক বকেয়া", w: 0.3, align: "right" },
@@ -832,9 +851,10 @@ export async function renderCombinedImage(
           emptyText: "কোনো শাখা নেই",
         }
       : combinedCategoryTable(c, category);
+  const warning = missingBranchesWarning(c.missingBranches);
   return tablePng({
     heading: "সব শাখার রিপোর্ট",
-    subheading: `দৈনিক রিপোর্ট · ${formatDateBn(c.date)}`,
+    subheading: `দৈনিক রিপোর্ট · ${formatDateBn(c.date)}${warning ? ` · ${warning}` : ""}`,
     table,
     summary,
   });
@@ -922,25 +942,33 @@ function cashTable(b: BranchMonthlyReport): Table {
   };
 }
 
-function monthlySummaryLines(b: BranchMonthlyReport, includeCost: boolean): [string, string][] {
+export function monthlySummaryLines(
+  b: BranchMonthlyReport,
+  includeCost: boolean,
+): [string, string][] {
   const lines: [string, string][] = [
     ["মাসের বিক্রি", `${b.salesTotals.count}টি · ${formatTaka(b.salesTotals.total)}`],
     ["জমা হয়েছে", formatTaka(b.salesTotals.paid)],
-    ["মাসের ক্রয়", formatTaka(b.purchaseTotals.total)],
+  ];
+  // C-H1: purchase totals are cost data — manager files
+  // (includeCost=false) must not carry them.
+  if (includeCost) lines.push(["মাসের ক্রয়", formatTaka(b.purchaseTotals.total)]);
+  lines.push(
     ["মাসের খরচ", formatTaka(b.expenseTotal)],
     ["ডিলার হাউসে জমা", formatTaka(b.cash.hqDeposits)],
     ["মাস শেষে ক্যাশ", formatTaka(b.cash.closingCash)],
-    ["স্টক (মাস শেষে)", `${b.stockTotals.qty}টি · ${formatTaka(b.stockTotals.retailValue)}`],
-  ];
+    // C-M3: stock/due are current at generation, not month-end.
+    ["স্টক (তৈরির সময়)", `${b.stockTotals.qty}টি · ${formatTaka(b.stockTotals.retailValue)}`],
+  );
   if (includeCost) lines.push(["স্টক ক্রয়মূল্য", formatTaka(b.stockTotals.costValue)]);
   lines.push(
-    ["গ্রাহক বকেয়া (মাস শেষে)", formatTaka(b.customerDueTotal)],
-    ["পার্টনার পাওনা (মাস শেষে)", formatTaka(b.partnerTotal)],
+    ["গ্রাহক বকেয়া (তৈরির সময়)", formatTaka(b.customerDueTotal)],
+    ["পার্টনার পাওনা (তৈরির সময়)", formatTaka(b.partnerTotal)],
   );
   return lines;
 }
 
-function monthlyTables(b: BranchMonthlyReport, includeCost: boolean): Table[] {
+export function monthlyTables(b: BranchMonthlyReport, includeCost: boolean): Table[] {
   const daily = monthlyAsDaily(b);
   const sales = salesTable(daily);
   sales.subtitle = `${formatMonthBn(b.month)} · মোট ${b.salesTotals.count}টি বিক্রি`;
@@ -951,10 +979,13 @@ function monthlyTables(b: BranchMonthlyReport, includeCost: boolean): Table[] {
       ? ` · অনুমোদনের অপেক্ষায় ${formatTaka(b.pendingExpenseTotal)} (মোটে ধরা হয়নি)`
       : "");
   const stock = stockTable(daily, includeCost);
-  stock.subtitle = `মাস শেষের স্টক · ${b.stockTotals.products}টি মডেল, ${b.stockTotals.qty}টি ফোন (IMEI ছাড়া)`;
+  stock.subtitle = `রিপোর্ট তৈরির সময়ের স্টক · ${b.stockTotals.products}টি মডেল, ${b.stockTotals.qty}টি ফোন (IMEI ছাড়া)`;
   const due = dueTable(daily);
-  due.subtitle = "মাস শেষের বকেয়া · গ্রাহক বকেয়া ও পার্টনার কোম্পানির পাওনা আলাদা";
-  return [sales, purchaseTable(b), expense, cashTable(b), due, stock];
+  due.subtitle = "রিপোর্ট তৈরির সময়ের বকেয়া · গ্রাহক বকেয়া ও পার্টনার কোম্পানির পাওনা আলাদা";
+  // C-H1: no purchase table in manager files.
+  return includeCost
+    ? [sales, purchaseTable(b), expense, cashTable(b), due, stock]
+    : [sales, expense, cashTable(b), due, stock];
 }
 
 export async function renderBranchMonthlyPdf(b: BranchMonthlyReport): Promise<Uint8Array> {
@@ -965,9 +996,10 @@ export async function renderBranchMonthlyPdf(b: BranchMonthlyReport): Promise<Ui
 
 export async function renderCombinedMonthlyPdf(c: CombinedMonthlyReport): Promise<Uint8Array> {
   const t = c.totals;
+  const warning = missingBranchesWarning(c.missingBranches);
   const summaryTable: Table = {
     title: "সব শাখার মাসিক সারসংক্ষেপ",
-    subtitle: formatMonthBn(c.month),
+    subtitle: warning ? `${formatMonthBn(c.month)} · ${warning}` : formatMonthBn(c.month),
     columns: [
       { label: "শাখা", w: 0.26 },
       { label: "বিক্রি", w: 0.16, align: "right" },
@@ -994,25 +1026,29 @@ export async function renderCombinedMonthlyPdf(c: CombinedMonthlyReport): Promis
     ],
     emptyText: "কোনো শাখা নেই",
   };
-  return buildPdf("সব শাখার মাসিক রিপোর্ট", `মাসিক রিপোর্ট · ${formatMonthBn(c.month)}`, [
-    {
-      summary: [
-        ["মোট বিক্রি", `${t.salesCount}টি · ${formatTaka(t.salesTotal)}`],
-        ["জমা হয়েছে", formatTaka(t.salesPaid)],
-        ["মোট ক্রয়", formatTaka(t.purchaseTotal)],
-        ["মোট খরচ", formatTaka(t.expenseTotal)],
-        ["ডিলার হাউসে মোট জমা", formatTaka(t.hqDeposits)],
-        ["মাস শেষে মোট ক্যাশ", formatTaka(t.closingCash)],
-        ["মোট স্টক", `${t.stockQty}টি · ক্রয়মূল্য ${formatTaka(t.stockCostValue)}`],
-        ["বকেয়া + পাওনা", formatTaka(t.customerDueTotal + t.partnerTotal)],
-      ],
-      tables: [summaryTable],
-    },
-    ...c.branches.map((b) => ({
-      title: b.branchName,
-      pageBreakBefore: true,
-      summary: monthlySummaryLines(b, true),
-      tables: monthlyTables(b, true),
-    })),
-  ]);
+  return buildPdf(
+    "সব শাখার মাসিক রিপোর্ট",
+    `মাসিক রিপোর্ট · ${formatMonthBn(c.month)}${warning ? ` · ${warning}` : ""}`,
+    [
+      {
+        summary: [
+          ["মোট বিক্রি", `${t.salesCount}টি · ${formatTaka(t.salesTotal)}`],
+          ["জমা হয়েছে", formatTaka(t.salesPaid)],
+          ["মোট ক্রয়", formatTaka(t.purchaseTotal)],
+          ["মোট খরচ", formatTaka(t.expenseTotal)],
+          ["ডিলার হাউসে মোট জমা", formatTaka(t.hqDeposits)],
+          ["মাস শেষে মোট ক্যাশ", formatTaka(t.closingCash)],
+          ["মোট স্টক", `${t.stockQty}টি · ক্রয়মূল্য ${formatTaka(t.stockCostValue)}`],
+          ["বকেয়া + পাওনা", formatTaka(t.customerDueTotal + t.partnerTotal)],
+        ],
+        tables: [summaryTable],
+      },
+      ...c.branches.map((b) => ({
+        title: b.branchName,
+        pageBreakBefore: true,
+        summary: monthlySummaryLines(b, true),
+        tables: monthlyTables(b, true),
+      })),
+    ],
+  );
 }

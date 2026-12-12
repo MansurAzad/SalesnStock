@@ -72,13 +72,45 @@ export const MONEY_DELETE_CHANNEL = MONEY_REALTIME_CHANNEL;
  * root route context so this hook does not depend on being rendered
  * inside the query provider.
  */
+/** Burst window for coalescing realtime invalidations (see below). */
+export const MONEY_REALTIME_DEBOUNCE_MS = 500;
+
+/**
+ * Coalescing scheduler: one money mutation fans out into many row events
+ * (sale + items + ledger + stock …), and invalidating on every event made
+ * every open list refetch repeatedly for a single change. The first event
+ * opens a fixed 500ms window; further events inside it are absorbed, then
+ * one invalidation runs. A fixed window (not a resetting debounce) bounds
+ * the delay even under a continuous event stream.
+ */
+export function createMoneyInvalidationScheduler(
+  queryClient: QueryClient,
+  delayMs: number = MONEY_REALTIME_DEBOUNCE_MS,
+) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return {
+    schedule() {
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void invalidateMoneyQueries(queryClient);
+      }, delayMs);
+    },
+    cancel() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
 export function useMoneyRealtime(queryClient: QueryClient): void {
   useEffect(() => {
+    const scheduler = createMoneyInvalidationScheduler(queryClient);
     const channel = supabase.channel(MONEY_REALTIME_CHANNEL);
     for (const table of REALTIME_MONEY_TABLES) {
       for (const event of REALTIME_MONEY_EVENTS) {
         channel.on("postgres_changes", { event, schema: "public", table }, () => {
-          void invalidateMoneyQueries(queryClient);
+          scheduler.schedule();
         });
       }
     }
@@ -88,6 +120,7 @@ export function useMoneyRealtime(queryClient: QueryClient): void {
       }
     });
     return () => {
+      scheduler.cancel();
       void supabase.removeChannel(channel);
     };
   }, [queryClient]);

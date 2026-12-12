@@ -32,15 +32,20 @@ export function ChatBell() {
   const [usersById, setUsersById] = useState<Map<string, ChatUser>>(new Map());
   const [open, setOpen] = useState(false);
   const mountedRef = useRef(true);
+  const refreshSeqRef = useRef(0);
 
   const refresh = useCallback(async () => {
+    // M9: skip while myId is still "" (totalUnread would count
+    // everything) and sequence fetches latest-wins.
+    if (!myId) return;
+    const seq = ++refreshSeqRef.current;
     try {
       const rows = await fetchConversations();
-      if (mountedRef.current) setConversations(rows);
+      if (mountedRef.current && seq === refreshSeqRef.current) setConversations(rows);
     } catch {
       // Bell keeps its last count; the panel surfaces the error.
     }
-  }, []);
+  }, [myId]);
 
   const refreshDirectory = useCallback(async () => {
     try {

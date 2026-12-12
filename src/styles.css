@@ -124,31 +124,113 @@
 }
 
 @layer base {
-  * { border-color: var(--color-border); }
+  * {
+    border-color: var(--color-border);
+  }
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
   }
-  h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.02em; }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
 }
 
-@utility tabular { font-variant-numeric: tabular-nums; }
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
 
 @media print {
-  @page { size: A4 landscape; margin: 10mm; }
-  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { background: white; font-size: 10px; }
-  main { padding: 0 !important; overflow: visible !important; }
+  /* C-M6: landscape is scoped to the register/report pages via a
+     named page — every other page prints portrait A4. */
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+  @page register-landscape {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+  .owner-reports,
+  .reports-print {
+    page: register-landscape;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  /* Light reset: dark-mode variables must never print dark. */
+  :root,
+  .dark {
+    color-scheme: light;
+    --background: #fff;
+    --foreground: #111;
+    --card: #fff;
+    --card-foreground: #111;
+    --popover: #fff;
+    --popover-foreground: #111;
+    --muted: #f3f4f6;
+    --muted-foreground: #444;
+    --border: #ccc;
+    --input: #ccc;
+    --primary: #14532d;
+    --primary-foreground: #fff;
+    --secondary: #f3f4f6;
+    --secondary-foreground: #111;
+    --accent: #e5e7eb;
+    --accent-foreground: #111;
+  }
+  body {
+    background: white !important;
+    color: #111 !important;
+    font-size: 10px;
+  }
+  main {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  /* Nothing may clip in print: scroll containers open up fully. */
+  main *,
+  .owner-reports,
+  .reports-print {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  /* Controls never print, even where a print:hidden was missed. */
+  button,
+  input,
+  select,
+  textarea,
+  [role="tablist"],
+  [role="combobox"] {
+    display: none !important;
+  }
 
   /* Owner register reports: clean A4 registers — repeated table
      headers on every page, rows never split, sections start cleanly. */
-  .owner-reports { max-width: none !important; padding: 0 !important; }
-  .owner-reports section { box-shadow: none !important; break-inside: auto; }
-  .owner-reports table { font-size: 10px; }
-  .owner-reports thead { display: table-header-group; }
-  .owner-reports tr { break-inside: avoid; }
-  .owner-reports th, .owner-reports td {
+  .owner-reports {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  .owner-reports section {
+    box-shadow: none !important;
+    break-inside: auto;
+  }
+  .owner-reports table {
+    font-size: 10px;
+  }
+  .owner-reports thead {
+    display: table-header-group;
+  }
+  .owner-reports tr {
+    break-inside: avoid;
+  }
+  .owner-reports th,
+  .owner-reports td {
     border-bottom: 1px solid #999 !important;
     padding: 3px 5px !important;
   }
@@ -157,8 +239,14 @@
 /* Phones: every table becomes a stack of labelled cards, and nothing may push
    the page wider than the screen. */
 @media screen and (max-width: 767px) {
-  .card-table thead { display: none; }
-  .card-table, .card-table tbody { display: block; width: 100%; }
+  .card-table thead {
+    display: none;
+  }
+  .card-table,
+  .card-table tbody {
+    display: block;
+    width: 100%;
+  }
   .card-table tbody tr {
     display: block;
     margin: 0.6rem;
@@ -168,7 +256,9 @@
     background: var(--color-card);
     box-shadow: 0 1px 2px oklch(0 0 0 / 0.05);
   }
-  .card-table tbody tr:last-child { border-width: 1px; }
+  .card-table tbody tr:last-child {
+    border-width: 1px;
+  }
   .card-table tbody td {
     display: flex;
     align-items: center;
@@ -180,7 +270,9 @@
     white-space: normal !important;
     word-break: break-word;
   }
-  .card-table tbody td + td { border-top: 1px dashed var(--color-border); }
+  .card-table tbody td + td {
+    border-top: 1px dashed var(--color-border);
+  }
   .card-table tbody td[data-label]:not([data-label=""])::before {
     content: attr(data-label);
     flex-shrink: 0;
@@ -191,19 +283,63 @@
     letter-spacing: 0.03em;
     color: var(--color-muted-foreground);
   }
-  .card-table tbody td[colspan] { justify-content: center; text-align: center !important; }
-  .card-table tbody td:empty, .card-table tbody td[data-label=""]:empty { display: none; }
+  .card-table tbody td[colspan] {
+    justify-content: center;
+    text-align: center !important;
+  }
+  .card-table tbody td:empty,
+  .card-table tbody td[data-label=""]:empty {
+    display: none;
+  }
 
-  main { overflow-x: auto; }
-  main [role="tablist"] { display: flex; flex-wrap: wrap; height: auto; max-width: 100%; justify-content: flex-start; }
-  main [role="tablist"] > * { flex: 1 1 auto; }
-  main button, main a { white-space: normal; height: auto; min-height: 2.25rem; text-align: center; }
-  main input, main select, main textarea, main [role="combobox"] { max-width: 100%; min-width: 0; }
-  main img, main canvas, main video, main svg:not([class*="h-"]) { max-width: 100%; height: auto; }
-  main .flex:not(.flex-col):not(.flex-nowrap) { flex-wrap: wrap; }
-  main .flex > * { min-width: 0; max-width: 100%; }
-  main [class*="w-"]:not(.w-full):not([class*="h-"]) { max-width: 100%; }
-  main input[type="date"] { width: auto; flex: 1 1 8rem; }
+  main {
+    overflow-x: auto;
+  }
+  main [role="tablist"] {
+    display: flex;
+    flex-wrap: wrap;
+    height: auto;
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+  main [role="tablist"] > * {
+    flex: 1 1 auto;
+  }
+  main button,
+  main a {
+    white-space: normal;
+    height: auto;
+    min-height: 2.25rem;
+    text-align: center;
+  }
+  main input,
+  main select,
+  main textarea,
+  main [role="combobox"] {
+    max-width: 100%;
+    min-width: 0;
+  }
+  main img,
+  main canvas,
+  main video,
+  main svg:not([class*="h-"]) {
+    max-width: 100%;
+    height: auto;
+  }
+  main .flex:not(.flex-col):not(.flex-nowrap) {
+    flex-wrap: wrap;
+  }
+  main .flex > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  main [class*="w-"]:not(.w-full):not([class*="h-"]) {
+    max-width: 100%;
+  }
+  main input[type="date"] {
+    width: auto;
+    flex: 1 1 8rem;
+  }
 }
 
 /* Owner register reports (/boss): the owner reads this on a phone, so
@@ -211,9 +347,16 @@
    card or table made the whole page wobble sideways while scrolling.
    Sources are fixed in boss.tsx (fluid summary numbers, min-w-0,
    slim phone padding); this is the scoped guard + card fit. */
-.owner-reports { overflow-x: clip; }
-.owner-reports .owner-summary > * { min-width: 0; }
-.owner-reports section, .owner-reports table { max-width: 100%; }
+.owner-reports {
+  overflow-x: clip;
+}
+.owner-reports .owner-summary > * {
+  min-width: 0;
+}
+.owner-reports section,
+.owner-reports table {
+  max-width: 100%;
+}
 
 @media screen and (max-width: 767px) {
   /* Register rows run edge-to-edge inside their section card instead
@@ -236,5 +379,7 @@
 }
 
 @media print {
-  .owner-reports .owner-summary-value { font-size: 18px !important; }
+  .owner-reports .owner-summary-value {
+    font-size: 18px !important;
+  }
 }

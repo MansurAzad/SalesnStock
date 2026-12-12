@@ -292,23 +292,40 @@ describe("useMoneyRealtime", () => {
   });
 
   it("invalidates the money lists when a DELETE event arrives, and not the session queries", async () => {
-    const qc = seededClient();
-    renderHook(() => useMoneyRealtime(qc));
-    const salesDelete = channelMock.on.mock.calls.find(
-      (call) =>
-        (call[1] as { table?: string }).table === "sales" &&
-        (call[1] as { event?: string }).event === "DELETE",
-    );
-    expect(salesDelete).toBeDefined();
-    const cb = salesDelete?.[2] as () => void;
-    await act(async () => {
-      cb();
-    });
-    expect(qc.getQueryState(["sales", "vivo", "30"])?.isInvalidated).toBe(true);
-    expect(qc.getQueryState(["customers", "vivo"])?.isInvalidated).toBe(true);
-    expect(qc.getQueryState(["inventory", "vivo", "in_stock"])?.isInvalidated).toBe(true);
-    expect(qc.getQueryState(["transactions", "vivo"])?.isInvalidated).toBe(true);
-    expect(qc.getQueryState(["me"])?.isInvalidated).toBe(false);
-    expect(qc.getQueryState(["branches"])?.isInvalidated).toBe(false);
+    vi.useFakeTimers();
+    try {
+      const qc = seededClient();
+      renderHook(() => useMoneyRealtime(qc));
+      const salesDelete = channelMock.on.mock.calls.find(
+        (call) =>
+          (call[1] as { table?: string }).table === "sales" &&
+          (call[1] as { event?: string }).event === "DELETE",
+      );
+      expect(salesDelete).toBeDefined();
+      const cb = salesDelete?.[2] as () => void;
+      // Events are coalesced over a 500ms window: a burst (here: the same
+      // event fired repeatedly, as one mutation fans out over many tables)
+      // produces exactly one invalidation, after the window.
+      const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+      act(() => {
+        cb();
+        cb();
+        cb();
+      });
+      expect(invalidateSpy).not.toHaveBeenCalled();
+      expect(qc.getQueryState(["sales", "vivo", "30"])?.isInvalidated).toBe(false);
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+      expect(qc.getQueryState(["sales", "vivo", "30"])?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(["customers", "vivo"])?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(["inventory", "vivo", "in_stock"])?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(["transactions", "vivo"])?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(["me"])?.isInvalidated).toBe(false);
+      expect(qc.getQueryState(["branches"])?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -26,9 +26,10 @@ import { Buffer } from "node:buffer";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
+import { fetchAllPages } from "@/lib/paginated-query";
 import {
   branchDailySummaryText,
-  formatBdt,
+  summaryRows,
   nightlyFileName,
   renderBranchDailySummarySvg,
   telegramCaption,
@@ -62,69 +63,86 @@ function providerFailure(provider: string, status: number): NightlyDeliveryResul
 }
 
 /**
- * Build the daily summary for every active branch. Definitions match the
- * daily screens (Worker 1) and the Insights facts: completed sales only
- * (status != 'returned'), cash collected = sum of `paid`, partner
- * receivable = sum of `total - paid` on installment sales, expenses =
- * approved only (pending / rejected never reach the cash book), profit =
- * sale price minus purchase cost over the day's sold items, stock = current
- * in_stock rows. Reconcile with Worker 1's aggregates if they ever differ —
- * this is the nightly job's own copy so it can run without the UI.
+ * Build the daily summary for every active branch. Definitions match
+ * the daily screens exactly (C-H3):
+ *  - sales = completed (non-returned) sales that Dhaka day;
+ *  - cash collected = cash-book moneyIn (ALL income transactions that
+ *    day, every method — sale payments, kisti, partner settlements,
+ *    other income), not just Σ paid on today's sales;
+ *  - partner receivable = pending finance_cases total (what partners
+ *    still owe now), not Σ(total−paid) on installment sales;
+ *  - expenses = cash-book expense transactions excluding HQ deposits;
+ *  - profit = GROSS profit, sales total − COGS (before expenses),
+ *    labelled as such everywhere it is shown;
+ *  - stock = current in_stock rows, labelled "at generation".
+ * Every fetch is paginated (fetchAllPages) — a branch with >1000
+ * stock rows or sales must not silently truncate.
  */
 export async function fetchBranchDailySummaries(
   admin: AdminClient,
   day: string,
 ): Promise<BranchDailySummary[]> {
-  const { data: branches, error: branchesError } = await admin
-    .from("branches")
-    .select("id,name,brand,is_dealer_house")
-    .eq("active", true)
-    .order("name");
-  if (branchesError) throw new Error(`Could not load branches: ${branchesError.message}`);
+  const branches = await fetchAllPages(
+    admin.from("branches").select("id,name,brand,is_dealer_house").eq("active", true).order("name"),
+  );
 
   const startIso = dhakaDayStartIso(day);
   const endIso = dhakaDayEndIso(day);
 
   const summaries: BranchDailySummary[] = [];
   for (const branch of branches ?? []) {
-    const { data: sales, error: salesError } = await admin
-      .from("sales")
-      .select("id,total,paid,sale_type")
-      .eq("branch_id", branch.id)
-      .neq("status", "returned")
-      .gte("created_at", startIso)
-      .lte("created_at", endIso);
-    if (salesError) throw new Error(`Could not load sales: ${salesError.message}`);
+    const sales = await fetchAllPages(
+      admin
+        .from("sales")
+        .select("id,total,paid,sale_type")
+        .eq("branch_id", branch.id)
+        .neq("status", "returned")
+        .gte("created_at", startIso)
+        .lte("created_at", endIso),
+    );
 
     const saleIds = (sales ?? []).map((s) => s.id);
-    let profit = 0;
+    let cogs = 0;
     if (saleIds.length > 0) {
-      const { data: items, error: itemsError } = await admin
-        .from("sale_items")
-        .select("price,inventory_items(purchase_price)")
-        .in("sale_id", saleIds);
-      if (itemsError) throw new Error(`Could not load sale items: ${itemsError.message}`);
+      const items = await fetchAllPages(
+        admin
+          .from("sale_items")
+          .select("price,inventory_items(purchase_price)")
+          .in("sale_id", saleIds),
+      );
       for (const item of items ?? []) {
-        const cost = Number(item.inventory_items?.purchase_price ?? 0);
-        profit += Number(item.price) - cost;
+        cogs += Number(item.inventory_items?.purchase_price ?? 0);
       }
     }
 
-    const { data: expenses, error: expensesError } = await admin
-      .from("expenses")
-      .select("amount,status")
-      .eq("branch_id", branch.id)
-      .eq("expense_date", day);
-    if (expensesError) throw new Error(`Could not load expenses: ${expensesError.message}`);
-
-    const { data: stock, error: stockError } = await admin
-      .from("inventory_items")
-      .select("purchase_price")
-      .eq("branch_id", branch.id)
-      .eq("status", "in_stock");
-    if (stockError) throw new Error(`Could not load stock: ${stockError.message}`);
+    const [transactions, cases, stock] = await Promise.all([
+      fetchAllPages(
+        admin
+          .from("transactions")
+          .select("kind,amount,category")
+          .eq("branch_id", branch.id)
+          .gte("created_at", startIso)
+          .lte("created_at", endIso),
+      ),
+      fetchAllPages(
+        admin
+          .from("finance_cases")
+          .select("id,amount,status")
+          .eq("branch_id", branch.id)
+          .eq("status", "pending"),
+      ),
+      fetchAllPages(
+        admin
+          .from("inventory_items")
+          .select("purchase_price")
+          .eq("branch_id", branch.id)
+          .eq("status", "in_stock"),
+      ),
+    ]);
 
     const daySales = sales ?? [];
+    const totalSales = daySales.reduce((sum, s) => sum + Number(s.total), 0);
+    const tx = transactions ?? [];
     summaries.push({
       branchId: branch.id,
       branchName: branch.name,
@@ -132,15 +150,15 @@ export async function fetchBranchDailySummaries(
       isDealerHouse: branch.is_dealer_house ?? false,
       date: day,
       salesCount: daySales.length,
-      totalSales: daySales.reduce((sum, s) => sum + Number(s.total), 0),
-      cashCollected: daySales.reduce((sum, s) => sum + Number(s.paid), 0),
-      partnerReceivable: daySales
-        .filter((s) => s.sale_type === "installment")
-        .reduce((sum, s) => sum + (Number(s.total) - Number(s.paid)), 0),
-      expenses: (expenses ?? [])
-        .filter((e) => e.status !== "pending" && e.status !== "rejected")
-        .reduce((sum, e) => sum + Number(e.amount), 0),
-      profit,
+      totalSales,
+      cashCollected: tx
+        .filter((t) => t.kind === "income")
+        .reduce((sum, t) => sum + Number(t.amount), 0),
+      partnerReceivable: (cases ?? []).reduce((sum, c) => sum + Number(c.amount), 0),
+      expenses: tx
+        .filter((t) => t.kind === "expense" && t.category !== "HQ deposit")
+        .reduce((sum, t) => sum + Number(t.amount), 0),
+      profit: totalSales - cogs,
       inStockCount: (stock ?? []).length,
       inStockValue: (stock ?? []).reduce((sum, i) => sum + Number(i.purchase_price), 0),
     });
@@ -321,26 +339,27 @@ export async function sendNightlyTelegram(
   return withWarnings(primary, warnings);
 }
 
-function nightlyEmailHtml(summary: BranchDailySummary): string {
-  const rows: [string, string][] = [
-    ["Sales today", String(summary.salesCount)],
-    ["Total sales", formatBdt(summary.totalSales)],
-    ["Cash / down payment collected", formatBdt(summary.cashCollected)],
-    ["Partner owes us", formatBdt(summary.partnerReceivable)],
-    ["Expenses", formatBdt(summary.expenses)],
-    ["Profit today", formatBdt(summary.profit)],
-    ["In stock", `${summary.inStockCount} pcs`],
-    ["Stock value (cost)", formatBdt(summary.inStockValue)],
-  ];
-  const body = rows
+/** Escape text interpolated into the email HTML (branch names are
+ * user-entered — a name with < or & must not break/inject markup). */
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function nightlyEmailHtml(summary: BranchDailySummary): string {
+  const body = summaryRows(summary)
     .map(
-      ([label, value]) =>
-        `<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#475569;">${label}</td>` +
-        `<td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;color:#111827;">${value}</td></tr>`,
+      (row) =>
+        `<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#475569;">${escapeHtml(row.label)}</td>` +
+        `<td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;color:#111827;">${escapeHtml(row.value)}</td></tr>`,
     )
     .join("");
   return (
-    `<h2 style="font-family:system-ui,sans-serif;color:#14532d;">Daily summary — ${summary.branchName} (${summary.date})</h2>` +
+    `<h2 style="font-family:system-ui,sans-serif;color:#14532d;">Daily summary — ${escapeHtml(summary.branchName)} (${escapeHtml(summary.date)})</h2>` +
     `<table style="border-collapse:collapse;font-family:system-ui,sans-serif;font-size:15px;">${body}</table>` +
     `<p style="font-family:system-ui,sans-serif;color:#94a3b8;font-size:13px;">The full summary is attached as a PNG image and a PDF file. Figures cover up to the send time; sales after that appear in the next nightly summary.</p>`
   );

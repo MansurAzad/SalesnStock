@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Download, Upload } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -68,24 +68,54 @@ function SyncPage() {
           .eq("status", "conflict")
           .eq("resolved", false)
           .order("synced_at", { ascending: false }),
+        1000,
+        { tiebreaker: "client_ref" },
       );
     },
   });
 
+  const busyRef = useRef(new Set<string>());
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
+  const acquireBusy = (key: string) => {
+    if (busyRef.current.has(key)) return false;
+    busyRef.current.add(key);
+    setBusyKeys(new Set(busyRef.current));
+    return true;
+  };
+  const releaseBusy = (key: string) => {
+    busyRef.current.delete(key);
+    setBusyKeys(new Set(busyRef.current));
+  };
+
   async function run() {
+    const r = await syncNow();
+    if (r.error) toast.error(r.error);
+    else if (r.applied || r.conflicts)
+      toast.success(`${r.applied} synced${r.conflicts ? `, ${r.conflicts} conflicts` : ""}`);
+    else toast.info("Nothing to sync");
+    qc.invalidateQueries();
+  }
+  async function dismissOp(ref: string, label: string) {
+    // Dismissing a conflict permanently discards the entry — confirm first.
+    if (
+      !window.confirm(
+        `Dismiss "${label}" permanently? This offline entry will be deleted from this device and cannot be recovered.`,
+      )
+    )
+      return;
+    if (!acquireBusy(`dismiss:${ref}`)) return;
     try {
-      const r = await syncNow();
-      if (r.applied || r.conflicts)
-        toast.success(`${r.applied} synced${r.conflicts ? `, ${r.conflicts} conflicts` : ""}`);
-      else toast.info("Nothing to sync");
-      qc.invalidateQueries();
+      await dismiss(ref);
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      releaseBusy(`dismiss:${ref}`);
     }
   }
   async function claimAndSync(ref: string) {
     if (!me?.id || !canResolve) return;
     if (!window.confirm(t("Claiming an ownerless entry confirmation"))) return;
+    if (!acquireBusy(`claim:${ref}`)) return;
     try {
       await claimOutboxOperation(ref, me.id);
       if (!online) {
@@ -93,7 +123,9 @@ function SyncPage() {
         return;
       }
       const result = await syncNow();
-      if (result.applied || result.conflicts) {
+      if (result.error) {
+        toast.error(result.error);
+      } else if (result.applied || result.conflicts) {
         toast.success(
           `${result.applied} synced${result.conflicts ? `, ${result.conflicts} conflicts` : ""}`,
         );
@@ -103,18 +135,25 @@ function SyncPage() {
       qc.invalidateQueries();
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      releaseBusy(`claim:${ref}`);
     }
   }
   async function resolve(ref: string) {
-    const { error } = await supabase
-      .from("offline_ops")
-      .update({ resolved: true, resolved_by: me?.id ?? null })
-      .eq("client_ref", ref);
-    if (error) {
-      toast.error(error.message);
-      return;
+    if (!acquireBusy(`resolve:${ref}`)) return;
+    try {
+      const { error } = await supabase
+        .from("offline_ops")
+        .update({ resolved: true, resolved_by: me?.id ?? null })
+        .eq("client_ref", ref);
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      qc.invalidateQueries({ queryKey: ["offline-conflicts"] });
+    } finally {
+      releaseBusy(`resolve:${ref}`);
     }
-    qc.invalidateQueries({ queryKey: ["offline-conflicts"] });
   }
 
   async function exportOfflineQueue() {
@@ -188,10 +227,16 @@ function SyncPage() {
         <Badge variant={online ? "default" : "destructive"}>
           {online ? t("Online") : "Offline"}
         </Badge>
-        <Button onClick={run} disabled={!online || box.pending === 0}>
+        <Button onClick={() => void run()} disabled={!online || box.pending === 0 || box.syncing}>
           Sync now
         </Button>
       </PageHeader>
+      {box.error && (
+        <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          {box.error} Entries shown may be incomplete — do not clear browser data; try Sync now
+          again.
+        </p>
+      )}
       <p className="mb-4 text-sm text-muted-foreground">
         Device: <span className="font-mono">{device}</span>.{" "}
         {t(
@@ -224,7 +269,15 @@ function SyncPage() {
                   {!o.user_id ? (
                     <span className="text-sm text-destructive">{t(o.error ?? "")}</span>
                   ) : o.state === "pending" ? (
-                    <Badge variant="secondary">Waiting</Badge>
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Badge variant="secondary">Waiting</Badge>
+                      {!!o.attempts && (
+                        <span className="text-xs text-muted-foreground">
+                          {o.attempts} failed attempt{o.attempts === 1 ? "" : "s"}
+                          {o.error ? ` — ${o.error}` : ""}; will retry
+                        </span>
+                      )}
+                    </span>
                   ) : (
                     <span className="text-sm text-destructive">{o.error}</span>
                   )}
@@ -236,6 +289,7 @@ function SyncPage() {
                         <Button
                           size="sm"
                           variant="outline"
+                          disabled={busyKeys.has(`claim:${o.client_ref}`)}
                           onClick={() => void claimAndSync(o.client_ref)}
                         >
                           {t("Claim & sync")}
@@ -243,6 +297,7 @@ function SyncPage() {
                         <Button
                           size="sm"
                           variant="destructive"
+                          disabled={busyKeys.has(`dismiss:${o.client_ref}`)}
                           onClick={() => {
                             if (
                               window.confirm(
@@ -251,7 +306,10 @@ function SyncPage() {
                                 ),
                               )
                             ) {
-                              void dismiss(o.client_ref);
+                              if (!acquireBusy(`dismiss:${o.client_ref}`)) return;
+                              void dismiss(o.client_ref)
+                                .catch((e: Error) => toast.error(e.message))
+                                .finally(() => releaseBusy(`dismiss:${o.client_ref}`));
                             }
                           }}
                         >
@@ -264,7 +322,12 @@ function SyncPage() {
                       </span>
                     )
                   ) : o.state === "conflict" ? (
-                    <Button size="sm" variant="outline" onClick={() => dismiss(o.client_ref)}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyKeys.has(`dismiss:${o.client_ref}`)}
+                      onClick={() => void dismissOp(o.client_ref, o.label)}
+                    >
                       Dismiss
                     </Button>
                   ) : null}
@@ -379,7 +442,12 @@ function SyncPage() {
                 <TableCell className="text-sm text-destructive">{c.error}</TableCell>
                 <TableCell className="text-right">
                   {canResolve && (
-                    <Button size="sm" variant="outline" onClick={() => resolve(c.client_ref)}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyKeys.has(`resolve:${c.client_ref}`)}
+                      onClick={() => void resolve(c.client_ref)}
+                    >
                       Mark handled
                     </Button>
                   )}

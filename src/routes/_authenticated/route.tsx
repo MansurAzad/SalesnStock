@@ -56,6 +56,9 @@ import { Messenger } from "@/components/Messenger";
 import { ChatCallProvider } from "@/components/ChatCallProvider";
 import { NightlyAutoSaveRunner } from "@/components/NightlyAutoSave";
 import { openMessenger } from "@/lib/messenger";
+import { cleanupPushOnSignOut } from "@/lib/push";
+import { clearChatSignedUrlCache } from "@/lib/chat";
+import { clearAvatarSignedUrlCache } from "@/lib/avatar";
 import { useEffect, useState } from "react";
 import { logoSrc } from "@/lib/brand";
 import { syncNow, useOnline, useOutbox } from "@/lib/offline";
@@ -115,6 +118,13 @@ function Layout() {
   const navigate = useNavigate();
 
   async function signOut() {
+    // H3: while still signed in (row delete needs my RLS rights),
+    // drop this device's push subscription, badge, widget totals
+    // and cached pages so the next account on this phone inherits
+    // none of them. Never throws; sign-out proceeds regardless.
+    await cleanupPushOnSignOut();
+    clearChatSignedUrlCache();
+    clearAvatarSignedUrlCache();
     await qc.cancelQueries();
     qc.clear();
     // The query cache is persisted to IndexedDB — drop it too, otherwise the

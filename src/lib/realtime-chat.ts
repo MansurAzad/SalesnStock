@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import type { ChatMessage } from "./chat";
+import type { ChatMessage, ChatParticipant } from "./chat";
 
 /**
  * Realtime for the in-app chat messenger. Follows realtime-money.ts
@@ -20,32 +20,61 @@ import type { ChatMessage } from "./chat";
 /** How long one typing event keeps the sender's name visible. */
 export const TYPING_VISIBLE_MS = 3000;
 
+/** Coerce a raw realtime row into a ChatMessage (body may be null). */
+function toRealtimeMessage(row: Record<string, unknown>): ChatMessage {
+  return { ...(row as unknown as ChatMessage), body: (row["body"] as string | null) ?? "" };
+}
+
+export interface ChatMessageChangeHandlers {
+  /** Edit / soft-delete (deleted_at) of a message in this chat. */
+  onUpdate?: (message: ChatMessage) => void;
+  /** Hard delete (e.g. clear-history): only the id is guaranteed. */
+  onDelete?: (messageId: string) => void;
+}
+
 /**
- * Subscribe to new messages in one conversation. `onMessage` is kept in
- * a ref so the caller can pass a fresh callback without resubscribing.
- * No-ops while `conversationId` is null.
+ * Subscribe to message changes in one conversation: INSERT (new),
+ * UPDATE (edit / delete-for-everyone soft delete) and DELETE (hard
+ * delete / clear history) — M2: without UPDATE/DELETE, an edit or
+ * deletion by the other side only appeared after a manual reload.
+ * Callbacks are kept in refs so callers can pass fresh closures
+ * without resubscribing. No-ops while `conversationId` is null.
  */
 export function useChatMessageSubscription(
   conversationId: string | null,
   onMessage: (message: ChatMessage) => void,
+  handlers?: ChatMessageChangeHandlers,
 ): void {
   const onMessageRef = useRef(onMessage);
   onMessageRef.current = onMessage;
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
 
   useEffect(() => {
     if (!conversationId) return;
     const channelName = `chat-messages-${conversationId}`;
     const channel = supabase.channel(channelName);
+    const filter = `conversation_id=eq.${conversationId}`;
     channel.on(
       "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "chat_messages",
-        filter: `conversation_id=eq.${conversationId}`,
-      },
+      { event: "INSERT", schema: "public", table: "chat_messages", filter },
       (payload) => {
-        onMessageRef.current(payload.new as ChatMessage);
+        onMessageRef.current(toRealtimeMessage(payload.new as Record<string, unknown>));
+      },
+    );
+    channel.on(
+      "postgres_changes",
+      { event: "UPDATE", schema: "public", table: "chat_messages", filter },
+      (payload) => {
+        handlersRef.current?.onUpdate?.(toRealtimeMessage(payload.new as Record<string, unknown>));
+      },
+    );
+    channel.on(
+      "postgres_changes",
+      { event: "DELETE", schema: "public", table: "chat_messages", filter },
+      (payload) => {
+        const id = (payload.old as { id?: unknown } | null)?.id;
+        if (typeof id === "string") handlersRef.current?.onDelete?.(id);
       },
     );
     channel.subscribe((status, err) => {
@@ -57,6 +86,99 @@ export function useChatMessageSubscription(
       void supabase.removeChannel(channel);
     };
   }, [conversationId]);
+}
+
+/**
+ * Subscribe to participant-row changes in one conversation (M2):
+ * last_read_at moves drive the blue read tick, muted/role/member
+ * changes drive the header and mute state. Without this, ticks only
+ * updated when the list happened to refetch. INSERT/UPDATE carry
+ * the full row; DELETE carries at least the ids.
+ */
+export function useChatParticipantSubscription(
+  conversationId: string | null,
+  onParticipant: (participant: ChatParticipant, event: "INSERT" | "UPDATE" | "DELETE") => void,
+): void {
+  const onParticipantRef = useRef(onParticipant);
+  onParticipantRef.current = onParticipant;
+
+  useEffect(() => {
+    if (!conversationId) return;
+    const channelName = `chat-participants-${conversationId}`;
+    const channel = supabase.channel(channelName);
+    const filter = `conversation_id=eq.${conversationId}`;
+    for (const event of ["INSERT", "UPDATE", "DELETE"] as const) {
+      channel.on(
+        "postgres_changes",
+        { event, schema: "public", table: "chat_participants", filter },
+        (payload) => {
+          const row = (event === "DELETE" ? payload.old : payload.new) as Record<
+            string,
+            unknown
+          > | null;
+          if (!row || typeof row["user_id"] !== "string") return;
+          onParticipantRef.current(
+            {
+              conversation_id: String(row["conversation_id"] ?? conversationId),
+              user_id: row["user_id"],
+              role: (row["role"] as ChatParticipant["role"]) ?? "member",
+              joined_at: String(row["joined_at"] ?? ""),
+              last_read_at: (row["last_read_at"] as string | null) ?? null,
+              muted: Boolean(row["muted"]),
+            },
+            event,
+          );
+        },
+      );
+    }
+    channel.subscribe((status, err) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        console.warn(`[realtime-chat] ${channelName} ${status}`, err);
+      }
+    });
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [conversationId]);
+}
+
+/**
+ * Global "something changed" subscription for badges/list (M2): any
+ * message INSERT/UPDATE/DELETE I may read, plus MY participant rows
+ * (read/mute from another tab or device). The caller refetches
+ * (debounced) — payloads are only a wake-up signal, so a missed or
+ * partial row can never corrupt the counts. No-ops without myId.
+ */
+export function useChatListSubscription(myId: string | null, onChange: () => void): void {
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    if (!myId) return;
+    const channelName = `chat-list-${myId}`;
+    const channel = supabase.channel(channelName);
+    channel.on("postgres_changes", { event: "*", schema: "public", table: "chat_messages" }, () =>
+      onChangeRef.current(),
+    );
+    channel.on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "chat_participants",
+        filter: `user_id=eq.${myId}`,
+      },
+      () => onChangeRef.current(),
+    );
+    channel.subscribe((status, err) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        console.warn(`[realtime-chat] ${channelName} ${status}`, err);
+      }
+    });
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [myId]);
 }
 
 /**

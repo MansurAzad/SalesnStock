@@ -28,6 +28,27 @@ export interface ChatCall {
 /** How long the callee's phone rings before the call is missed. */
 export const CALL_RING_TIMEOUT_MS = 45_000;
 
+/**
+ * An 'accepted' row older than this is treated as a stuck row (the
+ * peer hung up / the app died without the end transition landing),
+ * not a call to resume. Six hours is far past any real staff call,
+ * so a mid-call reload always resumes; yesterday's stuck row never
+ * reopens a call screen (or a microphone) on app open.
+ */
+export const ACCEPTED_CALL_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+/** True when an accepted call is too old to adopt/resume. */
+export function isStaleAcceptedCall(
+  call: Pick<ChatCall, "status" | "started_at" | "answered_at">,
+  nowMs: number = Date.now(),
+  maxAgeMs: number = ACCEPTED_CALL_MAX_AGE_MS,
+): boolean {
+  if (call.status !== "accepted") return false;
+  const since = new Date(call.answered_at ?? call.started_at).getTime();
+  if (Number.isNaN(since)) return true; // unparseable stamp: never resume blind
+  return nowMs - since > maxAgeMs;
+}
+
 export const TERMINAL_CALL_STATUSES: readonly ChatCallStatus[] = [
   "declined",
   "ended",
@@ -277,4 +298,29 @@ export function iceServersFromEnv(env: {
   if (env.TURN_USERNAME?.trim()) turn.username = env.TURN_USERNAME.trim();
   if (env.TURN_CREDENTIAL?.trim()) turn.credential = env.TURN_CREDENTIAL.trim();
   return [...DEFAULT_ICE_SERVERS, turn];
+}
+
+/**
+ * /api/ice-servers gate (M3): TURN credentials are only handed out
+ * for a specific LIVE call the requester is a party to. A bare
+ * authenticated request (no callId) gets nothing — otherwise any
+ * signed-in account could harvest TURN credentials at will. The
+ * route looks the call up through RLS (select-own), so a found row
+ * already proves participation; this decides the rest. Pure.
+ */
+export type IceRequestDecision =
+  { ok: true } | { ok: false; status: 400 | 404 | 409; message: string };
+
+export function iceRequestDecision(input: {
+  callId: string | null | undefined;
+  call: Pick<ChatCall, "status"> | null;
+}): IceRequestDecision {
+  if (!input.callId?.trim()) {
+    return { ok: false, status: 400, message: "callId required" };
+  }
+  if (!input.call) return { ok: false, status: 404, message: "Call not found" };
+  if (isTerminalCallStatus(input.call.status)) {
+    return { ok: false, status: 409, message: "Call is not live" };
+  }
+  return { ok: true };
 }

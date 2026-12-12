@@ -394,17 +394,25 @@ export function NightlyReportsAdminSection({
       });
       const result = (await response.json().catch(() => null)) as {
         branches?: { error?: string }[];
-        monthly?: { branches?: { error?: string }[] };
+        monthly?: { branches?: { error?: string }[]; combinedError?: string };
         combinedFiles?: number;
+        combinedError?: string;
         error?: string;
       } | null;
       if (!response.ok) throw new Error(result?.error ?? t("Report generation failed"));
       const failed = (result?.monthly?.branches ?? result?.branches ?? []).filter(
         (b) => b.error,
       ).length;
+      // C-M9: a failed COMBINED file must not hide behind a success
+      // toast — branch files can succeed while combined fails.
+      const combinedError = result?.monthly?.combinedError ?? result?.combinedError;
       if (failed > 0) {
         toast.error(`${failed} ${t("branches failed — see server log")}`);
-      } else {
+      }
+      if (combinedError) {
+        toast.error(`${t("Combined report failed")}: ${combinedError}`);
+      }
+      if (failed === 0 && !combinedError) {
         toast.success(t("Reports created and managers notified"));
       }
       await load();

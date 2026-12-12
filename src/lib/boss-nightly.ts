@@ -27,6 +27,22 @@
 
 import type { DailyBranchData } from "@/lib/boss-daily";
 
+/**
+ * Truncate to at most `max` grapheme clusters (user-perceived
+ * characters), never splitting a Bengali conjunct / combining mark /
+ * emoji ZWJ sequence the way String.slice does. Adds … when cut.
+ */
+export function truncateGraphemes(text: string, max: number): string {
+  if (max <= 0) return "";
+  const segmenter =
+    typeof Intl !== "undefined" && "Segmenter" in Intl
+      ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+      : null;
+  const parts = segmenter ? [...segmenter.segment(text)].map((seg) => seg.segment) : [...text];
+  if (parts.length <= max) return text;
+  return `${parts.slice(0, Math.max(max - 1, 0)).join("")}…`;
+}
+
 /** One branch's figures for one Dhaka calendar day. */
 export type BranchDailySummary = {
   branchId: string;
@@ -40,15 +56,18 @@ export type BranchDailySummary = {
   salesCount: number;
   /** Sum of `total` over the day's completed sales. */
   totalSales: number;
-  /** Sum of `paid` on the day's sales — cash + down payments collected. */
+  /** All money received that day, every method (cash-book moneyIn:
+   * sale payments + kisti + partner settlements + other income). */
   cashCollected: number;
-  /** Sum of `total - paid` on the day's installment sales — the partner owes us. */
+  /** Pending finance_cases total — what partners still owe us now
+   * (C-H3: never Σ(total−paid) on installment sales, which mixes in
+   * customer kisti and already-settled cases). */
   partnerReceivable: number;
-  /** Approved expenses that day (pending / rejected never reach the cash book). */
+  /** Cash-book expenses that day, excluding HQ deposits. */
   expenses: number;
-  /** Sum of (sale price - purchase cost) over the day's sold items. */
+  /** Gross profit: sales total − COGS (before expenses). */
   profit: number;
-  /** Phones/accessories in stock right now. */
+  /** Phones/accessories in stock at generation time. */
   inStockCount: number;
   /** Purchase-cost value of the current stock. */
   inStockValue: number;
@@ -75,7 +94,7 @@ export function dailyBranchDataToSummary(
     salesCount: data.sales.count,
     totalSales: data.sales.total,
     cashCollected: data.cashCollected,
-    partnerReceivable: data.partnerReceivableToday,
+    partnerReceivable: data.partnerPending.total,
     expenses: data.cash.expenses,
     profit: data.sales.total - data.sales.cogs,
     inStockCount: data.stockOnHand.qty,
@@ -179,19 +198,19 @@ export function summaryRows(summary: BranchDailySummary): SummaryRow[] {
   return [
     { label: "Sales today", value: String(summary.salesCount) },
     { label: "Total sales", value: formatBdt(summary.totalSales) },
-    { label: "Cash / down payment collected", value: formatBdt(summary.cashCollected) },
+    { label: "Money received today (all methods)", value: formatBdt(summary.cashCollected) },
     {
-      label: "Partner owes us",
+      label: "Partner owes us (pending cases)",
       value: formatBdt(summary.partnerReceivable),
       highlight: summary.partnerReceivable > 0,
     },
     { label: "Expenses", value: formatBdt(summary.expenses) },
     {
-      label: "Profit today",
+      label: "Gross profit today (before expenses)",
       value: formatBdt(summary.profit),
       highlight: summary.profit !== 0,
     },
-    { label: "In stock", value: `${summary.inStockCount} pcs` },
+    { label: "In stock (at generation)", value: `${summary.inStockCount} pcs` },
     { label: "Stock value (cost)", value: formatBdt(summary.inStockValue) },
   ];
 }
@@ -238,11 +257,11 @@ export function branchDailySummaryText(summary: BranchDailySummary): string {
     `Daily summary — ${summary.branchName} (${summary.date})`,
     `Sales today: ${summary.salesCount}`,
     `Total sales: ${formatBdt(summary.totalSales)}`,
-    `Cash / down payment collected: ${formatBdt(summary.cashCollected)}`,
-    `Partner owes us: ${formatBdt(summary.partnerReceivable)}`,
+    `Money received today (all methods): ${formatBdt(summary.cashCollected)}`,
+    `Partner owes us (pending cases): ${formatBdt(summary.partnerReceivable)}`,
     `Expenses: ${formatBdt(summary.expenses)}`,
-    `Profit today: ${formatBdt(summary.profit)}`,
-    `In stock: ${summary.inStockCount} pcs (${formatBdt(summary.inStockValue)})`,
+    `Gross profit today (before expenses): ${formatBdt(summary.profit)}`,
+    `In stock (at generation): ${summary.inStockCount} pcs (${formatBdt(summary.inStockValue)})`,
   ];
   return lines.join("\n");
 }
@@ -250,7 +269,7 @@ export function branchDailySummaryText(summary: BranchDailySummary): string {
 /** Telegram captions are capped at 1024 characters. */
 export function telegramCaption(summary: BranchDailySummary): string {
   const text = branchDailySummaryText(summary);
-  return text.length <= 1024 ? text : `${text.slice(0, 1021)}…`;
+  return text.length <= 1024 ? text : truncateGraphemes(text, 1024);
 }
 
 /**

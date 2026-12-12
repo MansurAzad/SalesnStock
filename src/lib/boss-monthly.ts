@@ -7,6 +7,7 @@ import {
   aggregatePurchases,
   aggregateStockMovement,
   computeDailyProfit,
+  PROFIT_EXCLUDED_EXPENSE_CATEGORIES,
   type DailyProfit,
   type DailySaleRow,
   type StockReconRow,
@@ -291,8 +292,12 @@ export type MonthCashFlow = {
   moneyIn: number;
   /** All money out, every method (Σ expense transactions). */
   moneyOut: number;
-  /** Expenses excluding HQ deposits — the profit line's expenses. */
+  /** Expenses excluding HQ deposits (cash-book view). */
   expenses: number;
+  /** A-H4: expenses counted against profit — also excludes Purchase
+   * payment / Sale refund / Reversal rows, which double-count COGS or
+   * reverse revenue. The P&L expenses row uses this figure. */
+  profitExpenses: number;
   hqDeposits: number;
   /** Cash-method money in (the drawer). */
   cashIn: number;
@@ -310,6 +315,7 @@ export function aggregateMonthCashFlow(o: {
   let moneyIn = 0;
   let moneyOut = 0;
   let expenses = 0;
+  let profitExpenses = 0;
   let hqDeposits = 0;
   let cashIn = 0;
   let cashOut = 0;
@@ -323,6 +329,7 @@ export function aggregateMonthCashFlow(o: {
       if (t.method === "cash") cashOut += amount;
       if (t.category === "HQ deposit") hqDeposits += amount;
       else expenses += amount;
+      if (!PROFIT_EXCLUDED_EXPENSE_CATEGORIES.has(t.category)) profitExpenses += amount;
     }
   }
   return {
@@ -330,6 +337,7 @@ export function aggregateMonthCashFlow(o: {
     moneyIn,
     moneyOut,
     expenses,
+    profitExpenses,
     hqDeposits,
     cashIn,
     cashOut,
@@ -384,7 +392,7 @@ export type MonthDues = {
   partner: {
     /** What partners still owe us at month-end (pending cases). */
     receivable: number;
-    /** Settled in or before this month. */
+    /** Settled WITHIN this period (C-H2 — "Partner paid this month"). */
     collected: number;
     /** Pending at month-end. */
     pending: number;
@@ -412,6 +420,9 @@ export function aggregateMonthDues(o: {
   plans: readonly DuesPlanRow[];
   installments: readonly DuesInstallmentRow[];
   monthEndIso: string;
+  /** Period start (inclusive). Collected counts only cases settled in
+   * [monthStartIso, monthEndIso]; omitted = no lower bound (legacy). */
+  monthStartIso?: string;
 }): MonthDues {
   const end = o.monthEndIso;
   // As-of status per case: settled only if settled_at is within the month.
@@ -448,9 +459,18 @@ export function aggregateMonthDues(o: {
   let customerDues = 0;
   for (const due of dueByCustomer.values()) customerDues += due;
 
-  const partnerCollected = asOfCases
-    .filter((c) => c.status === "settled")
-    .reduce((a, c) => a + c.amount, 0);
+  // C-H2: "paid this month" = settled within the period, not every
+  // case settled since the beginning of time. asOfCases has already
+  // dropped settled_at, so read the raw cases for the window.
+  const partnerCollected = o.cases
+    .filter(
+      (c) =>
+        c.status === "settled" &&
+        c.settled_at !== null &&
+        c.settled_at <= end &&
+        (o.monthStartIso === undefined || c.settled_at >= o.monthStartIso),
+    )
+    .reduce((a, c) => a + Number(c.amount), 0);
   const partnerPending = asOfCases
     .filter((c) => c.status === "pending")
     .reduce((a, c) => a + c.amount, 0);
@@ -924,6 +944,7 @@ export async function fetchPeriodBranchData(
     plans: duesPlans as unknown as DuesPlanRow[],
     installments: duesInstallments as unknown as DuesInstallmentRow[],
     monthEndIso: range.endIso,
+    monthStartIso: range.startIso,
   });
 
   const stock = aggregateMonthStock({ recon, productCosts });
@@ -953,7 +974,7 @@ export async function fetchPeriodBranchData(
       salesTotal: salesAgg.total,
       cashCollected: cashFlow.moneyIn,
       cogs: salesAgg.cogs,
-      expenses: cashFlow.expenses,
+      expenses: cashFlow.profitExpenses,
     }),
     purchases,
     expenses,
@@ -1082,7 +1103,7 @@ export type ManagerMonthDues = {
   partner: {
     /** What partners still owe us at month-end (pending cases). */
     receivable: number;
-    /** Settled in or before this month. */
+    /** Settled within this month (C-H2). */
     collected: number;
     /** Pending at month-end. */
     pending: number;
@@ -1191,6 +1212,7 @@ export async function fetchManagerMonthlyBranchData(
     plans: duesPlans as unknown as DuesPlanRow[],
     installments: duesInstallments as unknown as DuesInstallmentRow[],
     monthEndIso: range.endIso,
+    monthStartIso: range.startIso,
   });
 
   return {

@@ -15,6 +15,7 @@ import {
 } from "@/lib/boss-daily";
 import {
   fetchManagerMonthlyBranchData,
+  monthLabel,
   type ManagerMonthlyData,
   type MonthString,
 } from "@/lib/boss-monthly";
@@ -261,6 +262,7 @@ export function ManagerDailyView({
                 cashCollected: data.cashCollected,
                 duesTotal: data.dues.total + data.partnerPending.total,
                 customersOwing: data.dues.customers,
+                partnerDueTotal: data.partnerPending.total,
               },
               lang,
             )}
@@ -368,7 +370,9 @@ export function ManagerMonthlyView({
         <div className="mt-1.5 h-3 w-3 shrink-0 rounded-sm bg-primary" />
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-2xl font-bold tracking-tight">{branch.name}</h1>
-          <div className="text-sm text-muted-foreground">{t("Monthly report")}</div>
+          <div className="text-sm text-muted-foreground">
+            {t("Monthly report")} · {monthLabel(month)}
+          </div>
         </div>
         <Button
           variant="outline"
@@ -407,6 +411,8 @@ export function ManagerMonthlyView({
                 cashCollected: data.cashCollected,
                 duesTotal: data.dues.customerDues + data.dues.partner.receivable,
                 customersOwing: data.dues.customersOwing,
+                partnerDueTotal: data.dues.partner.receivable,
+                monthLabel: monthLabel(month),
               },
               lang,
             )}

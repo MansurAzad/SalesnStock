@@ -289,6 +289,7 @@ describe("useMoneyRealtime — INSERT/UPDATE/DELETE on all 20 tables", () => {
   });
 
   it("invalidates the money lists on INSERT and UPDATE too, not only DELETE", async () => {
+    vi.useFakeTimers();
     const qc = seededClient();
     renderHook(() => useMoneyRealtime(qc));
     const insert = findCall("expenses", "INSERT");
@@ -299,14 +300,17 @@ describe("useMoneyRealtime — INSERT/UPDATE/DELETE on all 20 tables", () => {
     expect(del).toBeDefined();
     await act(async () => {
       (insert?.[2] as () => void)();
+      vi.advanceTimersByTime(600);
     });
     expect(qc.getQueryState(["sales", "vivo", "30"])?.isInvalidated).toBe(true);
     expect(qc.getQueryState(["customers", "vivo"])?.isInvalidated).toBe(true);
     expect(qc.getQueryState(["transactions", "vivo"])?.isInvalidated).toBe(true);
     await act(async () => {
       (update?.[2] as () => void)();
+      vi.advanceTimersByTime(600);
     });
     expect(qc.getQueryState(["finance-cases", "vivo"])?.isInvalidated).toBe(true);
+    vi.useRealTimers();
   });
 });
 
@@ -316,6 +320,7 @@ describe("useBossRealtime — refreshToken for boss/manager pages (§5.2.4)", ()
   });
 
   it("starts at 0, subscribes to all 20 tables × 3 events, bumps on any money change", async () => {
+    vi.useFakeTimers();
     const { result, unmount } = renderHook(() => useBossRealtime(true));
     expect(result.current).toBe(0);
     expect(supabaseMock.channel).toHaveBeenCalledWith(BOSS_REALTIME_CHANNEL);
@@ -326,13 +331,16 @@ describe("useBossRealtime — refreshToken for boss/manager pages (§5.2.4)", ()
     expect(saleInsert).toBeDefined();
     await act(async () => {
       (saleInsert?.[2] as () => void)();
+      vi.advanceTimersByTime(1100);
     });
     expect(result.current).toBe(1);
     const expenseUpdate = findCall("expenses", "UPDATE");
     await act(async () => {
       (expenseUpdate?.[2] as () => void)();
+      vi.advanceTimersByTime(1100);
     });
     expect(result.current).toBe(2);
+    vi.useRealTimers();
     unmount();
     expect(supabaseMock.removeChannel).toHaveBeenCalledTimes(1);
   });

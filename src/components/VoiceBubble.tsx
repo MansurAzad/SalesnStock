@@ -1,34 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
-import { CHAT_VOICE_BUCKET, formatVoiceSeconds, type ChatMessage } from "@/lib/chat";
+import {
+  CHAT_VOICE_BUCKET,
+  formatVoiceSeconds,
+  getSignedChatUrl,
+  type ChatMessage,
+} from "@/lib/chat";
 import { useT } from "@/lib/i18n";
 
 /**
  * Voice message playback. `voice_url` on the message is a storage PATH
  * in the private 'chat-voice' bucket, not a playable URL, so a signed
- * URL is fetched on demand and cached per message id for an hour
- * (the same lifetime as the signed URL itself).
+ * URL is fetched on demand through the shared bounded signed-URL
+ * cache in chat.ts (cleared on account change), for an hour.
  */
-
-// message id -> { signed url, expiry epoch ms }
-const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
 async function signedUrlFor(message: ChatMessage): Promise<string> {
   if (!message.voice_url) throw new Error("No voice recording");
-  const cached = signedUrlCache.get(message.id);
-  if (cached && cached.expiresAt > Date.now() + 60_000) return cached.url;
-  const { data, error } = await supabase.storage
-    .from(CHAT_VOICE_BUCKET)
-    .createSignedUrl(message.voice_url, 3600);
-  if (error || !data?.signedUrl) {
-    throw new Error(error?.message || "Could not load the voice message");
-  }
-  signedUrlCache.set(message.id, {
-    url: data.signedUrl,
-    expiresAt: Date.now() + 3600_000,
-  });
-  return data.signedUrl;
+  return getSignedChatUrl(CHAT_VOICE_BUCKET, message.voice_url);
 }
 
 export function VoiceBubble({ message }: { message: ChatMessage }) {

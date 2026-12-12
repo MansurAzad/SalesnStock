@@ -355,7 +355,7 @@ function Sales() {
       if (range.from) q = q.gte("created_at", range.from);
       if (range.to) q = q.lte("created_at", range.to);
       if (methodFilter !== "any") q = q.eq("payment_method", methodFilter);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   // Partner is recorded on finance_cases (sale_id -> partner_id), not on the
@@ -368,13 +368,19 @@ function Sales() {
     queryFn: async () => {
       let q = supabase.from("finance_cases").select("sale_id,partner_id");
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   const { data: partners = [] } = useQuery({
     queryKey: ["partners"],
     queryFn: async () =>
-      fetchAllPages(supabase.from("finance_partners").select("id,name,active").order("name")),
+      fetchAllPages(
+        supabase.from("finance_partners").select("id,name,active").order("name"),
+        1000,
+        {
+          tiebreaker: "id",
+        },
+      ),
   });
   const partnerOfSale = useMemo(
     () => new Map(salePartners.map((c) => [c.sale_id, c.partner_id])),
@@ -404,6 +410,30 @@ function Sales() {
     line: CashSaleLine;
   } | null>(null);
   const qc = useQueryClient();
+  // Synchronous busy guard: state alone cannot stop a double-click that
+  // lands before the re-render disables the button.
+  const busyRef = useRef(new Set<string>());
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
+  const acquireBusy = (key: string) => {
+    if (busyRef.current.has(key)) return false;
+    busyRef.current.add(key);
+    setBusyKeys(new Set(busyRef.current));
+    return true;
+  };
+  const releaseBusy = (key: string) => {
+    busyRef.current.delete(key);
+    setBusyKeys(new Set(busyRef.current));
+  };
+  // Return-dialog request token: closing/reopening for another sale
+  // invalidates any in-flight finance-case load for the previous sale.
+  const returnRequestRef = useRef(0);
+  const returningRef = useRef(false);
+  const closeReturnDialog = () => {
+    if (returningRef.current) return;
+    returnRequestRef.current++;
+    setReturnCasesLoading(false);
+    setReturnSale(null);
+  };
   const canReturn = (s: { branch_id: string }) =>
     !!me &&
     (me.canWriteHq || (me.branch_id === s.branch_id && me.roles.includes("branch_manager")));
@@ -421,31 +451,36 @@ function Sales() {
       return;
     const reason = window.prompt(`Reason for deleting sale ${s.invoice_no}?`);
     if (!reason?.trim()) return;
-    const { error } = await supabase.rpc("delete_sale", {
-      _sale: s.id,
-      _reason: reason.trim(),
-    });
-    if (error) {
-      // M-4 (0053): a paid sale is refused unless the delete is forced.
-      // Open the in-app force dialog with the paid amount instead of a
-      // bare error toast; the amount comes from the RPC message when it
-      // names one, else from the row.
-      if (isPaidDeleteRefusal(error.message)) {
-        setForceDeleteSale({
-          id: s.id,
-          invoice_no: s.invoice_no,
-          paid: paidAmountFromRefusal(error.message) ?? Number(s.paid),
-          reason: reason.trim(),
-        });
+    if (!acquireBusy(`delete-sale:${s.id}`)) return;
+    try {
+      const { error } = await supabase.rpc("delete_sale", {
+        _sale: s.id,
+        _reason: reason.trim(),
+      });
+      if (error) {
+        // M-4 (0053): a paid sale is refused unless the delete is forced.
+        // Open the in-app force dialog with the paid amount instead of a
+        // bare error toast; the amount comes from the RPC message when it
+        // names one, else from the row.
+        if (isPaidDeleteRefusal(error.message)) {
+          setForceDeleteSale({
+            id: s.id,
+            invoice_no: s.invoice_no,
+            paid: paidAmountFromRefusal(error.message) ?? Number(s.paid),
+            reason: reason.trim(),
+          });
+          return;
+        }
+        toast.error(error.message);
         return;
       }
-      toast.error(error.message);
-      return;
+      toast.success("Sale deleted");
+      // H-1: a deleted sale also changes customer dues, stock and report
+      // aggregates, so every money list goes stale — not just ["sales"].
+      void invalidateMoneyQueries(qc);
+    } finally {
+      releaseBusy(`delete-sale:${s.id}`);
     }
-    toast.success("Sale deleted");
-    // H-1: a deleted sale also changes customer dues, stock and report
-    // aggregates, so every money list goes stale — not just ["sales"].
-    void invalidateMoneyQueries(qc);
   }
   async function submitForceDeleteSale() {
     if (!forceDeleteSale || forceDeleting) return;
@@ -481,11 +516,14 @@ function Sales() {
       return;
     const reason = window.prompt(`Reason for undoing the return of sale ${s.invoice_no}?`);
     if (!reason?.trim()) return;
+    if (!acquireBusy(`undo-return:${s.id}`)) return;
     try {
       await deleteSaleReturn(s.id, reason.trim());
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not undo the return");
       return;
+    } finally {
+      releaseBusy(`undo-return:${s.id}`);
     }
     toast.success(t("Return undone"));
     // H-1: the undo changes the sale, stock, cash book, kisti and
@@ -503,6 +541,8 @@ function Sales() {
    * skip the confirmation step.
    */
   async function openReturnDialog(s: { id: string; invoice_no: string; payment_method: string }) {
+    const token = ++returnRequestRef.current;
+    const isCurrent = () => returnRequestRef.current === token;
     setReturnSale(s);
     setReturnReason("");
     setRefundMethod(s.payment_method || "cash");
@@ -516,6 +556,7 @@ function Sales() {
         .select("id,status,amount,partner_id,ref_no")
         .eq("sale_id", s.id);
       if (casesError) throw casesError;
+      if (!isCurrent()) return;
       const settled = settledCases(cases ?? []);
       let owed = 0;
       let method: string | null = null;
@@ -528,8 +569,10 @@ function Sales() {
             settled.map((c) => c.id),
           )
           .eq("kind", "received")
-          .order("created_at", { ascending: false });
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false });
         if (ledgerError) throw ledgerError;
+        if (!isCurrent()) return;
         const received = rows ?? [];
         owed = partnerRefundOwed(
           settled.map((c) => c.id),
@@ -537,17 +580,19 @@ function Sales() {
         );
         method = settlementMethod(received);
       }
+      if (!isCurrent()) return;
       setReturnCases({ settled, owed, settlementMethod: method });
       setPartnerMethod(method ?? "");
     } catch (e) {
+      if (!isCurrent()) return;
       toast.error(e instanceof Error ? e.message : "Could not load the finance case");
       setReturnSale(null);
     } finally {
-      setReturnCasesLoading(false);
+      if (isCurrent()) setReturnCasesLoading(false);
     }
   }
   async function submitReturn() {
-    if (!returnSale) return;
+    if (!returnSale || returningRef.current || returnCasesLoading) return;
     if (!returnReason.trim()) {
       toast.error(t("Reason is required"));
       return;
@@ -565,9 +610,11 @@ function Sales() {
       partnerConfirmed,
       partnerMethod: partnerMethod || null,
     });
+    returningRef.current = true;
     setReturning(true);
     // The 5-arg overload: every parameter explicit, no server defaults.
     const { error } = await supabase.rpc("return_sale", args);
+    returningRef.current = false;
     setReturning(false);
     if (error) {
       // An unknown partner method raises server-side and aborts the
@@ -1196,6 +1243,7 @@ function Sales() {
                         size="sm"
                         variant="ghost"
                         className="ml-3 text-destructive"
+                        disabled={busyKeys.has(`undo-return:${s.id}`)}
                         onClick={() => void undoReturn(s)}
                       >
                         {t("Undo return")}
@@ -1206,7 +1254,8 @@ function Sales() {
                         size="sm"
                         variant="ghost"
                         className="ml-3 text-destructive"
-                        onClick={() => deleteSale(s)}
+                        disabled={busyKeys.has(`delete-sale:${s.id}`)}
+                        onClick={() => void deleteSale(s)}
                       >
                         Delete
                       </Button>
@@ -1363,7 +1412,7 @@ function Sales() {
       <Dialog
         open={!!returnSale}
         onOpenChange={(open) => {
-          if (!open) setReturnSale(null);
+          if (!open) closeReturnDialog();
         }}
       >
         <DialogContent>
@@ -1471,7 +1520,7 @@ function Sales() {
               </div>
             )}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setReturnSale(null)}>
+              <Button variant="outline" disabled={returning} onClick={closeReturnDialog}>
                 {t("Cancel")}
               </Button>
               <Button

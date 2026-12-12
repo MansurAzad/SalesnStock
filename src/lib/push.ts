@@ -141,23 +141,36 @@ export function subscriptionToRow(
  * unsupported (desktop browsers, older Android launchers). Count 0
  * clears the badge.
  */
+let badgeSeq = 0;
+let badgeChain: Promise<void> = Promise.resolve();
+
 export async function syncAppBadge(
   count: number,
   nav: Navigator | undefined = typeof navigator !== "undefined" ? navigator : undefined,
 ): Promise<void> {
-  try {
-    const n = nav as
-      | (Navigator & {
-          setAppBadge?: (count?: number) => Promise<void>;
-          clearAppBadge?: () => Promise<void>;
-        })
-      | undefined;
-    if (!n) return;
-    if (count > 0) await n.setAppBadge?.(Math.floor(count));
-    else await n.clearAppBadge?.();
-  } catch {
-    // Badge is decoration; never break chat over it.
-  }
+  // Sequenced latest-wins (M9): concurrent refreshes (FAB, bell,
+  // panel close) must not let an older count land after a newer one
+  // and resurrect a cleared badge. Calls run in order; a call that
+  // has been superseded by the time its turn comes is skipped.
+  const seq = ++badgeSeq;
+  const run = async () => {
+    if (seq !== badgeSeq) return;
+    try {
+      const n = nav as
+        | (Navigator & {
+            setAppBadge?: (count?: number) => Promise<void>;
+            clearAppBadge?: () => Promise<void>;
+          })
+        | undefined;
+      if (!n) return;
+      if (count > 0) await n.setAppBadge?.(Math.floor(count));
+      else await n.clearAppBadge?.();
+    } catch {
+      // Badge is decoration; never break chat over it.
+    }
+  };
+  badgeChain = badgeChain.then(run, run);
+  return badgeChain;
 }
 
 function dismissedAt(): number | null {
@@ -178,9 +191,41 @@ export function dismissPushPrompt(): void {
   }
 }
 
+/** How long to wait for an active service worker before giving up. */
+export const SERVICE_WORKER_READY_TIMEOUT_MS = 5_000;
+
+/**
+ * navigator.serviceWorker.ready with a timeout (M8): it never
+ * resolves when no SW ever activates (broken deploy, SW blocked),
+ * which used to hang enable/disable/sign-out cleanup forever.
+ * Resolves null on timeout instead. Pure-ish; unit-tested.
+ */
+export async function serviceWorkerReady(
+  ready: Promise<ServiceWorkerRegistration> = typeof navigator !== "undefined" &&
+  "serviceWorker" in navigator
+    ? navigator.serviceWorker.ready
+    : Promise.reject(new Error("no service worker")),
+  timeoutMs: number = SERVICE_WORKER_READY_TIMEOUT_MS,
+): Promise<ServiceWorkerRegistration | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      ready,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function currentSubscription(): Promise<PushSubscription | null> {
   if (!pushSupported()) return null;
-  const registration = await navigator.serviceWorker.ready;
+  const registration = await serviceWorkerReady();
+  if (!registration) return null;
   return registration.pushManager.getSubscription();
 }
 
@@ -394,7 +439,11 @@ export async function enablePushNotifications(): Promise<PushUiState> {
   try {
     const permission = await Notification.requestPermission();
     if (permission !== "granted") return permission === "denied" ? "blocked" : "prompt";
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await serviceWorkerReady();
+    if (!registration)
+      throw new Error(
+        "Notifications are not ready on this device yet — reopen the app and try again",
+      );
     const subscription = await subscribeWithCurrentKey(registration, key);
     await saveSubscription(subscription);
   } catch (e) {
@@ -417,12 +466,81 @@ export async function disablePushNotifications(): Promise<PushUiState> {
     if (subscription) {
       const endpoint = subscription.endpoint;
       await subscription.unsubscribe().catch(() => false);
-      await db.from("push_subscriptions").delete().eq("endpoint", endpoint);
+      const { error } = await db.from("push_subscriptions").delete().eq("endpoint", endpoint);
+      if (error) {
+        // The browser side is off; a leftover row only wastes a send
+        // until the server prunes the dead endpoint. Surface it in
+        // the diagnostics instead of pretending it is gone.
+        recordPushError(`Could not delete the saved subscription: ${error.message}`);
+      }
     }
   } catch {
     // Best effort — the server also prunes dead endpoints on send.
   }
   return getPushUiState();
+}
+
+/**
+ * Sign-out cleanup (H3) — MUST run while still signed in, before
+ * supabase.auth.signOut(), because deleting the subscription row
+ * needs the user's own RLS rights. On a shared shop phone the next
+ * account must not inherit this account's push endpoint (message
+ * previews would keep arriving), app-icon badge, Windows-widget
+ * totals, or cached authenticated pages (erp-pages). Every step is
+ * attempted even if another fails, and nothing here throws:
+ * sign-out itself must never be blocked by cleanup.
+ */
+export async function cleanupPushOnSignOut(): Promise<void> {
+  // 1. Push subscription: delete the stored row, then unsubscribe
+  //    the browser. Row first so a failure after it cannot leave a
+  //    live endpoint the server still pushes to.
+  try {
+    const subscription = await currentSubscription();
+    if (subscription) {
+      const endpoint = subscription.endpoint;
+      try {
+        const { error } = await db.from("push_subscriptions").delete().eq("endpoint", endpoint);
+        if (error) console.warn("[chat-push] sign-out row delete failed:", error.message);
+      } catch (e) {
+        console.warn("[chat-push] sign-out row delete failed:", e instanceof Error ? e.message : e);
+      }
+      await subscription.unsubscribe().catch(() => false);
+    }
+  } catch {
+    // No SW / no subscription: nothing to remove.
+  }
+  // 2. App-icon badge.
+  await syncAppBadge(0);
+  // 3. Widget totals + cached authenticated pages, and tell the SW
+  //    to re-render the widget from its placeholder.
+  try {
+    if (typeof caches !== "undefined") {
+      await Promise.allSettled([caches.delete("erp-widget-data"), caches.delete("erp-pages")]);
+    }
+  } catch {
+    // Cache Storage unavailable: nothing cached to clear.
+  }
+  try {
+    const registration = await serviceWorkerReady(undefined, 1_000);
+    const worker = navigator.serviceWorker?.controller ?? registration?.active ?? null;
+    worker?.postMessage({ type: "widget-clear", tag: "firoza-today" });
+  } catch {
+    // No controller: the cache delete above already dropped totals.
+  }
+  // 4. Per-account leftovers: push prompt/error state and any queued
+  //    notification tap (it names a conversation of this account).
+  try {
+    localStorage.removeItem(PUSH_DISMISSED_KEY);
+    localStorage.removeItem(PUSH_LAST_ERROR_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    sessionStorage.removeItem("chat:pending-open");
+    sessionStorage.removeItem("chat:pending-call");
+  } catch {
+    // ignore
+  }
 }
 
 /**
@@ -435,7 +553,8 @@ export async function ensurePushSubscription(): Promise<boolean> {
     const key = vapidPublicKey();
     if (!pushSupported() || !key) return false;
     if (Notification.permission !== "granted") return false;
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await serviceWorkerReady();
+    if (!registration) return false;
     const subscription = await subscribeWithCurrentKey(registration, key);
     await saveSubscription(subscription);
     clearPushError();

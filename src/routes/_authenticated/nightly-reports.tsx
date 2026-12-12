@@ -7,15 +7,23 @@ import {
   ManagerNightlyReports,
   NightlyReportsAdminSection,
 } from "@/components/NightlyReportsSection";
+import { dhakaDate } from "@/lib/date";
+import { isValidCalendarDate, isValidMonth } from "@/lib/nightly-reports";
 
 export const Route = createFileRoute("/_authenticated/nightly-reports")({
   head: () => ({ meta: [{ title: "Nightly reports — Dealer ERP" }] }),
-  validateSearch: (search: Record<string, unknown>) => ({
-    date: typeof search["date"] === "string" ? search["date"] : undefined,
-    save: search["save"] === "1" ? true : undefined,
-    tab: search["tab"] === "monthly" ? ("monthly" as const) : undefined,
-    month: typeof search["month"] === "string" ? search["month"] : undefined,
-  }),
+  validateSearch: (search: Record<string, unknown>) => {
+    // C-M3: invalid / future deep-link dates fall back to today.
+    const today = dhakaDate(new Date());
+    const date = typeof search["date"] === "string" ? search["date"] : undefined;
+    const month = typeof search["month"] === "string" ? search["month"] : undefined;
+    return {
+      date: date && isValidCalendarDate(date) && date <= today ? date : undefined,
+      save: search["save"] === "1" ? true : undefined,
+      tab: search["tab"] === "monthly" ? ("monthly" as const) : undefined,
+      month: month && isValidMonth(month) && month <= today.slice(0, 7) ? month : undefined,
+    };
+  },
   component: NightlyReportsPage,
 });
 

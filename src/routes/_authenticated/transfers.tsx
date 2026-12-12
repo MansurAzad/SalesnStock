@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDown, ChevronRight, Download, Filter, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -146,35 +146,58 @@ function Transfers() {
       if (statusFilter !== "any") q = q.eq("status", statusFilter);
       if (from) q = q.gte("created_at", localDayStartIso(from));
       if (to) q = q.lte("created_at", localDayEndIso(to));
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
 
+  const busyRef = useRef(new Set<string>());
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
+  const acquireBusy = (key: string) => {
+    if (busyRef.current.has(key)) return false;
+    busyRef.current.add(key);
+    setBusyKeys(new Set(busyRef.current));
+    return true;
+  };
+  const releaseBusy = (key: string) => {
+    busyRef.current.delete(key);
+    setBusyKeys(new Set(busyRef.current));
+  };
+
   async function receive(id: string) {
-    const { error } = await supabase.rpc("receive_transfer", { _transfer: id });
-    if (error) {
-      toast.error(error.message);
-      return;
+    if (!acquireBusy(`receive:${id}`)) return;
+    try {
+      const { error } = await supabase.rpc("receive_transfer", { _transfer: id });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success("Stock received");
+      qc.invalidateQueries({ queryKey: ["transfers"] });
+      qc.invalidateQueries({ queryKey: ["inventory"] });
+    } finally {
+      releaseBusy(`receive:${id}`);
     }
-    toast.success("Stock received");
-    qc.invalidateQueries({ queryKey: ["transfers"] });
-    qc.invalidateQueries({ queryKey: ["inventory"] });
   }
 
   async function cancel(id: string) {
     const reason = window.prompt("Why is this transfer being cancelled?");
     if (!reason?.trim()) return;
-    const { error } = await supabase.rpc("cancel_transfer", {
-      _transfer: id,
-      _reason: reason.trim(),
-    });
-    if (error) {
-      toast.error(error.message);
-      return;
+    if (!acquireBusy(`cancel:${id}`)) return;
+    try {
+      const { error } = await supabase.rpc("cancel_transfer", {
+        _transfer: id,
+        _reason: reason.trim(),
+      });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success("Transfer cancelled and stock returned to the source branch");
+      qc.invalidateQueries({ queryKey: ["transfers"] });
+      qc.invalidateQueries({ queryKey: ["inventory"] });
+    } finally {
+      releaseBusy(`cancel:${id}`);
     }
-    toast.success("Transfer cancelled and stock returned to the source branch");
-    qc.invalidateQueries({ queryKey: ["transfers"] });
-    qc.invalidateQueries({ queryKey: ["inventory"] });
   }
 
   // The database lets an HQ admin, or a branch manager / sales / accountant of
@@ -425,12 +448,21 @@ function Transfers() {
                     </TableCell>
                     <TableCell className="text-right">
                       {tr.status === "in_transit" && canReceive(tr.to_branch_id) && (
-                        <Button size="sm" onClick={() => receive(tr.id)}>
+                        <Button
+                          size="sm"
+                          disabled={busyKeys.has(`receive:${tr.id}`)}
+                          onClick={() => void receive(tr.id)}
+                        >
                           {t("Receive")}
                         </Button>
                       )}
                       {tr.status === "in_transit" && canCancel(tr.from_branch_id) && (
-                        <Button size="sm" variant="outline" onClick={() => cancel(tr.id)}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyKeys.has(`cancel:${tr.id}`)}
+                          onClick={() => void cancel(tr.id)}
+                        >
                           Cancel
                         </Button>
                       )}
@@ -516,21 +548,32 @@ function NewTransfer() {
     if (!code || seededImei === code || !me) return;
     setSeededImei(code);
     void (async () => {
-      const byImei = await supabase
-        .from("inventory_items")
-        .select("id, branch_id, status")
-        .eq("imei", code)
-        .limit(1)
-        .maybeSingle();
-      let row = byImei.data;
-      if (!row) {
-        const byImei2 = await supabase
+      let row: { id: string; branch_id: string; status: string } | null;
+      try {
+        const byImei = await supabase
           .from("inventory_items")
           .select("id, branch_id, status")
-          .eq("imei2", code)
+          .eq("imei", code)
           .limit(1)
           .maybeSingle();
-        row = byImei2.data;
+        if (byImei.error) throw byImei.error;
+        row = byImei.data;
+        if (!row) {
+          const byImei2 = await supabase
+            .from("inventory_items")
+            .select("id, branch_id, status")
+            .eq("imei2", code)
+            .limit(1)
+            .maybeSingle();
+          if (byImei2.error) throw byImei2.error;
+          row = byImei2.data;
+        }
+      } catch (e) {
+        // Surface it and un-seed so navigating here again retries, instead
+        // of an unhandled rejection and a silently unopened dialog.
+        toast.error(e instanceof Error ? e.message : "Could not look up this IMEI");
+        setSeededImei(null);
+        return;
       }
       if (!row) {
         toast.error("IMEI not found");
@@ -561,7 +604,10 @@ function NewTransfer() {
           .from("inventory_items")
           .select("id,imei,imei2,products(brand,model,variant)")
           .eq("branch_id", from)
-          .eq("status", "in_stock"),
+          .eq("status", "in_stock")
+          .order("created_at", { ascending: true }),
+        1000,
+        { tiebreaker: "id" },
       );
     },
   });

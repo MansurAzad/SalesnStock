@@ -55,12 +55,17 @@ async function run(request: Request): Promise<Response> {
     if (!date && typeof body?.date === "string") date = body.date.trim();
     if (!monthly && typeof body?.monthly === "string") monthly = body.monthly.trim();
   }
-  if (monthly && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthly)) {
-    return new Response("Invalid month, use YYYY-MM", { status: 400 });
+  // C-M3: reject invalid calendar dates and future dates/months —
+  // generating tomorrow's report would stamp today's stock/due
+  // position under tomorrow's date.
+  const { isValidCalendarDate, isValidMonth } = await import("@/lib/nightly-reports");
+  const today = dhakaDate(new Date());
+  if (monthly && (!isValidMonth(monthly) || monthly > today.slice(0, 7))) {
+    return new Response("Invalid month, use YYYY-MM (not in the future)", { status: 400 });
   }
-  if (!date) date = dhakaDate(new Date());
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return new Response("Invalid date, use YYYY-MM-DD", { status: 400 });
+  if (!date) date = today;
+  if (!isValidCalendarDate(date) || date > today) {
+    return new Response("Invalid date, use YYYY-MM-DD (not in the future)", { status: 400 });
   }
 
   const { adminClient } = await import("@/lib/push-server.server");

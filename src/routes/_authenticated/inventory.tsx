@@ -230,19 +230,29 @@ function Inventory() {
       navigate({ to: "/inventory", search: searchOut, replace: true });
     }
   }, [searchOutJson, urlJson, navigate, searchOut]);
+  const isHq = !!me?.isHq;
   const { data: items = [] } = useQuery({
-    queryKey: ["inventory", branch, status],
+    queryKey: ["inventory", branch, status, isHq ? "hq" : "staff"],
     // H-1: money lists live at most a day in cache (see query-invalidation.ts).
     gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
+      // Explicit columns; purchase_price (cost) is only fetched for HQ —
+      // the Cost column/filter/CSV are HQ-only, so staff devices never
+      // receive it. The cast keeps one row type; staff rows simply have
+      // purchase_price undefined at runtime and never render it.
+      const columns = (
+        isHq
+          ? "id,imei,imei2,branch_id,product_id,status,purchase_price,products(brand,model,variant,sale_price)"
+          : "id,imei,imei2,branch_id,product_id,status,products(brand,model,variant,sale_price)"
+      ) as "id,imei,imei2,branch_id,product_id,status,purchase_price,products(brand,model,variant,sale_price)";
       let qq = supabase
         .from("inventory_items")
-        .select("*, products(brand,model,variant,sale_price)")
+        .select(columns)
         .order("created_at", { ascending: false });
       if (branch !== "all") qq = qq.eq("branch_id", branch);
       if (status !== "any") qq = qq.eq("status", status);
-      return fetchAllPages(qq);
+      return fetchAllPages(qq, 1000, { tiebreaker: "id" });
     },
   });
   // In-stock counts per product for the "low stock only" filter. A product
@@ -255,7 +265,7 @@ function Inventory() {
     queryFn: async () => {
       let qq = supabase.from("inventory_items").select("product_id").eq("status", "in_stock");
       if (branch !== "all") qq = qq.eq("branch_id", branch);
-      return fetchAllPages(qq);
+      return fetchAllPages(qq, 1000, { tiebreaker: "id" });
     },
   });
   const inStockByProduct = useMemo(() => {
@@ -281,8 +291,8 @@ function Inventory() {
       (brandFilter === "any" || i.products?.brand === brandFilter) &&
       (minP === null || !Number.isFinite(minP) || Number(i.products?.sale_price ?? 0) >= minP) &&
       (maxP === null || !Number.isFinite(maxP) || Number(i.products?.sale_price ?? 0) <= maxP) &&
-      (minC === null || !Number.isFinite(minC) || Number(i.purchase_price ?? 0) >= minC) &&
-      (maxC === null || !Number.isFinite(maxC) || Number(i.purchase_price ?? 0) <= maxC) &&
+      (!isHq || minC === null || !Number.isFinite(minC) || Number(i.purchase_price ?? 0) >= minC) &&
+      (!isHq || maxC === null || !Number.isFinite(maxC) || Number(i.purchase_price ?? 0) <= maxC) &&
       (!lowStockOnly || isLowStock(i.product_id)),
   );
   const filtersActive = [
@@ -341,7 +351,7 @@ function Inventory() {
         Brand: i.products?.brand ?? "",
         Branch: bname(i.branch_id),
         Status: i.status,
-        Cost: Number(i.purchase_price ?? 0),
+        Cost: isHq ? Number(i.purchase_price ?? 0) : "",
         Price: Number(i.products?.sale_price ?? 0),
       })),
       `inventory-${branch || "all"}-${status}.csv`,
@@ -352,6 +362,19 @@ function Inventory() {
     !!me && (me.canWriteHq || (me.roles.includes("branch_manager") && me.branch_id === itemBranch));
   const canManageAny = !!me && (me.canWriteHq || me.roles.includes("branch_manager"));
 
+  const busyRef = useRef(new Set<string>());
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
+  const acquireBusy = (key: string) => {
+    if (busyRef.current.has(key)) return false;
+    busyRef.current.add(key);
+    setBusyKeys(new Set(busyRef.current));
+    return true;
+  };
+  const releaseBusy = (key: string) => {
+    busyRef.current.delete(key);
+    setBusyKeys(new Set(busyRef.current));
+  };
+
   async function setDamageStatus(id: string, damaged: boolean) {
     const reason = window.prompt(
       damaged
@@ -359,18 +382,23 @@ function Inventory() {
         : "Why is this item being restored to stock?",
     );
     if (!reason?.trim()) return;
-    const { data: voucher, error } = await supabase.rpc(
-      damaged ? "mark_inventory_damaged" : "restore_damaged_inventory",
-      { _item: id, _reason: reason.trim() },
-    );
-    if (error) {
-      toast.error(error.message);
-      return;
+    if (!acquireBusy(`damage:${id}`)) return;
+    try {
+      const { data: voucher, error } = await supabase.rpc(
+        damaged ? "mark_inventory_damaged" : "restore_damaged_inventory",
+        { _item: id, _reason: reason.trim() },
+      );
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      // The damage functions hand back the voucher they issued, which is what
+      // goes on the paper the shopkeeper keeps.
+      toast.success(`${damaged ? "Damage" : "Restore"} voucher ${voucher} recorded`);
+      qc.invalidateQueries({ queryKey: ["inventory"] });
+    } finally {
+      releaseBusy(`damage:${id}`);
     }
-    // The damage functions hand back the voucher they issued, which is what
-    // goes on the paper the shopkeeper keeps.
-    toast.success(`${damaged ? "Damage" : "Restore"} voucher ${voucher} recorded`);
-    qc.invalidateQueries({ queryKey: ["inventory"] });
   }
 
   async function deleteInventoryItem(id: string, imei: string) {
@@ -378,19 +406,24 @@ function Inventory() {
       `Delete IMEI ${imei}? This permanently deletes the item and its history.`,
     );
     if (!reason?.trim()) return;
-    const { error } = await supabase.rpc("delete_inventory_item", {
-      _item: id,
-      _reason: reason.trim(),
-    });
-    if (error) {
-      toast.error(error.message);
-      return;
+    if (!acquireBusy(`delete-item:${id}`)) return;
+    try {
+      const { error } = await supabase.rpc("delete_inventory_item", {
+        _item: id,
+        _reason: reason.trim(),
+      });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success("Item deleted");
+      // H-1: a deleted IMEI also changes low-stock counts, product IMEIs and
+      // report aggregates, so every money list goes stale — not just
+      // ["inventory"].
+      void invalidateMoneyQueries(qc);
+    } finally {
+      releaseBusy(`delete-item:${id}`);
     }
-    toast.success("Item deleted");
-    // H-1: a deleted IMEI also changes low-stock counts, product IMEIs and
-    // report aggregates, so every money list goes stale — not just
-    // ["inventory"].
-    void invalidateMoneyQueries(qc);
   }
 
   async function deleteAllDamaged() {
@@ -405,29 +438,34 @@ function Inventory() {
       `Delete ${filtered.length} damaged item${filtered.length === 1 ? "" : "s"}? This permanently deletes them and their history.`,
     );
     if (!reason?.trim()) return;
-    let deleted = 0;
-    let firstRefusal: string | null = null;
-    for (const item of filtered) {
-      const { error } = await supabase.rpc("delete_inventory_item", {
-        _item: item.id,
-        _reason: reason.trim(),
-      });
-      if (error) {
-        if (!firstRefusal) firstRefusal = error.message;
-      } else {
-        deleted++;
+    if (!acquireBusy("delete-all-damaged")) return;
+    try {
+      let deleted = 0;
+      let firstRefusal: string | null = null;
+      for (const item of filtered) {
+        const { error } = await supabase.rpc("delete_inventory_item", {
+          _item: item.id,
+          _reason: reason.trim(),
+        });
+        if (error) {
+          if (!firstRefusal) firstRefusal = error.message;
+        } else {
+          deleted++;
+        }
       }
+      const refused = filtered.length - deleted;
+      if (refused === 0) {
+        toast.success(`Deleted ${deleted} damaged item${deleted === 1 ? "" : "s"}`);
+      } else {
+        toast.error(
+          `Deleted ${deleted} of ${filtered.length} damaged items. ${refused} refused: ${firstRefusal}`,
+        );
+      }
+      // H-1: see deleteInventoryItem — every money list goes stale.
+      void invalidateMoneyQueries(qc);
+    } finally {
+      releaseBusy("delete-all-damaged");
     }
-    const refused = filtered.length - deleted;
-    if (refused === 0) {
-      toast.success(`Deleted ${deleted} damaged item${deleted === 1 ? "" : "s"}`);
-    } else {
-      toast.error(
-        `Deleted ${deleted} of ${filtered.length} damaged items. ${refused} refused: ${firstRefusal}`,
-      );
-    }
-    // H-1: see deleteInventoryItem — every money list goes stale.
-    void invalidateMoneyQueries(qc);
   }
 
   async function adjustStock(id: string, direction: "add" | "remove") {
@@ -437,17 +475,22 @@ function Inventory() {
         : "Why is this phone being added back to stock?",
     );
     if (!reason?.trim()) return;
-    const { data: voucher, error } = await supabase.rpc("adjust_inventory", {
-      _item: id,
-      _direction: direction,
-      _reason: reason.trim(),
-    });
-    if (error) {
-      toast.error(error.message);
-      return;
+    if (!acquireBusy(`adjust:${id}`)) return;
+    try {
+      const { data: voucher, error } = await supabase.rpc("adjust_inventory", {
+        _item: id,
+        _direction: direction,
+        _reason: reason.trim(),
+      });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success(`Adjustment voucher ${voucher} recorded`);
+      qc.invalidateQueries({ queryKey: ["inventory"] });
+    } finally {
+      releaseBusy(`adjust:${id}`);
     }
-    toast.success(`Adjustment voucher ${voucher} recorded`);
-    qc.invalidateQueries({ queryKey: ["inventory"] });
   }
 
   // The same filter controls render inline on desktop (inside the
@@ -491,26 +534,30 @@ function Inventory() {
           onChange={(e) => setMaxPrice(e.target.value)}
         />
       </div>
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">Min cost ৳</Label>
-        <Input
-          type="number"
-          min="0"
-          className="w-32 bg-card"
-          value={minCost}
-          onChange={(e) => setMinCost(e.target.value)}
-        />
-      </div>
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">Max cost ৳</Label>
-        <Input
-          type="number"
-          min="0"
-          className="w-32 bg-card"
-          value={maxCost}
-          onChange={(e) => setMaxCost(e.target.value)}
-        />
-      </div>
+      {isHq && (
+        <>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Min cost ৳</Label>
+            <Input
+              type="number"
+              min="0"
+              className="w-32 bg-card"
+              value={minCost}
+              onChange={(e) => setMinCost(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Max cost ৳</Label>
+            <Input
+              type="number"
+              min="0"
+              className="w-32 bg-card"
+              value={maxCost}
+              onChange={(e) => setMaxCost(e.target.value)}
+            />
+          </div>
+        </>
+      )}
       <label className="flex cursor-pointer items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -589,7 +636,8 @@ function Inventory() {
                 size="sm"
                 variant="outline"
                 className="text-destructive"
-                onClick={deleteAllDamaged}
+                disabled={busyKeys.has("delete-all-damaged")}
+                onClick={() => void deleteAllDamaged()}
               >
                 Delete all damaged
               </Button>
@@ -706,14 +754,16 @@ function Inventory() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => setDamageStatus(i.id, true)}
+                                disabled={busyKeys.has(`damage:${i.id}`)}
+                                onClick={() => void setDamageStatus(i.id, true)}
                               >
                                 Mark damaged
                               </Button>
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => adjustStock(i.id, "remove")}
+                                disabled={busyKeys.has(`adjust:${i.id}`)}
+                                onClick={() => void adjustStock(i.id, "remove")}
                               >
                                 Write off
                               </Button>
@@ -723,7 +773,8 @@ function Inventory() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => setDamageStatus(i.id, false)}
+                              disabled={busyKeys.has(`damage:${i.id}`)}
+                              onClick={() => void setDamageStatus(i.id, false)}
                             >
                               Restore
                             </Button>
@@ -732,7 +783,8 @@ function Inventory() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => adjustStock(i.id, "add")}
+                              disabled={busyKeys.has(`adjust:${i.id}`)}
+                              onClick={() => void adjustStock(i.id, "add")}
                             >
                               Add back to stock
                             </Button>
@@ -742,7 +794,8 @@ function Inventory() {
                               size="sm"
                               variant="ghost"
                               className="text-destructive"
-                              onClick={() => deleteInventoryItem(i.id, i.imei)}
+                              disabled={busyKeys.has(`delete-item:${i.id}`)}
+                              onClick={() => void deleteInventoryItem(i.id, i.imei)}
                             >
                               Delete
                             </Button>
@@ -1459,7 +1512,7 @@ function ProductImeis({ productId, branchId }: { productId: string; branchId: st
         .eq("product_id", productId)
         .order("created_at", { ascending: false });
       if (branchId && branchId !== "all") q = q.eq("branch_id", branchId);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   if (items.length === 0)

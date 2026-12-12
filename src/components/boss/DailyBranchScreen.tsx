@@ -48,10 +48,14 @@ import {
  * no card gets a special top rule, so the frame never looks partial. */
 export function BossStat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className={`rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}>
-      <div className="text-sm font-semibold text-muted-foreground">{label}</div>
-      <div className="font-display mt-1 text-3xl font-bold tracking-tight tabular">{value}</div>
-      {sub ? <div className="mt-1 text-xs text-muted-foreground">{sub}</div> : null}
+    <div className={`min-w-0 rounded-xl border bg-card p-4 shadow-sm sm:p-5 ${BOSS_CARD_BORDER}`}>
+      <div className="text-sm font-semibold break-words text-muted-foreground">{label}</div>
+      {/* C-M7: clamp so crore-scale figures shrink inside a half-width
+          phone card instead of overflowing it. */}
+      <div className="font-display mt-1 text-[clamp(1rem,5.2vw,1.875rem)] leading-tight font-bold tracking-tight break-words tabular">
+        {value}
+      </div>
+      {sub ? <div className="mt-1 text-xs break-words text-muted-foreground">{sub}</div> : null}
     </div>
   );
 }
@@ -75,7 +79,7 @@ export function BossProfitCards({
     <div className="grid grid-cols-2 gap-4">
       <div className={`rounded-xl border bg-card p-5 shadow-sm ${BOSS_CARD_BORDER}`}>
         <div className="text-sm font-semibold text-muted-foreground">{t("Profit (on paper)")}</div>
-        <div className="font-display mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular dark:text-emerald-400">
+        <div className="font-display mt-1 text-[clamp(1rem,5.2vw,1.875rem)] leading-tight font-bold tracking-tight break-words text-emerald-700 tabular dark:text-emerald-400">
           {taka(provisional)}
         </div>
         <div className="mt-1 text-xs text-muted-foreground">
@@ -86,7 +90,7 @@ export function BossProfitCards({
         <div className="text-sm font-semibold text-muted-foreground">
           {t("Profit (cash in hand)")}
         </div>
-        <div className="font-display mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular dark:text-emerald-400">
+        <div className="font-display mt-1 text-[clamp(1rem,5.2vw,1.875rem)] leading-tight font-bold tracking-tight break-words text-emerald-700 tabular dark:text-emerald-400">
           {taka(confirmed)}
         </div>
         <div className="mt-1 text-xs text-muted-foreground">
@@ -279,6 +283,7 @@ export function DailyBranchScreen({
                 cashCollected: data.cashCollected,
                 duesTotal: data.dues.total + data.partnerPending.total,
                 customersOwing: data.dues.customers,
+                partnerDueTotal: data.partnerPending.total,
               },
               lang,
             )}

@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import { enqueue, isNetworkError, offlineSoldIds, useOutbox } from "@/lib/offline";
 import { supabase } from "@/integrations/supabase/client";
@@ -60,6 +60,7 @@ function POS() {
   const [custName, setCustName] = useState("");
   const [nid, setNid] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const canSell =
     !!me &&
     !!branch &&
@@ -72,12 +73,18 @@ function POS() {
     queryKey: ["inventory", branch, "in_stock", "pos"],
     enabled: !!branch,
     queryFn: async () => {
+      // purchase_price is required here: the below-cost / discount-approval
+      // check (cartCost below) mirrors the server rule before checkout.
+      // The amount itself is only shown to HQ (belowCostMessage).
       return fetchAllPages(
         supabase
           .from("inventory_items")
           .select("id,imei,imei2,purchase_price,products(brand,model,variant,sale_price)")
           .eq("branch_id", branch)
-          .eq("status", "in_stock"),
+          .eq("status", "in_stock")
+          .order("created_at", { ascending: true }),
+        1000,
+        { tiebreaker: "id" },
       );
     },
   });
@@ -89,7 +96,8 @@ function POS() {
         .from("finance_partners")
         .select("id,name")
         .eq("active", true)
-        .order("name");
+        .order("name")
+        .order("id");
       if (error) throw error;
       return data ?? [];
     },
@@ -100,22 +108,30 @@ function POS() {
   const stock = allStock.filter((i) => !soldOffline.has(i.id));
 
   const debouncedPhone = useDebouncedValue(phone, 400);
+  const phoneValid = phone === "" || /^01\d{9}$/.test(phone);
   const { data: existing } = useQuery({
     queryKey: ["customer-phone", branch, debouncedPhone],
     enabled: !!branch && debouncedPhone.length === 11,
     queryFn: async () => {
       // customers.phone is not unique, so take the first match instead of
       // maybeSingle() which errors out when duplicates exist.
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("customers")
         .select("id,name,phone")
         .eq("branch_id", branch)
         .eq("phone", debouncedPhone)
         .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
         .limit(1);
+      if (error) throw error;
       return data?.[0] ?? null;
     },
   });
+
+  // The debounced lookup can still hold the PREVIOUS phone's customer while
+  // the cashier edits the number — only trust it when the phone still
+  // matches exactly, otherwise checkout re-checks / queues without an id.
+  const matchedExisting = existing && phone && existing.phone === phone ? existing : null;
 
   const num = (v: string) => {
     const n = Number(v);
@@ -194,14 +210,14 @@ function POS() {
   }
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => e.key === "Enter" && add(scan);
 
-  async function queueOffline() {
+  async function queueOffline(resolvedCustomerId?: string | null) {
     await enqueue(
       "sale",
       {
         branch,
-        customer: existing?.id ?? "",
+        customer: resolvedCustomerId ?? matchedExisting?.id ?? "",
         phone,
-        cust_name: custName,
+        cust_name: custName.trim() || matchedExisting?.name || "",
         nid,
         items: cart.map((c) => ({ item_id: c.item_id, price: c.price })),
         discount: discountAmount,
@@ -225,27 +241,38 @@ function POS() {
   }
 
   async function checkout() {
+    if (busyRef.current) return;
+    // Validate before any network attempt so a bad entry is surfaced, never
+    // queued offline where it would only fail again at sync time.
+    if (cart.length === 0) return;
+    if (!phoneValid) {
+      toast.error("Phone must be 11 digits starting with 01.");
+      return;
+    }
+    if (saleType === "cash" && total <= 0) {
+      toast.error("Sale total must be greater than zero.");
+      return;
+    }
+    busyRef.current = true;
     setBusy(true);
+    let customerId: string | null = matchedExisting?.id ?? null;
     try {
-      if (!navigator.onLine) {
-        if (saleType === "installment") {
-          throw new Error(
-            "Partner-financed sales require an internet connection. Please reconnect before checkout.",
-          );
-        }
-        await queueOffline();
-        return;
-      }
-      let customerId: string | null = existing?.id ?? null;
+      // Always attempt the server first: navigator.onLine alone must not
+      // queue a sale (the link can be up while onLine lags, and a server
+      // validation error must reach the cashier, not the outbox). Only a
+      // genuine fetch failure below queues a cash sale.
       if (!customerId && phone) {
-        // Re-check server-side: the debounced lookup may not have resolved yet.
-        const { data: dup } = await supabase
+        // Re-check server-side: the debounced lookup may not have resolved
+        // yet, or may hold a different phone's customer.
+        const { data: dup, error: dupError } = await supabase
           .from("customers")
           .select("id")
           .eq("branch_id", branch)
           .eq("phone", phone)
           .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
           .limit(1);
+        if (dupError) throw dupError;
         customerId = dup?.[0]?.id ?? null;
       }
       if (!customerId && phone) {
@@ -296,12 +323,24 @@ function POS() {
       qc.invalidateQueries();
       if (saleId) navigate({ to: "/receipt/$saleId", params: { saleId } });
     } catch (e) {
-      if (isNetworkError(e) && saleType === "cash") {
-        await queueOffline();
+      if (isNetworkError(e)) {
+        if (saleType === "installment") {
+          toast.error(
+            "Partner-financed sales require an internet connection. Please reconnect before checkout.",
+          );
+          return;
+        }
+        try {
+          await queueOffline(customerId);
+        } catch (queueError) {
+          // Storage failed too: keep the cart so nothing is silently lost.
+          toast.error(`Could not save the sale on this device: ${(queueError as Error).message}`);
+        }
         return;
       }
       toast.error((e as Error).message);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -408,9 +447,9 @@ function POS() {
             {phone.length > 0 && !/^01\d{9}$/.test(phone) && (
               <p className="text-xs text-destructive">Phone must be 11 digits starting with 01.</p>
             )}
-            {existing ? (
+            {matchedExisting ? (
               <div className="rounded-md bg-success/10 px-3 py-2 text-sm">
-                {existing.name} · existing customer
+                {matchedExisting.name} · existing customer
               </div>
             ) : phone ? (
               <>
@@ -539,6 +578,8 @@ function POS() {
               busy ||
               cart.length === 0 ||
               !canSell ||
+              !phoneValid ||
+              (saleType === "cash" && total <= 0) ||
               (needsReason && !reason.trim()) ||
               (needsApproval && !canApprove) ||
               (saleType === "installment" &&
@@ -546,7 +587,7 @@ function POS() {
                   financed <= 0 ||
                   downPayment <= 0 ||
                   !financePartner ||
-                  (!existing && !custName.trim())))
+                  (!matchedExisting && !custName.trim())))
             }
             onClick={checkout}
           >

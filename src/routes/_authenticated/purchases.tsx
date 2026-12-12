@@ -16,7 +16,8 @@ import {
   useProducts,
   useSettings,
 } from "@/lib/erp";
-import { findBlockingImeiRow, isValidImei, matchesImei } from "@/lib/imei";
+import { findBlockingImeiRow, matchesImei } from "@/lib/imei";
+import { parsePurchaseImeiRows, validatePurchaseImeiRows } from "@/lib/purchase-imei";
 import { isPaidDeleteRefusal, paidAmountFromRefusal } from "@/lib/force-delete";
 import { useT } from "@/lib/i18n";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
@@ -193,7 +194,10 @@ function Purchases() {
 function useSuppliers() {
   return useQuery({
     queryKey: ["suppliers"],
-    queryFn: async () => fetchAllPages(supabase.from("suppliers").select("*").order("name")),
+    queryFn: async () =>
+      fetchAllPages(supabase.from("suppliers").select("*").order("name"), 1000, {
+        tiebreaker: "id",
+      }),
   });
 }
 
@@ -211,26 +215,13 @@ function Receive({ branch }: { branch: string }) {
   const [method, setMethod] = useState("cash");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const canReceive = !!me?.canWriteHq && !!branch && branch !== "all";
-  // Each line: IMEI[,IMEI2][,cost] — lets staff paste from Excel/CSV
-  const lines = imeis
-    .split(/\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const parts = l.split(/[,\t;]/).map((x) => x.trim());
-      const a = parts[0] ?? "";
-      const b = parts[1] ?? "";
-      const c = parts[2] ?? "";
-      // A second column that is a number is the cost; anything else is IMEI2.
-      const bIsNumber = b !== "" && Number.isFinite(Number(b));
-      const imei2 = b === "" || bIsNumber ? "" : b;
-      const costRaw = c !== "" ? c : bIsNumber ? b : "";
-      // The default-cost field only fills lines that carry no cost of their own.
-      const unitCost = costRaw === "" ? Number(cost || 0) : Number(costRaw);
-      return { imei: a, imei2, cost: unitCost };
-    });
-  const bad = lines.filter((l) => !isValidImei(l.imei));
+  // Each line: IMEI[,IMEI2][,cost] — lets staff paste from Excel/CSV.
+  // Shared parser + validator: IMEI2 is Luhn-checked too, and any code
+  // repeated anywhere in the paste (IMEI or IMEI2) is rejected up front.
+  const lines = parsePurchaseImeiRows(imeis, Number(cost || 0));
+  const problems = validatePurchaseImeiRows(lines);
   const total = lines.reduce((s, l) => s + l.cost, 0);
   const sel = products.find((p) => p.id === product);
 
@@ -247,8 +238,8 @@ function Receive({ branch }: { branch: string }) {
       toast.error("Add at least one IMEI");
       return;
     }
-    if (bad.length) {
-      toast.error(`Invalid IMEI: ${bad.map((b) => b.imei).join(", ")}`);
+    if (problems.length) {
+      toast.error(problems[0]);
       return;
     }
     const paidNow = Number(paid || 0);
@@ -268,27 +259,37 @@ function Receive({ branch }: { branch: string }) {
       toast.error("Paid amount cannot be more than the total cost");
       return;
     }
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
-      const uniqueImeis = [...new Set(lines.map((line) => line.imei))];
-      let existingItems: { imei: string; status: string | null }[] = [];
-      let existingError: Error | null = null;
-      try {
-        existingItems = await fetchAllPages(
-          supabase.from("inventory_items").select("imei,status").eq("branch_id", branch),
+      const codes = [...new Set(lines.flatMap((line) => [line.imei, line.imei2].filter(Boolean)))];
+      // Targeted existence check for just the pasted codes (both IMEI
+      // columns), chunked — not the whole branch inventory. Codes are
+      // validated digits-only above, so interpolating them is safe.
+      const existingItems: { imei: string; imei2: string | null; status: string | null }[] = [];
+      for (let i = 0; i < codes.length; i += 40) {
+        const chunk = codes.slice(i, i + 40).join(",");
+        const rows = await fetchAllPages(
+          supabase
+            .from("inventory_items")
+            .select("id,imei,imei2,status")
+            .eq("branch_id", branch)
+            .or(`imei.in.(${chunk}),imei2.in.(${chunk})`),
+          1000,
+          { tiebreaker: "id" },
         );
-      } catch (error) {
-        existingError = error instanceof Error ? error : new Error(String(error));
-      }
-      if (existingError) {
-        toast.error(existingError.message);
-        return;
+        existingItems.push(...rows);
       }
       // A 'returned' or 'damaged' row frees its IMEI for re-purchase
       // (0048 / 0055 reuse the row); any other live row blocks. The
       // server is the final guard.
-      const matchedExisting = uniqueImeis
-        .map((imei) => findBlockingImeiRow(existingItems ?? [], imei))
+      const existingCodes = existingItems.flatMap((row) => [
+        { imei: row.imei, status: row.status },
+        ...(row.imei2 ? [{ imei: row.imei2, status: row.status }] : []),
+      ]);
+      const matchedExisting = codes
+        .map((imei) => findBlockingImeiRow(existingCodes, imei))
         .find((row) => row !== null);
       if (matchedExisting) {
         toast.error(`IMEI ${matchedExisting.imei} is already in branch inventory`);
@@ -316,6 +317,7 @@ function Receive({ branch }: { branch: string }) {
       toast.error(e instanceof Error ? e.message : "Could not save the purchase");
       return;
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
     toast.success(`${lines.length} items received`);
@@ -439,14 +441,12 @@ function Receive({ branch }: { branch: string }) {
           {lines.length} items · Total {taka(total)} · Due{" "}
           {taka(Math.max(0, total - Number(paid || 0)))}
         </p>
-        {bad.length > 0 && (
-          <p className="text-xs text-destructive">
-            Invalid IMEI: {bad.map((b) => b.imei).join(", ")}
-          </p>
-        )}
+        {problems.length > 0 && <p className="text-xs text-destructive">{problems.join("; ")}</p>}
         <Button
           className="w-full"
-          disabled={busy || !canReceive || !supplier || !product || !lines.length || bad.length > 0}
+          disabled={
+            busy || !canReceive || !supplier || !product || !lines.length || problems.length > 0
+          }
           onClick={save}
         >
           Receive stock
@@ -487,7 +487,21 @@ function History({ branch }: { branch: string }) {
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [paying, setPaying] = useState<{ id: string; amount: string } | null>(null);
+  const [paying, setPaying] = useState<{ id: string; amount: string; due: number } | null>(null);
+  const [payingBusy, setPayingBusy] = useState(false);
+  const payingBusyRef = useRef(false);
+  const busyRef = useRef(new Set<string>());
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
+  const acquireBusy = (key: string) => {
+    if (busyRef.current.has(key)) return false;
+    busyRef.current.add(key);
+    setBusyKeys(new Set(busyRef.current));
+    return true;
+  };
+  const releaseBusy = (key: string) => {
+    busyRef.current.delete(key);
+    setBusyKeys(new Set(busyRef.current));
+  };
   const [payMethod, setPayMethod] = useState("cash");
   // Full-CRUD Phase 2 (0074): Super Admin-only purchase + payment edit.
   const isSuperAdminUser = isSuperAdmin(me);
@@ -567,7 +581,7 @@ function History({ branch }: { branch: string }) {
       if (from) q = q.gte("created_at", localDayStartIso(from));
       if (to) q = q.lte("created_at", localDayEndIso(to));
       if (poNo) q = q.ilike("supplier_invoice", `%${poNo}%`);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   const canActOn = (p: { branch_id: string }) =>
@@ -691,34 +705,54 @@ function History({ branch }: { branch: string }) {
     });
 
   async function pay() {
-    if (!paying) return;
+    if (!paying || payingBusyRef.current) return;
     const amount = Number(paying.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
       toast.error("Enter an amount greater than zero");
       return;
     }
-    const { error } = await supabase.rpc("pay_supplier", {
-      _purchase: paying.id,
-      _amount: amount,
-      _method: payMethod,
-    });
-    if (error) {
-      toast.error(error.message);
+    // Cap at the current due (recomputed from the latest list, so a payment
+    // recorded elsewhere while the dialog was open still bounds this one).
+    const current = data.find((row) => row.id === paying.id);
+    const dueNow = current ? due(current) : paying.due;
+    if (amount > dueNow) {
+      toast.error(`Amount cannot be more than the due ${taka(dueNow)}`);
       return;
     }
-    toast.success("Payment saved");
-    setPaying(null);
-    qc.invalidateQueries();
+    payingBusyRef.current = true;
+    setPayingBusy(true);
+    try {
+      const { error } = await supabase.rpc("pay_supplier", {
+        _purchase: paying.id,
+        _amount: amount,
+        _method: payMethod,
+      });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success("Payment saved");
+      setPaying(null);
+      qc.invalidateQueries();
+    } finally {
+      payingBusyRef.current = false;
+      setPayingBusy(false);
+    }
   }
   async function ret(id: string, imei: string) {
     if (!window.confirm(`Return IMEI ${imei} to supplier?`)) return;
-    const { error } = await supabase.rpc("return_purchase_item", { _purchase_item: id });
-    if (error) {
-      toast.error(error.message);
-      return;
+    if (!acquireBusy(`return:${id}`)) return;
+    try {
+      const { error } = await supabase.rpc("return_purchase_item", { _purchase_item: id });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success("Returned to supplier");
+      qc.invalidateQueries();
+    } finally {
+      releaseBusy(`return:${id}`);
     }
-    toast.success("Returned to supplier");
-    qc.invalidateQueries();
   }
   async function deletePurchase(p: { id: string; supplier_invoice: string | null; paid: number }) {
     if (
@@ -729,31 +763,36 @@ function History({ branch }: { branch: string }) {
       return;
     const reason = window.prompt(`Reason for deleting this purchase?`);
     if (!reason?.trim()) return;
-    const { error } = await supabase.rpc("delete_purchase", {
-      _purchase: p.id,
-      _reason: reason.trim(),
-    });
-    if (error) {
-      // M-4 (0053): a paid purchase is refused unless the delete is
-      // forced. Open the in-app force dialog with the paid amount
-      // instead of a bare error toast; the amount comes from the RPC
-      // message when it names one, else from the row.
-      if (isPaidDeleteRefusal(error.message)) {
-        setForceDeletePurchase({
-          id: p.id,
-          supplier_invoice: p.supplier_invoice,
-          paid: paidAmountFromRefusal(error.message) ?? Number(p.paid),
-          reason: reason.trim(),
-        });
+    if (!acquireBusy(`delete-purchase:${p.id}`)) return;
+    try {
+      const { error } = await supabase.rpc("delete_purchase", {
+        _purchase: p.id,
+        _reason: reason.trim(),
+      });
+      if (error) {
+        // M-4 (0053): a paid purchase is refused unless the delete is
+        // forced. Open the in-app force dialog with the paid amount
+        // instead of a bare error toast; the amount comes from the RPC
+        // message when it names one, else from the row.
+        if (isPaidDeleteRefusal(error.message)) {
+          setForceDeletePurchase({
+            id: p.id,
+            supplier_invoice: p.supplier_invoice,
+            paid: paidAmountFromRefusal(error.message) ?? Number(p.paid),
+            reason: reason.trim(),
+          });
+          return;
+        }
+        toast.error(error.message);
         return;
       }
-      toast.error(error.message);
-      return;
+      toast.success("Purchase deleted");
+      // H-1: a deleted purchase also changes stock, supplier dues and report
+      // aggregates, so every money list goes stale — not just ["purchases"].
+      void invalidateMoneyQueries(qc);
+    } finally {
+      releaseBusy(`delete-purchase:${p.id}`);
     }
-    toast.success("Purchase deleted");
-    // H-1: a deleted purchase also changes stock, supplier dues and report
-    // aggregates, so every money list goes stale — not just ["purchases"].
-    void invalidateMoneyQueries(qc);
   }
   async function submitForceDeletePurchase() {
     if (!forceDeletePurchase || forceDeleting) return;
@@ -1032,7 +1071,7 @@ function History({ branch }: { branch: string }) {
                         size="sm"
                         variant="outline"
                         onClick={() => {
-                          setPaying({ id: p.id, amount: String(due(p)) });
+                          setPaying({ id: p.id, amount: String(due(p)), due: due(p) });
                           setPayMethod("cash");
                         }}
                       >
@@ -1054,7 +1093,8 @@ function History({ branch }: { branch: string }) {
                         size="sm"
                         variant="ghost"
                         className="text-destructive"
-                        onClick={() => deletePurchase(p)}
+                        disabled={busyKeys.has(`delete-purchase:${p.id}`)}
+                        onClick={() => void deletePurchase(p)}
                       >
                         Delete
                       </Button>
@@ -1096,7 +1136,8 @@ function History({ branch }: { branch: string }) {
                                   <Button
                                     size="sm"
                                     variant="ghost"
-                                    onClick={() => ret(it.id, it.inventory_items?.imei ?? "")}
+                                    disabled={busyKeys.has(`return:${it.id}`)}
+                                    onClick={() => void ret(it.id, it.inventory_items?.imei ?? "")}
                                   >
                                     Return to supplier
                                   </Button>
@@ -1131,7 +1172,7 @@ function History({ branch }: { branch: string }) {
       <Dialog
         open={!!paying}
         onOpenChange={(value) => {
-          if (!value) setPaying(null);
+          if (!value && !payingBusy) setPaying(null);
         }}
       >
         <DialogContent>
@@ -1141,19 +1182,27 @@ function History({ branch }: { branch: string }) {
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1">
-              <Label>Amount ৳</Label>
+              <Label>Amount ৳ (due {taka(paying?.due ?? 0)})</Label>
               <Input
                 type="number"
                 min="0.01"
+                max={paying?.due}
+                disabled={payingBusy}
                 value={paying?.amount ?? ""}
                 onChange={(e) => setPaying((p) => (p ? { ...p, amount: e.target.value } : p))}
               />
+              {paying && Number(paying.amount) > paying.due && (
+                <p className="text-xs text-destructive">
+                  Amount cannot be more than the due {taka(paying.due)}.
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label>Payment method</Label>
               <select
                 className="w-full rounded-md border bg-background px-2 py-2"
                 value={payMethod}
+                disabled={payingBusy}
                 onChange={(e) => setPayMethod(e.target.value)}
               >
                 {EXPENSE_METHODS.map((m) => (
@@ -1165,10 +1214,15 @@ function History({ branch }: { branch: string }) {
             </div>
             <Button
               className="w-full"
-              disabled={!paying || !(Number(paying.amount) > 0)}
-              onClick={pay}
+              disabled={
+                !paying ||
+                payingBusy ||
+                !(Number(paying.amount) > 0) ||
+                Number(paying.amount) > paying.due
+              }
+              onClick={() => void pay()}
             >
-              Save payment
+              {payingBusy ? "Saving…" : "Save payment"}
             </Button>
           </div>
         </DialogContent>
@@ -1232,6 +1286,8 @@ function PurchasePayments({
   const { data: me } = useMe();
   const isSuperAdminUser = isSuperAdmin(me);
   const [editingPayment, setEditingPayment] = useState<PurchasePaymentEntry | null>(null);
+  const deletingRef = useRef(new Set<string>());
+  const [deletingIds, setDeletingIds] = useState<ReadonlySet<string>>(new Set());
   const { data: payments = [] } = useQuery({
     queryKey: ["purchase-payments", purchaseId],
     // H-1: money lists live at most a day in cache (see query-invalidation.ts).
@@ -1243,6 +1299,8 @@ function PurchasePayments({
           .select("*")
           .eq("purchase_id", purchaseId)
           .order("created_at", { ascending: false }),
+        1000,
+        { tiebreaker: "id" },
       ),
   });
 
@@ -1255,11 +1313,17 @@ function PurchasePayments({
       t("Reason for deleting this payment?"),
     );
     if (reason === null) return;
+    if (deletingRef.current.has(pay.id)) return;
+    deletingRef.current.add(pay.id);
+    setDeletingIds(new Set(deletingRef.current));
     try {
       await deletePurchasePayment(pay.id, reason);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not delete the payment");
       return;
+    } finally {
+      deletingRef.current.delete(pay.id);
+      setDeletingIds(new Set(deletingRef.current));
     }
     toast.success(t("Supplier payment deleted"));
     void invalidateAfterCrud(qc);
@@ -1291,6 +1355,7 @@ function PurchasePayments({
                   size="sm"
                   variant="ghost"
                   className="text-destructive"
+                  disabled={deletingIds.has(pay.id)}
                   onClick={() => void deletePayment(pay)}
                 >
                   Delete
@@ -1321,7 +1386,7 @@ function Suppliers({ branch }: { branch: string }) {
     queryFn: async () => {
       let q = supabase.from("purchases").select("supplier_id,total,returned,paid");
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   const [f, setF] = useState({ name: "", phone: "", address: "" });
@@ -1331,56 +1396,83 @@ function Suppliers({ branch }: { branch: string }) {
     phone: string;
     address: string;
   } | null>(null);
+  const supplierBusyRef = useRef(new Set<string>());
+  const [supplierBusy, setSupplierBusy] = useState<ReadonlySet<string>>(new Set());
+  const acquireSupplier = (key: string) => {
+    if (supplierBusyRef.current.has(key)) return false;
+    supplierBusyRef.current.add(key);
+    setSupplierBusy(new Set(supplierBusyRef.current));
+    return true;
+  };
+  const releaseSupplier = (key: string) => {
+    supplierBusyRef.current.delete(key);
+    setSupplierBusy(new Set(supplierBusyRef.current));
+  };
   async function add() {
     if (!f.name.trim()) {
       toast.error("Enter a supplier name");
       return;
     }
-    const { error } = await supabase
-      .from("suppliers")
-      .insert({ name: f.name.trim(), phone: f.phone || null, address: f.address || null });
-    if (error) {
-      toast.error(error.message);
-      return;
+    if (!acquireSupplier("add")) return;
+    try {
+      const { error } = await supabase
+        .from("suppliers")
+        .insert({ name: f.name.trim(), phone: f.phone || null, address: f.address || null });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      setF({ name: "", phone: "", address: "" });
+      qc.invalidateQueries({ queryKey: ["suppliers"] });
+    } finally {
+      releaseSupplier("add");
     }
-    setF({ name: "", phone: "", address: "" });
-    qc.invalidateQueries({ queryKey: ["suppliers"] });
   }
   async function saveSupplier() {
     if (!editing) return;
-    const { error } = await supabase
-      .from("suppliers")
-      .update({
-        name: editing.name.trim(),
-        phone: editing.phone || null,
-        address: editing.address || null,
-      })
-      .eq("id", editing.id);
-    if (error) {
-      toast.error(error.message);
-      return;
+    if (!acquireSupplier(`save:${editing.id}`)) return;
+    try {
+      const { error } = await supabase
+        .from("suppliers")
+        .update({
+          name: editing.name.trim(),
+          phone: editing.phone || null,
+          address: editing.address || null,
+        })
+        .eq("id", editing.id);
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success("Supplier updated");
+      setEditing(null);
+      qc.invalidateQueries({ queryKey: ["suppliers"] });
+    } finally {
+      releaseSupplier(`save:${editing.id}`);
     }
-    toast.success("Supplier updated");
-    setEditing(null);
-    qc.invalidateQueries({ queryKey: ["suppliers"] });
   }
   async function deleteSupplier(supplier: (typeof data)[number]) {
     if (
       !window.confirm(`Delete ${supplier.name}? Suppliers with purchase history cannot be deleted.`)
     )
       return;
-    const { error } = await supabase.from("suppliers").delete().eq("id", supplier.id);
-    if (error) {
-      toast.error(
-        error.code === "23503"
-          ? "This supplier has purchase history and cannot be deleted."
-          : error.message,
-      );
-      return;
+    if (!acquireSupplier(`delete:${supplier.id}`)) return;
+    try {
+      const { error } = await supabase.from("suppliers").delete().eq("id", supplier.id);
+      if (error) {
+        toast.error(
+          error.code === "23503"
+            ? "This supplier has purchase history and cannot be deleted."
+            : error.message,
+        );
+        return;
+      }
+      toast.success("Supplier deleted");
+      // H-1: keep the supplier list and its dues in step after a delete.
+      void invalidateMoneyQueries(qc);
+    } finally {
+      releaseSupplier(`delete:${supplier.id}`);
     }
-    toast.success("Supplier deleted");
-    // H-1: keep the supplier list and its dues in step after a delete.
-    void invalidateMoneyQueries(qc);
   }
   const dueOf = (id: string) =>
     dues
@@ -1413,7 +1505,7 @@ function Suppliers({ branch }: { branch: string }) {
             value={f.address}
             onChange={(e) => setF({ ...f, address: e.target.value })}
           />
-          <Button onClick={add} disabled={!f.name.trim()}>
+          <Button onClick={() => void add()} disabled={!f.name.trim() || supplierBusy.has("add")}>
             Add supplier
           </Button>
         </div>
@@ -1456,7 +1548,8 @@ function Suppliers({ branch }: { branch: string }) {
                       size="sm"
                       variant="ghost"
                       className="text-destructive"
-                      onClick={() => deleteSupplier(s)}
+                      disabled={supplierBusy.has(`delete:${s.id}`)}
+                      onClick={() => void deleteSupplier(s)}
                     >
                       Delete
                     </Button>
@@ -1502,7 +1595,11 @@ function Suppliers({ branch }: { branch: string }) {
                 />
               </div>
             ))}
-            <Button className="w-full" disabled={!editing?.name.trim()} onClick={saveSupplier}>
+            <Button
+              className="w-full"
+              disabled={!editing?.name.trim() || supplierBusy.has(`save:${editing?.id}`)}
+              onClick={() => void saveSupplier()}
+            >
               Save changes
             </Button>
           </div>
