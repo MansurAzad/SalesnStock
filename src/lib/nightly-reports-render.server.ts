@@ -25,7 +25,12 @@
  * Admin files pass includeCost=true.
  */
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import fontkit from "@foliojs-fork/fontkit";
+// Import the package's transpiled CJS bundle explicitly: the bare
+// specifier resolves via "jsnext:main" to raw src/ with legacy
+// decorators (@cache) that the bundler passed through untranspiled,
+// producing an SSR chunk Node cannot parse — which took the whole
+// app down with 500s (2026-12-12). index.js is the built bundle.
+import fontkit from "@foliojs-fork/fontkit/index.js";
 import {
   HIND_SILIGURI_BOLD_BASE64,
   HIND_SILIGURI_REGULAR_BASE64,
