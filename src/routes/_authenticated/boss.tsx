@@ -22,6 +22,7 @@ import { useBossRealtime } from "@/lib/boss-realtime";
 import { BOSS_CARD_BORDER } from "@/components/boss/deck-shared";
 import { buildExportSheets, fetchOwnerReports, type OwnerReports } from "@/lib/owner-reports";
 import { downloadXlsx } from "@/lib/xlsx";
+import { NightlyReportsAdminSection } from "@/components/NightlyReportsSection";
 
 export const Route = createFileRoute("/_authenticated/boss")({
   head: () => ({ meta: [{ title: "Owner reports — Dealer ERP" }] }),
@@ -72,6 +73,9 @@ function BossDashboard() {
 
   const allowed = !!me && canAccessBoss(me.roles);
   const isOwner = (me?.roles ?? []).includes("owner");
+  // Nightly 11pm reports section: Super Admin only (combined files
+  // are super_admin-only in migration 0086 — owner does not get it).
+  const isSuperAdmin = (me?.roles ?? []).includes("super_admin");
   const refreshToken = useBossRealtime(allowed);
 
   useEffect(() => {
@@ -565,6 +569,13 @@ function BossDashboard() {
           </ReportSection>
         </div>
       ) : null}
+
+      {isSuperAdmin && (
+        <section className="mt-8 space-y-3 print:hidden">
+          <h3 className="font-display text-xl font-bold tracking-tight">{t("Nightly reports")}</h3>
+          <NightlyReportsAdminSection />
+        </section>
+      )}
     </div>
   );
 }

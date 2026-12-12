@@ -18,6 +18,31 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/config";
 
+/**
+ * Returns the signed-in super_admin's user id, or a 401/403 Response.
+ * Stricter than authenticateNightlyAdmin: the owner is NOT admitted
+ * (nightly report generation, /api/nightly-reports/run, is a Super
+ * Admin operation — combined files are super_admin-only in 0086).
+ */
+export async function authenticateSuperAdmin(request: Request): Promise<string | Response> {
+  const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+  if (!token) return new Response("Sign in required", { status: 401 });
+  const sb = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const { data: u } = await sb.auth.getUser(token);
+  if (!u.user) return new Response("Sign in required", { status: 401 });
+  const { data: roleRows, error: rolesError } = await sb
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", u.user.id);
+  if (rolesError || !roleRows?.some((r) => r.role === "super_admin")) {
+    return new Response("Only Super Admin can do this", { status: 403 });
+  }
+  return u.user.id;
+}
+
 /** Returns the signed-in super_admin's or owner's user id, or a 401/403 Response. */
 export async function authenticateNightlyAdmin(request: Request): Promise<string | Response> {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");

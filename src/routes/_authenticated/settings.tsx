@@ -11,6 +11,7 @@ import { useMe, useSettings } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { HqOnly } from "@/components/HqOnly";
 import { MyPhotoRow } from "@/components/MyPhoto";
+import { NightlyAutoSaveCard } from "@/components/NightlyAutoSave";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -560,6 +561,8 @@ function SettingsPage() {
             onChanged={() => void qc.invalidateQueries({ queryKey: ["me"] })}
           />
         </Card>
+        {/* Nightly report auto-save permission for this device. */}
+        <NightlyAutoSaveCard />
         {isSuperAdmin && (
           <Card className="space-y-3 p-6">
             <h2 className="font-semibold">{t("Call recordings")}</h2>

@@ -205,6 +205,16 @@ function RootComponent() {
         window.dispatchEvent(new CustomEvent(OPEN_CALL_EVENT));
         return;
       }
+      // Nightly report push tap: go straight to the reports page
+      // (its ?save=1 landing offers/auto-attempts the phone save).
+      const msg = e.data as { type?: unknown; url?: unknown } | null;
+      if (msg?.type === "open-nightly-report" && typeof msg.url === "string") {
+        const target = new URL(msg.url, window.location.origin);
+        if (target.origin === window.location.origin) {
+          window.location.assign(target.pathname + target.search);
+        }
+        return;
+      }
       const req = parseOpenChatMessage(e.data);
       if (!req) return;
       queueOpenChat(req);
