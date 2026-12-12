@@ -146,23 +146,21 @@ Steps for the boss:
 5. Settings → Nightly summary → "Send by Telegram": paste the chat id
    number and turn the switch on.
 
-## Known limitation — Telegram / email get an SVG, not a PNG
+## Delivery format — PNG photo + PDF document
 
-The server has no canvas, and this repo has no image-rendering library
-(no `html-to-image`, `canvas`, `sharp` — deliberately not added: a native
-dependency for one nightly image is not worth the build weight). So:
+Telegram Android does not preview SVG documents (the boss received a
+blank .svg on 2026-12-12), so the summary is rendered server-side to
+real files by `src/lib/boss-nightly-render.server.ts` (lazy-loaded
+from the send path only): sharp rasterises the SVG to PNG with Hind
+Siliguri embedded, pdf-lib + fontkit builds a one-page PDF.
 
+- **Telegram: PNG photo** (`sendPhoto`, text caption) followed by the
+  **PDF document** (`sendDocument`).
+- **Email: PNG + PDF attached**, figures also in the body as an HTML
+  table.
 - **In-app download: real PNG** (canvas rasterises the SVG on the device).
-- **Telegram: the SVG sent as a document** (`sendDocument`) with a text
-  caption. It opens as an image on the phone and can be saved to the
-  gallery; it is not a photo in the chat.
-- **Email: the SVG attached**, with the figures also rendered as an HTML
-  table in the body (readable in every mail client).
-
-If the boss later wants true PNGs in Telegram/email, the follow-up is to
-add `@resvg/resvg-js` (WASM, no native build) and rasterise the same SVG
-string server-side — the renderer and route are already structured for it
-(one function swap in `boss-nightly.server.ts`).
+- If PNG/PDF rendering ever fails, delivery falls back to the old SVG
+  document/attachment so a summary always arrives.
 
 ## Figures in the image
 

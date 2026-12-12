@@ -11,10 +11,10 @@
  *    collected, partner receivable, approved expenses, sale-price-minus-cost
  *    profit, current in-stock count/value),
  *  - the nightly settings shape, defaults and channel-ready logic,
- *  - a dependency-free SVG renderer (no image library in the repo; the SVG
- *    string is serialised to a real PNG on the client via canvas, and sent
- *    as a file on the server — see docs/boss-nightly.md for why the server
- *    cannot rasterise a PNG without a native dependency),
+ *  - a dependency-free SVG renderer (serialised to PNG on the client via
+ *    canvas, and rasterised server-side to PNG + PDF for Telegram/email
+ *    by boss-nightly-render.server.ts — Telegram Android shows SVG
+ *    documents blank),
  *  - the plain-text caption used for Telegram / email fallback.
  *
  * Nothing here touches the network or the database, so it is unit-testable
@@ -166,16 +166,16 @@ function slug(value: string): string {
     .slice(0, 40);
 }
 
-export function nightlyFileName(summary: BranchDailySummary, ext: "png" | "svg"): string {
+export function nightlyFileName(summary: BranchDailySummary, ext: "png" | "svg" | "pdf"): string {
   const branch = slug(summary.branchName) || "branch";
   return `daily-summary-${branch}-${summary.date}.${ext}`;
 }
 
 const IMAGE_WIDTH = 1080;
 
-type SummaryRow = { label: string; value: string; highlight?: boolean };
+export type SummaryRow = { label: string; value: string; highlight?: boolean };
 
-function summaryRows(summary: BranchDailySummary): SummaryRow[] {
+export function summaryRows(summary: BranchDailySummary): SummaryRow[] {
   return [
     { label: "Sales today", value: String(summary.salesCount) },
     { label: "Total sales", value: formatBdt(summary.totalSales) },
@@ -227,7 +227,7 @@ export function renderBranchDailySummarySvg(summary: BranchDailySummary): string
     `<text x="48" y="72" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="44" font-weight="800" fill="#ffffff">${escapeXml(summary.branchName)}</text>` +
     `<text x="48" y="122" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="32" fill="#cbd5e1">${escapeXml(title)} · Daily summary · ${escapeXml(summary.date)}</text>` +
     body +
-    `<text x="48" y="${height - 34}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" fill="#94a3b8">SalesnStock · Figures up to the send time; sales after that appear in the next nightly summary.</text>` +
+    `<text x="48" y="${height - 34}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" fill="#94a3b8">SalesnStock · Figures up to the send time.</text>` +
     `</svg>`
   );
 }
