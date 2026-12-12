@@ -180,7 +180,7 @@ function BossDashboard() {
   }
 
   return (
-    <div className="owner-reports mx-auto w-full max-w-6xl px-4 py-4 sm:px-6">
+    <div className="owner-reports mx-auto w-full max-w-6xl px-2 py-3 sm:px-6 sm:py-4">
       {isOwner && (
         <div className="mb-3 flex justify-end gap-2 print:hidden">
           <Button
@@ -220,7 +220,7 @@ function BossDashboard() {
           <h2 className="font-display flex items-center gap-2 text-2xl font-bold tracking-tight">
             <Crown className="h-6 w-6 text-primary print:hidden" /> {t("Owner reports")}
           </h2>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm break-words text-muted-foreground">
             {branchLabel} · {formatDhakaDate(from)}
             {to !== from ? ` — ${formatDhakaDate(to)}` : ""}
           </p>
@@ -253,15 +253,15 @@ function BossDashboard() {
 
       {/* Controls — branch, date range, export. Never printed. */}
       <div
-        className={`mb-5 rounded-xl border bg-card p-4 shadow-sm print:hidden ${BOSS_CARD_BORDER}`}
+        className={`mb-4 min-w-0 rounded-xl border bg-card p-3 shadow-sm print:hidden sm:mb-5 sm:p-4 ${BOSS_CARD_BORDER}`}
       >
         <div className="flex flex-wrap items-end gap-3">
-          <label className="flex min-w-52 flex-1 flex-col gap-1 text-xs font-semibold text-muted-foreground">
+          <label className="flex w-full min-w-0 flex-col gap-1 text-xs font-semibold text-muted-foreground sm:w-auto sm:min-w-52 sm:flex-1">
             {t("Branch")}
             <select
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
-              className="h-11 rounded-md border bg-background px-3 text-base font-semibold text-foreground"
+              className="h-11 w-full min-w-0 rounded-md border bg-background px-3 text-base font-semibold text-foreground"
               aria-label={t("Branch")}
             >
               {branches.map((b) => (
@@ -273,25 +273,25 @@ function BossDashboard() {
               <option value="all">{t("All branches")}</option>
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+          <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-semibold text-muted-foreground sm:flex-none">
             {t("From date")}
             <input
               type="date"
               value={from}
               max={to || undefined}
               onChange={(e) => setFrom(e.target.value)}
-              className="h-11 rounded-md border bg-background px-3 text-base font-semibold text-foreground"
+              className="h-11 w-full min-w-0 rounded-md border bg-background px-2 text-base font-semibold text-foreground sm:px-3"
               aria-label={t("From date")}
             />
           </label>
-          <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+          <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-semibold text-muted-foreground sm:flex-none">
             {t("To date")}
             <input
               type="date"
               value={to}
               min={from || undefined}
               onChange={(e) => setTo(e.target.value)}
-              className="h-11 rounded-md border bg-background px-3 text-base font-semibold text-foreground"
+              className="h-11 w-full min-w-0 rounded-md border bg-background px-2 text-base font-semibold text-foreground sm:px-3"
               aria-label={t("To date")}
             />
           </label>
@@ -360,7 +360,7 @@ function BossDashboard() {
           </Button>
         </div>
       ) : data ? (
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-4 sm:space-y-6">
           {error && (
             <p className="rounded-lg border border-destructive/50 bg-card px-4 py-2 text-sm font-semibold print:hidden">
               {error}
@@ -368,7 +368,7 @@ function BossDashboard() {
           )}
 
           {/* Summary strip — the day's headline numbers, big and plain. */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="owner-summary grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <SummaryCard
               label={t("Sales total")}
               value={taka(data.salesTotals.total)}
@@ -397,7 +397,7 @@ function BossDashboard() {
             note={`${t("Current position as of")} ${formatDhakaDate(today)}`}
             totals={`${t("Customer due")} ${taka(data.customerDueTotal)} · ${t("Partner receivable")} ${taka(data.partnerTotal)}`}
           >
-            <h3 className="mb-2 text-base font-bold">
+            <h3 className="mb-2 text-[15px] font-bold break-words sm:text-base">
               {t("Customer dues")} — {taka(data.customerDueTotal)}
               {data.customerOverdueTotal > 0
                 ? ` (${t("Overdue")} ${taka(data.customerOverdueTotal)})`
@@ -426,7 +426,7 @@ function BossDashboard() {
             />
             {data.partnerGroups.map((g) => (
               <div key={g.partner} className="mt-5">
-                <h3 className="mb-2 text-base font-bold">
+                <h3 className="mb-2 text-[15px] font-bold break-words sm:text-base">
                   {t("Partner receivable")}: {g.partner} — {taka(g.subtotal)}
                 </h3>
                 <RegisterTable
@@ -582,12 +582,19 @@ function BossDashboard() {
 
 function SummaryCard({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
-    <div className={`rounded-xl border bg-card p-4 shadow-sm ${BOSS_CARD_BORDER}`}>
-      <div className="text-xs font-bold tracking-wide text-muted-foreground uppercase">{label}</div>
-      <div className="font-display mt-1 text-2xl font-bold tracking-tight tabular sm:text-3xl">
+    <div className={`min-w-0 rounded-xl border bg-card p-3 shadow-sm sm:p-4 ${BOSS_CARD_BORDER}`}>
+      <div className="text-[11px] font-bold tracking-wide break-words text-muted-foreground uppercase sm:text-xs">
+        {label}
+      </div>
+      {/* Fluid size: a crore-scale amount (৳20,92,676.02 and beyond)
+          must shrink to fit its half-width phone card instead of
+          pushing the card — and the whole page — sideways. */}
+      <div className="owner-summary-value font-display mt-1 text-[clamp(0.95rem,4.6vw,1.5rem)] leading-tight font-bold tracking-tight break-words tabular sm:text-3xl">
         {value}
       </div>
-      <div className="mt-1 text-xs font-semibold text-muted-foreground">{sub}</div>
+      <div className="mt-1 text-[11px] font-semibold break-words text-muted-foreground sm:text-xs">
+        {sub}
+      </div>
     </div>
   );
 }
@@ -604,13 +611,17 @@ function ReportSection({
   children: ReactNode;
 }) {
   return (
-    <section className={`rounded-xl border bg-card p-4 shadow-sm sm:p-5 ${BOSS_CARD_BORDER}`}>
+    <section
+      className={`min-w-0 rounded-xl border bg-card p-2.5 shadow-sm sm:p-5 ${BOSS_CARD_BORDER}`}
+    >
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 border-b pb-3">
-        <div>
-          <h2 className="font-display text-xl font-bold tracking-tight">{title}</h2>
-          <p className="text-xs font-semibold text-muted-foreground">{note}</p>
+        <div className="min-w-0">
+          <h2 className="font-display text-lg font-bold tracking-tight break-words sm:text-xl">
+            {title}
+          </h2>
+          <p className="text-xs font-semibold break-words text-muted-foreground">{note}</p>
         </div>
-        <p className="text-sm font-bold tabular">{totals}</p>
+        <p className="min-w-0 text-[13px] font-bold break-words tabular sm:text-sm">{totals}</p>
       </div>
       {children}
     </section>
@@ -635,7 +646,7 @@ function RegisterTable({
     return <p className="py-4 text-sm text-muted-foreground">{emptyText}</p>;
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="max-w-full overflow-x-auto">
       <table className="card-table w-full border-collapse text-sm">
         <thead>
           <tr>

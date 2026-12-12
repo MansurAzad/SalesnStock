@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NeedsAttentionCard } from "@/components/NeedsAttentionCard";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
@@ -20,6 +20,7 @@ import {
 import { fetchAllPages } from "@/lib/paginated-query";
 import { netSalesBreakdown } from "@/lib/sales-breakdown";
 import { dhakaDate, dhakaDayStartIso } from "@/lib/date";
+import { buildWidgetTotals, postWidgetTotals } from "@/lib/widget-data";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({ meta: [{ title: "Dashboard — Dealer ERP" }] }),
@@ -145,6 +146,22 @@ function Dashboard() {
     },
   });
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
+
+  // Windows 11 widget: hand the totals already on screen to the
+  // service worker (no-op where widgets are unsupported).
+  useEffect(() => {
+    if (!data || !branch) return;
+    postWidgetTotals(
+      buildWidgetTotals({
+        scope: branch === "all" ? "সব শাখা" : bname(branch) || "আমার শাখা",
+        todaySales: data.todaySales,
+        partnerDue: data.pendingFinanceAmount,
+        kistiOverdue: data.overdue,
+      }),
+    );
+    // bname reads the branches list; branch+data are the real inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, branch]);
 
   const stats: {
     label: string;

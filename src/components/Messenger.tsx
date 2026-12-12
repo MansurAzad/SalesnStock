@@ -147,6 +147,11 @@ export function Messenger() {
   useEffect(() => {
     const pending = pendingOpen.current;
     if (!pending) return;
+    // PWA shortcut "মেসেজ" (/?chat=list) only opens the list.
+    if (pending.conversationId === "list") {
+      pendingOpen.current = null;
+      return;
+    }
     if (!isOpenChatFresh(pending)) {
       pendingOpen.current = null;
       return;
