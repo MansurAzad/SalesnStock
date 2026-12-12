@@ -103,7 +103,18 @@ self.addEventListener("notificationclick", (event) => {
   const reply = event.action === "reply";
   const callAction =
     event.action === "answer" ? "answer" : event.action === "decline" ? "decline" : "open";
-  const base = new URL(data.url || "/", self.location.origin);
+  // Origin validation (M8): the payload URL is never trusted to
+  // leave this origin — a crafted push must not turn a notification
+  // tap into an open-redirect to a look-alike site. Anything
+  // off-origin (or unparseable) falls back to the app root, keeping
+  // only the chat/call params added below.
+  let base;
+  try {
+    base = new URL(data.url || "/", self.location.origin);
+    if (base.origin !== self.location.origin) base = new URL("/", self.location.origin);
+  } catch (e) {
+    base = new URL("/", self.location.origin);
+  }
   if (isCall) {
     if (!base.searchParams.get("call")) base.searchParams.set("call", data.callId);
     if (callAction !== "open") base.searchParams.set("callAction", callAction);

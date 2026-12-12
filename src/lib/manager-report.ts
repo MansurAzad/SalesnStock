@@ -109,7 +109,43 @@ export type DailySummaryInput = {
   duesTotal: number;
   /** How many customers owe us (kisti dues). */
   customersOwing: number;
+  /** C-M1: the partner share of duesTotal, so line 2 never attributes
+   * partner money to customers. Omitted = all customer dues (legacy). */
+  partnerDueTotal?: number;
 };
+
+/** C-M1: line 2 with correct attribution — customer dues and partner
+ * dues are named separately; neither is blamed on the other. */
+function duesLine(
+  duesTotal: number,
+  customersOwing: number,
+  partnerDueTotal: number | undefined,
+  lang: ReportLang,
+): string {
+  if (duesTotal <= 0) {
+    return lang === "bn"
+      ? "কোনো বাকি নেই — সব টাকা পাওয়া গেছে।"
+      : "Nothing is due — all money received.";
+  }
+  const dues = formatReportTaka(duesTotal, lang);
+  const partner = Math.min(Math.max(partnerDueTotal ?? 0, 0), duesTotal);
+  const customerDue = duesTotal - partner;
+  if (partnerDueTotal === undefined || partner <= 0) {
+    const customers = formatReportCount(customersOwing, lang);
+    return lang === "bn"
+      ? `বাকি আছে ${dues} — ${customers} জন কাস্টমারের কাছে।`
+      : `${dues} still due — from ${customers} customer${customersOwing === 1 ? "" : "s"}.`;
+  }
+  if (customerDue <= 0) {
+    return lang === "bn"
+      ? `বাকি আছে ${dues} — পার্টনার কোম্পানির কাছে।`
+      : `${dues} still due — from the partner company.`;
+  }
+  const customers = formatReportCount(customersOwing, lang);
+  return lang === "bn"
+    ? `বাকি আছে ${dues} — ${customers} জন কাস্টমারের কাছে ${formatReportTaka(customerDue, lang)}, পার্টনার কোম্পানির কাছে ${formatReportTaka(partner, lang)}।`
+    : `${dues} still due — ${formatReportTaka(customerDue, lang)} from ${customers} customer${customersOwing === 1 ? "" : "s"}, ${formatReportTaka(partner, lang)} from the partner company.`;
+}
 
 export type SummaryLines = {
   line1: string;
@@ -124,28 +160,24 @@ export type SummaryLines = {
 export function buildDailySummary(input: DailySummaryInput, lang: ReportLang): SummaryLines {
   const phones = formatReportCount(input.phones, lang);
   const cash = formatReportTaka(input.cashCollected, lang);
-  const dues = formatReportTaka(input.duesTotal, lang);
-  const customers = formatReportCount(input.customersOwing, lang);
   if (lang === "bn") {
     const line1 =
       input.phones === 0
         ? "আজ এখনো কোনো ফোন বিক্রি হয়নি।"
         : `আজ ${phones}টা ফোন বিক্রি হয়েছে, ${cash} পেয়েছি।`;
-    const line2 =
-      input.duesTotal > 0
-        ? `বাকি আছে ${dues} — ${customers} জন কাস্টমারের কাছে।`
-        : "কোনো বাকি নেই — সব টাকা পাওয়া গেছে।";
-    return { line1, line2 };
+    return {
+      line1,
+      line2: duesLine(input.duesTotal, input.customersOwing, input.partnerDueTotal, lang),
+    };
   }
   const line1 =
     input.phones === 0
       ? "No phone sold today yet."
       : `Today ${phones} phone${input.phones === 1 ? "" : "s"} sold, ${cash} received.`;
-  const line2 =
-    input.duesTotal > 0
-      ? `${dues} still due — from ${customers} customer${input.customersOwing === 1 ? "" : "s"}.`
-      : "Nothing is due — all money received.";
-  return { line1, line2 };
+  return {
+    line1,
+    line2: duesLine(input.duesTotal, input.customersOwing, input.partnerDueTotal, lang),
+  };
 }
 
 export type MonthlySummaryInput = {
@@ -154,32 +186,36 @@ export type MonthlySummaryInput = {
   cashCollected: number;
   duesTotal: number;
   customersOwing: number;
+  /** C-M1: partner share of duesTotal (see DailySummaryInput). */
+  partnerDueTotal?: number;
+  /** C-M1: label of the month being viewed (e.g. "Dec 2026"), so a
+   * past month never reads as "this month". */
+  monthLabel?: string;
 };
 
 /** The monthly 2-line summary, from the real figures. */
 export function buildMonthlySummary(input: MonthlySummaryInput, lang: ReportLang): SummaryLines {
   const phones = formatReportCount(input.phones, lang);
   const cash = formatReportTaka(input.cashCollected, lang);
-  const dues = formatReportTaka(input.duesTotal, lang);
-  const customers = formatReportCount(input.customersOwing, lang);
+  const label = input.monthLabel?.trim();
   if (lang === "bn") {
+    const when = label ? `${label}-এ` : "এই মাসে";
     const line1 =
       input.phones === 0
-        ? "এই মাসে এখনো কোনো ফোন বিক্রি হয়নি।"
-        : `এই মাসে ${phones}টা ফোন বিক্রি হয়েছে, ${cash} পেয়েছি।`;
-    const line2 =
-      input.duesTotal > 0
-        ? `বাকি আছে ${dues} — ${customers} জন কাস্টমারের কাছে।`
-        : "কোনো বাকি নেই — সব টাকা পাওয়া গেছে।";
-    return { line1, line2 };
+        ? `${when} ${label ? "" : "এখনো "}কোনো ফোন বিক্রি হয়নি।`
+        : `${when} ${phones}টা ফোন বিক্রি হয়েছে, ${cash} পেয়েছি।`;
+    return {
+      line1,
+      line2: duesLine(input.duesTotal, input.customersOwing, input.partnerDueTotal, lang),
+    };
   }
+  const when = label ? `In ${label}` : "This month";
   const line1 =
     input.phones === 0
-      ? "No phone sold this month yet."
-      : `This month ${phones} phone${input.phones === 1 ? "" : "s"} sold, ${cash} received.`;
-  const line2 =
-    input.duesTotal > 0
-      ? `${dues} still due — from ${customers} customer${input.customersOwing === 1 ? "" : "s"}.`
-      : "Nothing is due — all money received.";
-  return { line1, line2 };
+      ? `${when} no phone sold${label ? "" : " yet"}.`
+      : `${when} ${phones} phone${input.phones === 1 ? "" : "s"} sold, ${cash} received.`;
+  return {
+    line1,
+    line2: duesLine(input.duesTotal, input.customersOwing, input.partnerDueTotal, lang),
+  };
 }

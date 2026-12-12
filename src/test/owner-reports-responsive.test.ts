@@ -31,14 +31,17 @@ describe("owner reports responsive layout", () => {
   });
 
   it("scoped CSS guards horizontal overflow and register-card fit", () => {
-    expect(css).toContain(".owner-reports { overflow-x: clip; }");
+    expect(css).toMatch(/\.owner-reports \{\s*overflow-x: clip;/);
     expect(css).toContain(".owner-reports .card-table tbody tr");
     expect(css).toContain("margin: 0.5rem 0;");
     expect(css).toContain("overflow-wrap: anywhere;");
   });
 
   it("print rules stay intact", () => {
-    expect(css).toContain("@page { size: A4 landscape; margin: 10mm; }");
-    expect(css).toContain(".owner-reports .owner-summary-value { font-size: 18px !important; }");
+    // C-M6: landscape is scoped to register/report pages (named page),
+    // not forced on every printed page.
+    expect(css).toContain("@page register-landscape");
+    expect(css).toMatch(/\.owner-reports,\s*\.reports-print \{\s*page: register-landscape;/);
+    expect(css).toMatch(/\.owner-reports \.owner-summary-value \{\s*font-size: 18px !important;/);
   });
 });

@@ -111,11 +111,18 @@ export type RawFinanceCaseRow = {
   created_at: string;
   branch_id: string;
   partner_id: string;
+  /** C-M5: the sale this case finances — the per-sale cap key. */
+  sale_id?: string | null;
   customer_name: string;
   customer_phone: string | null;
   amount: number | string;
   status: string;
-  sales?: { invoice_no?: string | null } | null;
+  sales?: {
+    invoice_no?: string | null;
+    total?: number | string | null;
+    paid?: number | string | null;
+    status?: string | null;
+  } | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -194,7 +201,14 @@ export type PartnerReceivableRow = {
   status: string;
 };
 
-export type PartnerGroup = { partner: string; rows: PartnerReceivableRow[]; subtotal: number };
+export type PartnerGroup = {
+  /** C-M5: grouped by partner id — two partners sharing a display
+   * name stay separate groups. */
+  partnerId: string;
+  partner: string;
+  rows: PartnerReceivableRow[];
+  subtotal: number;
+};
 
 export type OwnerReports = {
   sales: SalesRegisterRow[];
@@ -407,8 +421,12 @@ export function shapeCustomerDues(
   // One row per customer even when the RPC returns one per branch
   // (all-branches view calls it per branch and merges here).
   const byCustomer = new Map<string, CustomerDueReportRow>();
+  const branchesByCustomer = new Map<string, Set<string>>();
   for (const r of rows) {
     if (num(r.due_amount) <= 0) continue;
+    const branchSet = branchesByCustomer.get(r.customer_id) ?? new Set<string>();
+    branchSet.add(branchName(r.branch_id));
+    branchesByCustomer.set(r.customer_id, branchSet);
     const existing = byCustomer.get(r.customer_id);
     if (existing) {
       existing.dueCount += num(r.due_count);
@@ -433,6 +451,12 @@ export function shapeCustomerDues(
       });
     }
   }
+  // C-M5: a customer owing at several branches is labelled with all
+  // of them, not just whichever branch row came first.
+  for (const row of byCustomer.values()) {
+    const names = [...(branchesByCustomer.get(row.customerId) ?? [])];
+    if (names.length > 1) row.branch = `Multiple branches: ${names.join(", ")}`;
+  }
   const shaped = [...byCustomer.values()].sort((a, b) => b.due - a.due);
   return {
     rows: shaped,
@@ -446,30 +470,97 @@ export function shapePartnerReceivables(
   partnerName: (id: string) => string,
   branchName: (id: string) => string,
 ): { groups: PartnerGroup[]; total: number } {
+  // C-M5: cap the receivable per sale at total − paid. A case amount
+  // can exceed what the sale still owes (edited down payment, partial
+  // settlement recorded elsewhere); several cases on one sale share
+  // the same cap, consumed in row order. A returned sale owes
+  // nothing. Rows without sale figures keep their amount (legacy
+  // fixtures / selects that do not join sales).
+  const capLeftBySale = new Map<string, number>();
+  const cappedAmount = (r: RawFinanceCaseRow): number => {
+    const amount = Math.max(num(r.amount), 0);
+    if (!r.sale_id || r.sales?.total === undefined || r.sales?.total === null) return amount;
+    if (!capLeftBySale.has(r.sale_id)) {
+      const cap =
+        r.sales.status === "returned" ? 0 : Math.max(num(r.sales.total) - num(r.sales.paid), 0);
+      capLeftBySale.set(r.sale_id, cap);
+    }
+    const left = capLeftBySale.get(r.sale_id) ?? 0;
+    const capped = Math.min(amount, left);
+    capLeftBySale.set(r.sale_id, left - capped);
+    return capped;
+  };
   const byPartner = new Map<string, PartnerReceivableRow[]>();
   for (const r of rows) {
-    const partner = partnerName(r.partner_id);
     const row: PartnerReceivableRow = {
       id: r.id,
       date: dhakaParts(r.created_at).date,
       branch: branchName(r.branch_id),
-      partner,
+      partner: partnerName(r.partner_id),
       customer: r.customer_name,
       phone: r.customer_phone ?? "",
       invoice: r.sales?.invoice_no ?? "",
-      amount: num(r.amount),
+      amount: cappedAmount(r),
       status: r.status,
     };
-    byPartner.set(partner, [...(byPartner.get(partner) ?? []), row]);
+    byPartner.set(r.partner_id, [...(byPartner.get(r.partner_id) ?? []), row]);
   }
   const groups = [...byPartner.entries()]
-    .map(([partner, groupRows]) => ({
-      partner,
+    .map(([partnerId, groupRows]) => ({
+      partnerId,
+      partner: partnerName(partnerId),
       rows: groupRows.sort((a, b) => a.date.localeCompare(b.date)),
       subtotal: groupRows.reduce((a, r) => a + r.amount, 0),
     }))
     .sort((a, b) => b.subtotal - a.subtotal);
   return { groups, total: groups.reduce((a, g) => a + g.subtotal, 0) };
+}
+
+/**
+ * C-M2: partner receivable from pending finance_cases linked to the
+ * given (active, period) sales — capped per sale at total − paid.
+ * Σ(total−paid) over all sales is NOT this figure: it mixes in
+ * customer kisti balances and cases the partner already settled.
+ */
+export function partnerReceivableFromCases(
+  sales: readonly { id: string; total: number | string; paid: number | string }[],
+  cases: readonly {
+    sale_id: string | null;
+    amount: number | string;
+    status: string;
+  }[],
+): number {
+  const capLeft = new Map<string, number>();
+  for (const sale of sales) {
+    capLeft.set(sale.id, Math.max(Number(sale.total) - Number(sale.paid), 0));
+  }
+  let total = 0;
+  for (const c of cases) {
+    if (c.status !== "pending" || !c.sale_id) continue;
+    const left = capLeft.get(c.sale_id);
+    if (left === undefined) continue;
+    const take = Math.min(Math.max(Number(c.amount), 0), left);
+    capLeft.set(c.sale_id, left - take);
+    total += take;
+  }
+  return total;
+}
+
+/**
+ * C-M2: allocate an invoice-level discount across its items in
+ * proportion to item price, so per-item profit sums to the invoice
+ * profit (revenue − cost) instead of overstating it by the discount.
+ */
+export function allocateDiscount(itemPrices: readonly number[], discount: number): number[] {
+  const total = itemPrices.reduce((a, p) => a + Math.max(p, 0), 0);
+  if (total <= 0 || discount <= 0) return itemPrices.map(() => 0);
+  let allocated = 0;
+  return itemPrices.map((price, i) => {
+    if (i === itemPrices.length - 1) return discount - allocated;
+    const share = (discount * Math.max(price, 0)) / total;
+    allocated += share;
+    return share;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -504,7 +595,7 @@ export async function fetchOwnerReports(
   const casesQuery = supabase
     .from("finance_cases")
     .select(
-      "id,created_at,branch_id,partner_id,customer_name,customer_phone,amount,status,sales(invoice_no)",
+      "id,created_at,branch_id,partner_id,sale_id,customer_name,customer_phone,amount,status,sales(invoice_no,total,paid,status)",
     )
     .eq("status", "pending")
     .order("created_at", { ascending: true });

@@ -78,6 +78,10 @@ export class CallEngine {
   private closed = false;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private restartAttempts = 0;
+  private joinPromise: Promise<void> | null = null;
+  private preparePromise: Promise<void> | null = null;
+  private offerPromise: Promise<void> | null = null;
+  private terminalFailureSent = false;
 
   constructor(
     private opts: {
@@ -90,8 +94,17 @@ export class CallEngine {
     },
   ) {}
 
-  /** Join the signaling channel (idempotent). */
+  /** Join the signaling channel (idempotent, in-flight safe). */
   async joinSignaling(): Promise<void> {
+    if (this.channel || this.closed) return;
+    if (this.joinPromise) return this.joinPromise;
+    this.joinPromise = this.joinSignalingOnce().finally(() => {
+      this.joinPromise = null;
+    });
+    return this.joinPromise;
+  }
+
+  private async joinSignalingOnce(): Promise<void> {
     if (this.channel || this.closed) return;
     const name = callChannelName(this.opts.callId);
     try {
@@ -124,9 +137,23 @@ export class CallEngine {
       const channel = supabase.channel(name, {
         config: { private: isPrivate, broadcast: { self: false, ack: false } },
       });
+      let settled = false;
+      // H5: AWAIT removeChannel before rejecting. supabase.channel()
+      // returns the EXISTING channel for a name that is still
+      // registered, so retrying while removal is in flight reuses a
+      // half-dead channel and .on() after subscribe throws — the
+      // retry then never actually retries.
+      const fail = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        void supabase
+          .removeChannel(channel)
+          .catch(() => {})
+          .then(() => reject(error));
+      };
       const timer = setTimeout(() => {
-        void supabase.removeChannel(channel);
-        reject(new Error("signaling join timed out"));
+        fail(new Error("signaling join timed out"));
       }, 8_000);
       channel.on("broadcast", { event: "signal" }, ({ payload }) => {
         const msg = parseSignalMessage(payload, {
@@ -137,12 +164,16 @@ export class CallEngine {
       });
       channel.subscribe((status, err) => {
         if (status === "SUBSCRIBED") {
+          if (settled) {
+            // Timed out first: do not leak a live channel.
+            void supabase.removeChannel(channel).catch(() => {});
+            return;
+          }
+          settled = true;
           clearTimeout(timer);
           resolve(channel);
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          clearTimeout(timer);
-          void supabase.removeChannel(channel);
-          reject(err instanceof Error ? err : new Error(`signaling ${status}`));
+          fail(err instanceof Error ? err : new Error(`signaling ${status}`));
         }
       });
     });
@@ -160,6 +191,17 @@ export class CallEngine {
 
   /** Open the mic and build the peer connection (idempotent). */
   async prepareMedia(): Promise<void> {
+    if (this.pc || this.closed) return;
+    // In-flight guard (M5): pc is only set after the mic opens, so
+    // two concurrent calls would open two mic streams and leak one.
+    if (this.preparePromise) return this.preparePromise;
+    this.preparePromise = this.prepareMediaOnce().finally(() => {
+      this.preparePromise = null;
+    });
+    return this.preparePromise;
+  }
+
+  private async prepareMediaOnce(): Promise<void> {
     if (this.pc || this.closed) return;
     this.localStream = await openMicrophone();
     if (this.closed) {
@@ -192,6 +234,7 @@ export class CallEngine {
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "connected") {
         this.restartAttempts = 0;
+        this.terminalFailureSent = false;
         this.opts.events.onConnectionState("connected");
       } else if (pc.connectionState === "failed") {
         this.scheduleRestart();
@@ -209,6 +252,7 @@ export class CallEngine {
     if (this.closed) return;
     if (state === "connected" || state === "completed") {
       this.restartAttempts = 0;
+      this.terminalFailureSent = false;
       this.opts.events.onConnectionState("connected");
     } else if (state === "disconnected") {
       this.opts.events.onConnectionState("reconnecting");
@@ -225,7 +269,13 @@ export class CallEngine {
   private scheduleRestart(immediate = false): void {
     if (this.closed || this.restartTimer) return;
     if (this.restartAttempts >= 3) {
-      this.opts.events.onConnectionState("failed");
+      // Terminal (M6): restarts are exhausted. Report "failed" once;
+      // the provider ends the call instead of leaving a dead
+      // in-call screen up forever.
+      if (!this.terminalFailureSent) {
+        this.terminalFailureSent = true;
+        this.opts.events.onConnectionState("failed");
+      }
       return;
     }
     this.restartTimer = setTimeout(
@@ -247,6 +297,14 @@ export class CallEngine {
 
   /** Caller: create + send the offer (after the callee accepted). */
   async sendOffer(iceRestart = false): Promise<void> {
+    if (this.offerPromise) return this.offerPromise;
+    this.offerPromise = this.sendOfferOnce(iceRestart).finally(() => {
+      this.offerPromise = null;
+    });
+    return this.offerPromise;
+  }
+
+  private async sendOfferOnce(iceRestart = false): Promise<void> {
     await this.prepareMedia();
     if (!this.pc || this.closed) return;
     const offer = await this.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);

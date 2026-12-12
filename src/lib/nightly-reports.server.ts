@@ -122,7 +122,7 @@ async function fetchBranchReport(
       admin
         .from("finance_cases")
         .select(
-          "id,created_at,branch_id,partner_id,customer_name,customer_phone,amount,status,sales(invoice_no)",
+          "id,created_at,branch_id,partner_id,sale_id,customer_name,customer_phone,amount,status,sales(invoice_no,total,paid,status)",
         )
         .eq("branch_id", branch.id)
         .eq("status", "pending")
@@ -306,7 +306,9 @@ export async function runNightlyReports(admin: Admin, date: string): Promise<Nig
   // Combined only from branches that loaded; if none did, say so.
   try {
     if (reports.length === 0) throw new Error("no branch reports could be built");
-    const combined = combineBranchReports(date, reports);
+    const loadedIds = new Set(reports.map((r) => r.branchId));
+    const missing = (branches ?? []).filter((b) => !loadedIds.has(b.id)).map((b) => b.name);
+    const combined = combineBranchReports(date, reports, missing);
     for (const file of await combinedFiles(combined)) {
       await storeFile(admin, { date, branchId: null, ...file });
       result.combinedFiles += 1;
@@ -399,7 +401,7 @@ async function fetchBranchMonthlyReport(
         admin
           .from("finance_cases")
           .select(
-            "id,created_at,branch_id,partner_id,customer_name,customer_phone,amount,status,sales(invoice_no)",
+            "id,created_at,branch_id,partner_id,sale_id,customer_name,customer_phone,amount,status,sales(invoice_no,total,paid,status)",
           )
           .eq("branch_id", branch.id)
           .eq("status", "pending")
@@ -519,7 +521,9 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
 
   try {
     if (reports.length === 0) throw new Error("no branch monthly reports could be built");
-    const combined = combineMonthlyReports(month, reports);
+    const loadedIds = new Set(reports.map((r) => r.branchId));
+    const missing = (branches ?? []).filter((b) => !loadedIds.has(b.id)).map((b) => b.name);
+    const combined = combineMonthlyReports(month, reports, missing);
     await storeFile(admin, {
       date: to,
       branchId: null,

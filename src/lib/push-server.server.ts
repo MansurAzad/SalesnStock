@@ -187,3 +187,66 @@ export async function unreadCountFor(admin: SupabaseClient, userId: string): Pro
   }
   return total;
 }
+
+// ------------------------------------------------- dedupe + rate (M4)
+// In-memory, per server instance: a double-tap / client retry /
+// duplicate notify for the same message or call must not buzz the
+// recipient twice. Across instances a duplicate can still slip
+// through once — the notification tag collapses it on the phone —
+// but the common same-instance retry is stopped here. Bounded so a
+// long-lived instance cannot grow the maps without limit.
+const DEDUPE_MAX_ENTRIES = 5_000;
+const dedupeUntil = new Map<string, number>();
+const rateHits = new Map<string, number[]>();
+
+function pruneDedupe(nowMs: number): void {
+  if (dedupeUntil.size <= DEDUPE_MAX_ENTRIES) return;
+  for (const [key, until] of dedupeUntil) {
+    if (until <= nowMs) dedupeUntil.delete(key);
+  }
+  while (dedupeUntil.size > DEDUPE_MAX_ENTRIES) {
+    const oldest = dedupeUntil.keys().next().value;
+    if (oldest === undefined) break;
+    dedupeUntil.delete(oldest);
+  }
+}
+
+/**
+ * Claim `key` for `windowMs`. True = first claim, send it;
+ * false = already claimed inside the window, skip as duplicate.
+ */
+export function claimPushSend(key: string, windowMs: number, nowMs: number = Date.now()): boolean {
+  const until = dedupeUntil.get(key);
+  if (until !== undefined && until > nowMs) return false;
+  dedupeUntil.set(key, nowMs + windowMs);
+  pruneDedupe(nowMs);
+  return true;
+}
+
+/** Sliding-window rate check: true when this hit is allowed. */
+export function checkPushRate(
+  key: string,
+  limit: number,
+  windowMs: number,
+  nowMs: number = Date.now(),
+): boolean {
+  const hits = (rateHits.get(key) ?? []).filter((at) => nowMs - at < windowMs);
+  if (hits.length >= limit) {
+    rateHits.set(key, hits);
+    return false;
+  }
+  hits.push(nowMs);
+  rateHits.set(key, hits);
+  if (rateHits.size > DEDUPE_MAX_ENTRIES) {
+    for (const [k, v] of rateHits) {
+      if (v.every((at) => nowMs - at >= windowMs)) rateHits.delete(k);
+    }
+  }
+  return true;
+}
+
+/** Test hook: forget all dedupe/rate state. */
+export function resetPushDedupeForTests(): void {
+  dedupeUntil.clear();
+  rateHits.clear();
+}

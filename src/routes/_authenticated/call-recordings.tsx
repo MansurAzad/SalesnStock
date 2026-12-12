@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Download, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useMe } from "@/lib/erp";
@@ -57,6 +57,10 @@ function CallRecordingsPage() {
   const [hasMore, setHasMore] = useState(false);
   const [audioUrls, setAudioUrls] = useState<Map<string, string>>(new Map());
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Signed URLs live an hour; a page left open past that (or a
+  // revoked URL) must refresh on playback error, once per item,
+  // instead of showing a dead player.
+  const urlRefreshTriedRef = useRef<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -104,7 +108,9 @@ function CallRecordingsPage() {
   const download = async (item: CallRecordingListItem) => {
     setBusyId(item.id);
     try {
-      const url = audioUrls.get(item.id) ?? (await getRecordingSignedUrl(item.storagePath));
+      // Always a fresh signed URL: the cached playback URL may
+      // already be expired.
+      const url = await getRecordingSignedUrl(item.storagePath);
       const a = document.createElement("a");
       a.href = url;
       a.download = item.storagePath.split("/").pop() ?? "call-recording";
@@ -203,11 +209,23 @@ function CallRecordingsPage() {
                     </p>
                     {audioUrl ? (
                       <audio
+                        key={audioUrl}
                         controls
                         autoPlay
                         src={audioUrl}
                         className="w-full"
                         aria-label={`${item.callerName} → ${item.calleeName}`}
+                        onError={() => {
+                          if (urlRefreshTriedRef.current.has(item.id)) return;
+                          urlRefreshTriedRef.current.add(item.id);
+                          void getRecordingSignedUrl(item.storagePath)
+                            .then((fresh) =>
+                              setAudioUrls((current) => new Map(current).set(item.id, fresh)),
+                            )
+                            .catch(() => {
+                              toast.error(t("Could not play this recording"));
+                            });
+                        }}
                       />
                     ) : (
                       <Button

@@ -460,7 +460,7 @@ export function MonthlyDeck({
                     />
                     <Row label="Cost of goods sold" value={`−${taka(data.sales.cogs)}`} />
                     <Row label="Gross profit" value={taka(data.sales.total - data.sales.cogs)} />
-                    <Row label="Expenses" value={`−${taka(data.cashFlow.expenses)}`} />
+                    <Row label="Expenses" value={`−${taka(data.cashFlow.profitExpenses)}`} />
                     <Row
                       label="Net profit"
                       value={taka(data.profit.provisional)}

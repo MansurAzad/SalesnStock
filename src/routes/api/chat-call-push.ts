@@ -2,7 +2,13 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/config";
 import { buildCallPushPayload } from "@/lib/push-content";
-import { adminClient, sendToSubscriptions, vapidFromEnv } from "@/lib/push-server.server";
+import {
+  adminClient,
+  checkPushRate,
+  claimPushSend,
+  sendToSubscriptions,
+  vapidFromEnv,
+} from "@/lib/push-server.server";
 
 /**
  * POST /api/chat-call-push { callId }
@@ -77,6 +83,11 @@ export const Route = createFileRoute("/api/chat-call-push")({
         if (Date.now() - new Date(call.started_at as string).getTime() > FRESH_MS) {
           return Response.json({ ok: true, sent: 0, skipped: "stale call" });
         }
+        // Rate (M4): a caller cannot spam ring pushes. (Dedupe is
+        // claimed just before send, after subscription checks.)
+        if (!checkPushRate(`call-caller:${u.user.id}`, 10, 60 * 1000)) {
+          return Response.json({ ok: true, sent: 0, skipped: "rate limited" });
+        }
 
         const [{ data: subscriptions, error: subsError }, { data: callerProfile }] =
           await Promise.all([
@@ -84,7 +95,7 @@ export const Route = createFileRoute("/api/chat-call-push")({
               .from("push_subscriptions")
               .select("user_id, endpoint, p256dh, auth")
               .eq("user_id", call.callee_id),
-            admin.from("profiles").select("full_name, email").eq("id", u.user.id).maybeSingle(),
+            admin.from("profiles").select("full_name").eq("id", u.user.id).maybeSingle(),
           ]);
         if (subsError) {
           console.error("[chat-call-push] subscriptions lookup failed:", subsError.message);
@@ -98,10 +109,8 @@ export const Route = createFileRoute("/api/chat-call-push")({
           return Response.json({ ok: true, sent: 0, skipped: "no subscriptions" });
         }
 
-        const callerName =
-          (callerProfile?.full_name as string | null) ||
-          (callerProfile?.email as string | null) ||
-          "অডিও কল";
+        // No email fallback in the push title (lock-screen privacy).
+        const callerName = (callerProfile?.full_name as string | null) || "অডিও কল";
         const payload = JSON.stringify(
           buildCallPushPayload({
             callId: call.id as string,
@@ -109,6 +118,9 @@ export const Route = createFileRoute("/api/chat-call-push")({
             callerName,
           }),
         );
+        if (!claimPushSend(`call:${callId}`, 60 * 1000)) {
+          return Response.json({ ok: true, sent: 0, skipped: "duplicate" });
+        }
         const result = await sendToSubscriptions(admin, subs, () => payload, vapid, {
           ttlSeconds: CALL_PUSH_TTL_SECONDS,
           urgency: "high",

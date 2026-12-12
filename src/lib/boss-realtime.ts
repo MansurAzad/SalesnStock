@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { REALTIME_MONEY_EVENTS, REALTIME_MONEY_TABLES } from "./realtime-money";
 
@@ -21,16 +21,26 @@ import { REALTIME_MONEY_EVENTS, REALTIME_MONEY_TABLES } from "./realtime-money";
 
 export const BOSS_REALTIME_CHANNEL = "erp-boss-money";
 
+/** C-M8: a burst of money events (one sale writes many rows) must
+ * coalesce into ONE refresh, 1s after the last event. */
+export const BOSS_REALTIME_DEBOUNCE_MS = 1000;
+
 export function useBossRealtime(enabled: boolean): number {
   const [refreshToken, setRefreshToken] = useState(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!enabled) return;
+    const bump = () => {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        setRefreshToken((n) => n + 1);
+      }, BOSS_REALTIME_DEBOUNCE_MS);
+    };
     const channel = supabase.channel(BOSS_REALTIME_CHANNEL);
     for (const table of REALTIME_MONEY_TABLES) {
       for (const event of REALTIME_MONEY_EVENTS) {
-        channel.on("postgres_changes", { event, schema: "public", table }, () => {
-          setRefreshToken((n) => n + 1);
-        });
+        channel.on("postgres_changes", { event, schema: "public", table }, bump);
       }
     }
     channel.subscribe((status, err) => {
@@ -39,6 +49,8 @@ export function useBossRealtime(enabled: boolean): number {
       }
     });
     return () => {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
       void supabase.removeChannel(channel);
     };
   }, [enabled]);

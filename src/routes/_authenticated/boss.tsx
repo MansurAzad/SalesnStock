@@ -23,6 +23,8 @@ import { BOSS_CARD_BORDER } from "@/components/boss/deck-shared";
 import { buildExportSheets, fetchOwnerReports, type OwnerReports } from "@/lib/owner-reports";
 import { downloadXlsx } from "@/lib/xlsx";
 import { NightlyReportsAdminSection } from "@/components/NightlyReportsSection";
+import { reportRangeError } from "@/lib/nightly-reports";
+import { cleanupPushOnSignOut } from "@/lib/push";
 
 export const Route = createFileRoute("/_authenticated/boss")({
   head: () => ({ meta: [{ title: "Owner reports — Dealer ERP" }] }),
@@ -67,6 +69,16 @@ function BossDashboard() {
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [data, setData] = useState<OwnerReports | null>(null);
+  // C-H5: the selection the loaded data actually belongs to. Export
+  // is disabled while a load is in flight or the controls no longer
+  // match it, so a print/Excel can never carry stale figures under a
+  // new branch/date heading.
+  const [loadedSelection, setLoadedSelection] = useState<{
+    branchId: string;
+    from: string;
+    to: string;
+  } | null>(null);
+  const [fetching, setFetching] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const loadSeq = useRef(0);
@@ -95,22 +107,28 @@ function BossDashboard() {
     };
   }, [allowed]);
 
-  const rangeValid = !!from && !!to && from <= to;
+  const rangeError = reportRangeError(from, to, today);
+  const rangeValid = rangeError === null;
 
   const load = useCallback(
     async (silent = false) => {
       if (!branchId || branches.length === 0 || !rangeValid) return;
       const seq = ++loadSeq.current;
       if (!silent) setLoading(true);
+      setFetching(true);
       setError(null);
       try {
         const reports = await fetchOwnerReports({ branchId, from, to }, branches);
-        if (loadSeq.current === seq) setData(reports);
+        if (loadSeq.current === seq) {
+          setData(reports);
+          setLoadedSelection({ branchId, from, to });
+        }
       } catch (e) {
         if (loadSeq.current === seq) {
           setError(e instanceof Error ? e.message : "Could not load the owner reports.");
         }
       } finally {
+        if (loadSeq.current === seq) setFetching(false);
         if (!silent && loadSeq.current === seq) setLoading(false);
       }
     },
@@ -130,6 +148,7 @@ function BossDashboard() {
   );
 
   const signOut = async () => {
+    await cleanupPushOnSignOut();
     await qc.cancelQueries();
     qc.clear();
     try {
@@ -141,8 +160,15 @@ function BossDashboard() {
     navigate({ to: "/auth", replace: true });
   };
 
+  const selectionMatches =
+    loadedSelection !== null &&
+    loadedSelection.branchId === branchId &&
+    loadedSelection.from === from &&
+    loadedSelection.to === to;
+  const exportDisabled = !data || loading || fetching || !selectionMatches || !rangeValid;
+
   const exportExcel = () => {
-    if (!data) return;
+    if (!data || exportDisabled) return;
     const sheets = buildExportSheets(data, { branchLabel, from, to, today });
     const safeBranch = branchLabel.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
     downloadXlsx(sheets, `owner-reports_${safeBranch}_${from}_to_${to}.xlsx`);
@@ -278,7 +304,7 @@ function BossDashboard() {
             <input
               type="date"
               value={from}
-              max={to || undefined}
+              max={today}
               onChange={(e) => setFrom(e.target.value)}
               className="h-11 w-full min-w-0 rounded-md border bg-background px-2 text-base font-semibold text-foreground sm:px-3"
               aria-label={t("From date")}
@@ -290,6 +316,7 @@ function BossDashboard() {
               type="date"
               value={to}
               min={from || undefined}
+              max={today}
               onChange={(e) => setTo(e.target.value)}
               className="h-11 w-full min-w-0 rounded-md border bg-background px-2 text-base font-semibold text-foreground sm:px-3"
               aria-label={t("To date")}
@@ -320,7 +347,7 @@ function BossDashboard() {
           <Button
             className="h-11 flex-1 sm:flex-none"
             onClick={() => window.print()}
-            disabled={!data}
+            disabled={exportDisabled}
           >
             <Printer className="mr-2 h-4 w-4" /> {t("Print / PDF")}
           </Button>
@@ -328,7 +355,7 @@ function BossDashboard() {
             variant="outline"
             className="h-11 flex-1 sm:flex-none"
             onClick={exportExcel}
-            disabled={!data}
+            disabled={exportDisabled}
           >
             <FileSpreadsheet className="mr-2 h-4 w-4" /> {t("Excel download")}
           </Button>
@@ -341,10 +368,8 @@ function BossDashboard() {
             <RefreshCw className="mr-2 h-4 w-4" /> {t("Refresh")}
           </Button>
         </div>
-        {!rangeValid && (
-          <p className="mt-2 text-sm font-semibold text-destructive">
-            {t("The From date cannot be after the To date.")}
-          </p>
+        {rangeError && (
+          <p className="mt-2 text-sm font-semibold text-destructive">{t(rangeError)}</p>
         )}
       </div>
 
@@ -425,7 +450,7 @@ function BossDashboard() {
               ])}
             />
             {data.partnerGroups.map((g) => (
-              <div key={g.partner} className="mt-5">
+              <div key={g.partnerId} className="mt-5">
                 <h3 className="mb-2 text-[15px] font-bold break-words sm:text-base">
                   {t("Partner receivable")}: {g.partner} — {taka(g.subtotal)}
                 </h3>

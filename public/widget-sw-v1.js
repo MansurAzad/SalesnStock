@@ -151,9 +151,23 @@
     event.waitUntil(renderByTag());
   });
 
-  // Fresh totals from the signed-in app page (src/lib/widget-data.ts).
+  // Fresh totals from the signed-in app page (src/lib/widget-data.ts),
+  // and sign-out clearing (H3): drop cached totals and re-render
+  // from the placeholder so the next account on this PC never sees
+  // the previous account's sales/dues on the Widgets Board.
   self.addEventListener("message", function (event) {
     var msg = event.data;
+    if (msg && msg.type === "widget-clear" && msg.tag === TAG) {
+      event.waitUntil(
+        caches
+          .delete(CACHE_NAME)
+          .catch(function () {
+            return undefined;
+          })
+          .then(renderByTag),
+      );
+      return;
+    }
     if (!msg || msg.type !== "widget-data" || msg.tag !== TAG || !msg.data) return;
     var body = JSON.stringify(msg.data);
     event.waitUntil(

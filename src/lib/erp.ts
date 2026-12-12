@@ -332,12 +332,25 @@ export function useMe() {
     queryKey: ["me"],
     queryFn: async (): Promise<Me | null> => {
       const { data: u, error } = await supabase.auth.getUser();
-      if (error || !u.user) return null;
+      // Only a genuinely missing session means "signed out". Any other
+      // failure (network, 5xx) must throw so react-query retries and the
+      // error is visible, instead of silently presenting a signed-in user
+      // as logged out / role-less.
+      if (error) {
+        if (error.name === "AuthSessionMissingError" || /auth session missing/i.test(error.message))
+          return null;
+        throw error;
+      }
+      if (!u.user) return null;
       const id = u.user.id;
-      const [{ data: p }, { data: r }] = await Promise.all([
+      const [{ data: p, error: profileError }, { data: r, error: rolesError }] = await Promise.all([
         supabase.from("profiles").select("*").eq("id", id).maybeSingle(),
         supabase.from("user_roles").select("role,extra_menus").eq("user_id", id),
       ]);
+      // A failed profile/roles read used to degrade to branch=null,
+      // roles=[] — the user looked locked out with no explanation.
+      if (profileError) throw profileError;
+      if (rolesError) throw rolesError;
       const roles = (r ?? []).map((x) => x.role as string);
       return {
         id,
@@ -352,7 +365,7 @@ export function useMe() {
       };
     },
     staleTime: 60_000,
-    retry: false,
+    retry: 2,
   });
 }
 
@@ -366,6 +379,8 @@ export function useBranches() {
           .select("*")
           .order("is_dealer_house", { ascending: false })
           .order("name"),
+        1000,
+        { tiebreaker: "id" },
       );
     },
   });
@@ -375,7 +390,13 @@ export function useProducts() {
   return useQuery({
     queryKey: ["products"],
     queryFn: async () => {
-      return fetchAllPages(supabase.from("products").select("*").order("brand").order("model"));
+      return fetchAllPages(
+        supabase.from("products").select("*").order("brand").order("model"),
+        1000,
+        {
+          tiebreaker: "id",
+        },
+      );
     },
   });
 }

@@ -9,6 +9,7 @@ import {
   callScreenFor,
   formatCallDuration,
   isRingExpired,
+  isStaleAcceptedCall,
   isTerminalCallStatus,
   otherPartyId,
   ringRemainingMs,
@@ -73,6 +74,11 @@ export function ChatCallProvider() {
   const [speakerSupported, setSpeakerSupported] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(false);
   const [starting, setStarting] = useState(false);
+  /** Accepted call adopted on resume: mic stays OFF until this tap (H4). */
+  const [needsResumeTap, setNeedsResumeTap] = useState<string | null>(null);
+  /** Actual recorder state for the banner (M6), not a static claim. */
+  const [recordingState, setRecordingState] = useState<"recording" | "not-recording" | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
 
   const activeRef = useRef<ActiveCall | null>(null);
   activeRef.current = active;
@@ -89,6 +95,13 @@ export function ChatCallProvider() {
   const recordingAttemptedForRef = useRef<string | null>(null);
   const connectionRef = useRef<CallConnectionState>("connecting");
   const mutedRef = useRef(false);
+  const startingRef = useRef(false);
+  const actionBusyRef = useRef(false);
+  const ensureEnginePromiseRef = useRef<{
+    callId: string;
+    promise: Promise<CallEngine | null>;
+  } | null>(null);
+  const terminalHandledForRef = useRef<string | null>(null);
 
   const screen = active && myId ? callScreenFor(active.call, myId) : null;
 
@@ -104,6 +117,7 @@ export function ChatCallProvider() {
     const current = recorderRef.current;
     if (!current || (callId && current.callId !== callId)) return;
     recorderRef.current = null;
+    setRecordingState(null);
     const meId = myIdRef.current;
     void current.recorder
       .stop()
@@ -144,11 +158,19 @@ export function ChatCallProvider() {
     const remote = engine.getRemoteStream();
     if (!local || remote.getAudioTracks().length === 0) return;
     recordingAttemptedForRef.current = callId;
-    const recorder = new CallRecorder(() => {
-      toast.info("কল অনেক লম্বা হওয়ায় রেকর্ডিং এখানেই থামানো হয়েছে, কল চলবে।");
-    });
-    if (recorder.start(local, remote, mutedRef.current)) {
+    const recorder = new CallRecorder(
+      () => {
+        toast.info("কল অনেক লম্বা হওয়ায় রেকর্ডিং এখানেই থামানো হয়েছে, কল চলবে।");
+      },
+      () => setRecordingState("not-recording"),
+    );
+    if (recorder.start(local, remote, mutedRef.current) && recorder.recording) {
       recorderRef.current = { callId, recorder };
+      setRecordingState("recording");
+    } else {
+      // Unsupported/failed on THIS phone: the banner must not claim
+      // recording that is not happening here (M6).
+      setRecordingState("not-recording");
     }
   }, []);
 
@@ -156,6 +178,8 @@ export function ChatCallProvider() {
     if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
     dismissTimerRef.current = setTimeout(() => {
       setActive(null);
+      setNeedsResumeTap(null);
+      setRecordingState(null);
       setError(null);
       setMuted(false);
       mutedRef.current = false;
@@ -168,6 +192,8 @@ export function ChatCallProvider() {
   const finishWith = useCallback(
     (call: ChatCall, otherName?: string, otherAvatarUrl?: string | null) => {
       closeEngine();
+      setNeedsResumeTap(null);
+      setRecordingState(null);
       setActive((current) => ({
         call,
         otherName: otherName ?? current?.otherName ?? "অডিও কল",
@@ -179,7 +205,48 @@ export function ChatCallProvider() {
     [closeEngine, dismissSoon],
   );
 
+  /**
+   * Terminal ICE failure (M6): restarts exhausted, media is dead.
+   * End the call (DB + screen) instead of leaving a zombie in-call
+   * screen with a live mic and no audio.
+   */
+  const handleTerminalFailure = useCallback(
+    (callId: string) => {
+      if (terminalHandledForRef.current === callId) return;
+      const current = activeRef.current;
+      if (!current || current.call.id !== callId) return;
+      if (isTerminalCallStatus(current.call.status)) return;
+      terminalHandledForRef.current = callId;
+      setError("সংযোগ বিচ্ছিন্ন হয়ে গেছে — নেটওয়ার্ক দেখে আবার কল করুন।");
+      void endChatCall(callId)
+        .then((fresh) => finishWith(fresh))
+        .catch(() => {
+          finishWith({ ...current.call, status: "ended", ended_at: new Date().toISOString() });
+        });
+    },
+    [finishWith],
+  );
+
   const ensureEngine = useCallback(
+    async (call: ChatCall): Promise<CallEngine | null> => {
+      // In-flight guard (M5): concurrent ensure for the same call
+      // shares one engine instead of leaking a second channel/mic.
+      const inFlight = ensureEnginePromiseRef.current;
+      if (inFlight && inFlight.callId === call.id) return inFlight.promise;
+      const promise = ensureEngineOnce(call).finally(() => {
+        if (ensureEnginePromiseRef.current?.promise === promise) {
+          ensureEnginePromiseRef.current = null;
+        }
+      });
+      ensureEnginePromiseRef.current = { callId: call.id, promise };
+      return promise;
+    },
+    // ensureEngineOnce is recreated each render; it reads refs only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const ensureEngineOnce = useCallback(
     async (call: ChatCall): Promise<CallEngine | null> => {
       const meId = myIdRef.current;
       if (!meId) return null;
@@ -212,6 +279,7 @@ export function ChatCallProvider() {
               connectionRef.current = state;
               setConnection(state);
               if (state === "connected") startRecordingIfReady(call.id);
+              if (state === "failed") handleTerminalFailure(call.id);
             }
           },
           onHangupSignal: () => {
@@ -231,7 +299,7 @@ export function ChatCallProvider() {
       });
       return engine;
     },
-    [closeEngine, finishWith, startRecordingIfReady],
+    [closeEngine, finishWith, handleTerminalFailure, startRecordingIfReady],
   );
 
   /**
@@ -241,9 +309,27 @@ export function ChatCallProvider() {
    * when resuming an accepted call).
    */
   const adoptCall = useCallback(
-    async (call: ChatCall, otherNameHint?: string, otherAvatarHint?: string | null) => {
+    async (
+      call: ChatCall,
+      otherNameHint?: string,
+      otherAvatarHint?: string | null,
+      opts?: { resume?: boolean },
+    ): Promise<boolean> => {
       const meId = myIdRef.current;
-      if (!meId) return;
+      if (!meId) return false;
+      // Busy guard (H4): never hijack a different live call already
+      // on screen (queued tap / app-open pickup racing a real call).
+      const current = activeRef.current;
+      if (current && current.call.id !== call.id && !isTerminalCallStatus(current.call.status)) {
+        return false;
+      }
+      // Stale accepted row (H4): a stuck 'accepted' from hours ago
+      // is closed out quietly, never resumed onto the screen.
+      if (opts?.resume && isStaleAcceptedCall(call)) {
+        await endChatCall(call.id).catch(() => null);
+        return false;
+      }
+      const resumeAccepted = opts?.resume === true && call.status === "accepted";
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
       setError(null);
       setMuted(false);
@@ -272,8 +358,17 @@ export function ChatCallProvider() {
           .catch(() => {});
       }
       const engine = await ensureEngine(call);
-      if (!engine) return;
+      if (!engine) return false;
       const iAmCaller = call.caller_id === meId;
+      if (resumeAccepted) {
+        // No mic without a tap on resume (H4): signaling is joined
+        // so hangup/peer state still arrives, but the microphone
+        // opens only from the explicit "return to call" tap — an
+        // app open/reload must never silently go live.
+        setNeedsResumeTap(call.id);
+        return true;
+      }
+      setNeedsResumeTap(null);
       if (call.status === "accepted" || (call.status === "ringing" && iAmCaller)) {
         try {
           await engine.prepareMedia();
@@ -284,7 +379,7 @@ export function ChatCallProvider() {
             const cancelled = await cancelChatCall(call.id).catch(() => null);
             if (cancelled) finishWith(cancelled, otherNameHint);
           }
-          return;
+          return false;
         }
         if (call.status === "accepted") {
           engine.announceReady();
@@ -294,9 +389,36 @@ export function ChatCallProvider() {
           }
         }
       }
+      return true;
     },
     [ensureEngine, finishWith],
   );
+
+  /** The explicit resume tap: only now may the mic open (H4). */
+  const resumeCall = useCallback(async () => {
+    const current = activeRef.current;
+    const meId = myIdRef.current;
+    if (!current || !meId || needsResumeTap !== current.call.id) return;
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    setActionBusy(true);
+    try {
+      const engine = await ensureEngine(current.call);
+      if (!engine) return;
+      await engine.prepareMedia();
+      setNeedsResumeTap(null);
+      engine.announceReady();
+      if (current.call.caller_id === meId && offerSentForRef.current !== current.call.id) {
+        offerSentForRef.current = current.call.id;
+        await engine.sendOffer().catch(() => {});
+      }
+    } catch (e) {
+      setError(micErrorLabel(e));
+    } finally {
+      actionBusyRef.current = false;
+      setActionBusy(false);
+    }
+  }, [ensureEngine, needsResumeTap]);
 
   /** Apply a fresh row for the on-screen call (realtime / RPC result). */
   const applyCallUpdate = useCallback(
@@ -336,6 +458,10 @@ export function ChatCallProvider() {
       if (!detail?.conversationId) return;
       const current = activeRef.current;
       if (current && !isTerminalCallStatus(current.call.status)) return;
+      // Busy guard: a double-tap / duplicate event while the mic
+      // probe or create RPC is in flight must not start two calls.
+      if (startingRef.current) return;
+      startingRef.current = true;
       void (async () => {
         setStarting(true);
         setError(null);
@@ -362,6 +488,7 @@ export function ChatCallProvider() {
           setError(micErrorLabel(err));
           dismissSoon(6_000);
           setStarting(false);
+          startingRef.current = false;
           return;
         }
         try {
@@ -382,6 +509,7 @@ export function ChatCallProvider() {
           dismissSoon(4_000);
         } finally {
           setStarting(false);
+          startingRef.current = false;
         }
       })();
     };
@@ -433,13 +561,36 @@ export function ChatCallProvider() {
     try {
       const call = await fetchChatCall(queued.callId);
       if (!call) return;
-      if (queued.action === "decline" && call.status === "ringing" && call.callee_id === meId) {
+      // Busy guard: a queued tap for another call must not replace
+      // the live call on screen. A decline is still honoured
+      // server-side below, just without taking over the screen.
+      const busyWithOther =
+        activeRef.current !== null &&
+        activeRef.current.call.id !== call.id &&
+        !isTerminalCallStatus(activeRef.current.call.status);
+      if (busyWithOther && queued.action !== "decline") return;
+      if (queued.action === "decline") {
         // বাতিল notification action: the app opened to decline for me
-        // (a service worker cannot call the API with my auth).
-        const declined = await declineChatCall(call.id).catch(() => null);
-        if (declined) {
-          const name = await fetchProfileName(call.caller_id).catch(() => null);
-          finishWith(declined, name ?? undefined);
+        // (a service worker cannot call the API with my auth). This
+        // NEVER falls through to adopting the call (H4) — not when
+        // the decline RPC fails, and not when the call was already
+        // accepted elsewhere (that would open the mic on a call the
+        // user just refused).
+        if (call.status === "ringing" && call.callee_id === meId) {
+          const declined = await declineChatCall(call.id).catch(() => null);
+          if (declined && !busyWithOther) {
+            const name = await fetchProfileName(call.caller_id).catch(() => null);
+            finishWith(declined, name ?? undefined);
+          } else if (!declined && !busyWithOther) {
+            // Decline failed: show the incoming screen (no mic for a
+            // ringing callee) so the user can retry the decline.
+            await adoptCall(call);
+            setError("কল বাতিল করা যায়নি — আবার চেষ্টা করুন।");
+          }
+        } else if (isTerminalCallStatus(call.status) && !busyWithOther) {
+          const otherId = otherPartyId(call, meId);
+          const summary = otherId ? await fetchProfileSummary(otherId).catch(() => null) : null;
+          finishWith(call, summary?.name ?? undefined, summary?.avatarUrl ?? null);
         }
         return;
       }
@@ -455,7 +606,7 @@ export function ChatCallProvider() {
         if (missed) finishWith(missed);
         return;
       }
-      await adoptCall(call);
+      await adoptCall(call, undefined, undefined, { resume: call.status === "accepted" });
     } catch (e) {
       console.warn("[chat-call] queued call open failed:", e instanceof Error ? e.message : e);
     }
@@ -475,7 +626,7 @@ export function ChatCallProvider() {
           await missChatCall(live.id).catch(() => {});
           return;
         }
-        await adoptCall(live);
+        await adoptCall(live, undefined, undefined, { resume: live.status === "accepted" });
       } catch {
         // No live call / migration not applied yet: stay quiet.
       }
@@ -492,17 +643,40 @@ export function ChatCallProvider() {
   useEffect(() => {
     if (!active || active.call.status !== "ringing") return;
     const call = active.call;
+    let cancelled = false;
     const timer = setTimeout(
       () => {
-        void missChatCall(call.id)
-          .then((fresh) => {
-            if (isTerminalCallStatus(fresh.status)) finishWith(fresh);
-          })
-          .catch(() => {});
+        // Retry the missed transition (M6): one failed RPC used to
+        // leave a dead ringing screen up forever. After the last
+        // retry, finish locally as missed — the ring is over either
+        // way and the row expires server-side.
+        void (async () => {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            if (attempt > 0) await new Promise((r) => setTimeout(r, 2_000 * attempt));
+            if (cancelled || activeRef.current?.call.id !== call.id) return;
+            if (activeRef.current?.call.status !== "ringing") return;
+            try {
+              const fresh = await missChatCall(call.id);
+              if (cancelled) return;
+              if (isTerminalCallStatus(fresh.status)) {
+                finishWith(fresh);
+                return;
+              }
+            } catch {
+              // fall through to retry
+            }
+          }
+          if (!cancelled && activeRef.current?.call.id === call.id) {
+            finishWith({ ...call, status: "missed", ended_at: new Date().toISOString() });
+          }
+        })();
       },
       Math.max(0, ringRemainingMs(call)) + 250,
     );
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [active, finishWith]);
 
   // ------------------------------------------------------------ ticker
@@ -553,6 +727,25 @@ export function ChatCallProvider() {
     };
   }, [active, screen]);
 
+  // Unmount cleanup (M5): never leak a live mic/engine/timer when
+  // the layout unmounts (sign-out, route teardown).
+  const closeEngineRef = useRef(closeEngine);
+  closeEngineRef.current = closeEngine;
+  useEffect(
+    () => () => {
+      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+      closeEngineRef.current();
+      try {
+        navigator.vibrate?.(0);
+      } catch {
+        // ignore
+      }
+      const el = audioRef.current;
+      if (el) el.srcObject = null;
+    },
+    [],
+  );
+
   // Speaker toggle only where setSinkId exists.
   useEffect(() => {
     const el = audioRef.current as (HTMLAudioElement & { setSinkId?: unknown }) | null;
@@ -562,7 +755,20 @@ export function ChatCallProvider() {
   // ------------------------------------------------------------ actions
   const answer = useCallback(async () => {
     const current = activeRef.current;
-    if (!current) return;
+    if (!current || actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    setActionBusy(true);
+    try {
+      await answerOnce(current);
+    } finally {
+      actionBusyRef.current = false;
+      setActionBusy(false);
+    }
+    // answerOnce below reads only refs + the two deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ensureEngine, finishWith]);
+
+  const answerOnce = async (current: ActiveCall) => {
     setError(null);
     const engine = await ensureEngine(current.call);
     try {
@@ -584,12 +790,14 @@ export function ChatCallProvider() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "কল ধরা যায়নি — আবার চেষ্টা করুন");
     }
-  }, [ensureEngine, finishWith]);
+  };
 
   const hangUp = useCallback(async () => {
     const current = activeRef.current;
     const meId = myIdRef.current;
-    if (!current || !meId) return;
+    if (!current || !meId || actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    setActionBusy(true);
     const { call } = current;
     engineRef.current?.signalHangup();
     try {
@@ -601,10 +809,21 @@ export function ChatCallProvider() {
           : await endChatCall(call.id);
       finishWith(fresh);
     } catch {
-      // Server unreachable: still leave the call screen locally; the
-      // row expires server-side and the peer sees the disconnect.
-      closeEngine();
-      setActive(null);
+      if (call.status === "ringing") {
+        // Failed decline/cancel (H4): stay on screen with an error
+        // so the user can retry — clearing locally would let the
+        // realtime row re-adopt the same ringing call in a loop.
+        setError("কল বাতিল করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন।");
+      } else {
+        // Server unreachable mid-call: still leave locally (mic
+        // off); the row expires server-side.
+        closeEngine();
+        setActive(null);
+        setNeedsResumeTap(null);
+      }
+    } finally {
+      actionBusyRef.current = false;
+      setActionBusy(false);
     }
   }, [closeEngine, finishWith]);
 
@@ -684,13 +903,35 @@ export function ChatCallProvider() {
           {/* Recording transparency (0085): never secret. The red-dot
               notice stays for the whole connected call on BOTH
               phones; ringing screens say the call will be recorded. */}
-          {screen === "in-call" && (
+          {screen === "in-call" && needsResumeTap !== call?.id && (
             <div
               className="mt-3 inline-flex items-center gap-2 rounded-full bg-black/30 px-4 py-1.5 text-sm font-bold"
               role="status"
             >
-              <span aria-hidden className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
-              কল রেকর্ড হচ্ছে
+              <span
+                aria-hidden
+                className={`h-2.5 w-2.5 rounded-full bg-red-500 ${recordingState === "recording" ? "animate-pulse" : "opacity-40"}`}
+              />
+              {recordingState === "recording"
+                ? "কল রেকর্ড হচ্ছে"
+                : recordingState === "not-recording"
+                  ? "এই ফোনে রেকর্ড হচ্ছে না"
+                  : "রেকর্ডিং শুরু হচ্ছে…"}
+            </div>
+          )}
+          {screen === "in-call" && needsResumeTap === call?.id && (
+            <div className="mt-3 flex flex-col items-center gap-3">
+              <p className="max-w-sm text-sm text-white/85">
+                কলটি চলমান আছে। মাইক্রোফোন এখনো বন্ধ — কলে ফিরতে ট্যাপ করুন। এই কল রেকর্ড করা হবে।
+              </p>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => void resumeCall()}
+                className="rounded-full bg-emerald-500 px-8 py-3 text-base font-bold text-white shadow-lg transition-transform active:scale-95 disabled:opacity-50"
+              >
+                কলে ফিরুন
+              </button>
             </div>
           )}
           {(screen === "incoming" || screen === "outgoing") && (
@@ -727,12 +968,14 @@ export function ChatCallProvider() {
             <CallButton
               label="বাতিল"
               className="bg-red-600"
+              disabled={actionBusy}
               onClick={() => void hangUp()}
               icon={<PhoneOff className="h-8 w-8" />}
             />
             <CallButton
               label="উত্তর দিন"
               className="animate-bounce bg-emerald-500"
+              disabled={actionBusy}
               onClick={() => void answer()}
               icon={<Phone className="h-8 w-8" />}
             />
@@ -742,6 +985,7 @@ export function ChatCallProvider() {
           <CallButton
             label="কল বাতিল"
             className="bg-red-600"
+            disabled={actionBusy}
             onClick={() => void hangUp()}
             icon={<PhoneOff className="h-8 w-8" />}
           />
@@ -758,6 +1002,7 @@ export function ChatCallProvider() {
             <CallButton
               label="কল শেষ"
               className="bg-red-600"
+              disabled={actionBusy}
               onClick={() => void hangUp()}
               icon={<PhoneOff className="h-8 w-8" />}
             />
@@ -796,20 +1041,23 @@ function CallButton({
   onClick,
   icon,
   small,
+  disabled,
 }: {
   label: string;
   className: string;
   onClick: () => void;
   icon: React.ReactNode;
   small?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <span className="flex flex-col items-center gap-2">
       <button
         type="button"
         onClick={onClick}
+        disabled={disabled}
         aria-label={label}
-        className={`flex ${small ? "h-14 w-14" : "h-[72px] w-[72px]"} items-center justify-center rounded-full shadow-lg transition-transform active:scale-95 ${className}`}
+        className={`flex ${small ? "h-14 w-14" : "h-[72px] w-[72px]"} items-center justify-center rounded-full shadow-lg transition-transform active:scale-95 disabled:opacity-50 ${className}`}
       >
         {icon}
       </button>

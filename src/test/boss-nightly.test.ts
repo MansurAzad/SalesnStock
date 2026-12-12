@@ -107,7 +107,7 @@ describe("SVG renderer (pure, dependency-free)", () => {
     expect(svg).toContain("৳18,363");
     expect(svg).toContain("৳47,634");
     expect(svg).toContain("248 pcs");
-    expect(svg).toContain("Profit today");
+    expect(svg).toContain("Gross profit today (before expenses)");
   });
 
   it("escapes branch names so the SVG stays valid", () => {
@@ -129,7 +129,7 @@ describe("SVG renderer (pure, dependency-free)", () => {
   it("plain-text caption carries the same figures", () => {
     const text = branchDailySummaryText(summary);
     expect(text).toContain("Daily summary — Vivo Mouchak (2026-12-05)");
-    expect(text).toContain("Partner owes us: ৳47,634");
+    expect(text).toContain("Partner owes us (pending cases): ৳47,634");
   });
 
   it("Telegram caption never exceeds the 1024-character limit", () => {

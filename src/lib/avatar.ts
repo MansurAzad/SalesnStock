@@ -95,7 +95,33 @@ export function resizedDimensions(
 }
 
 // ------------------------------------------------------------ signed URLs
+// Bounded (oldest evicted) and cleared when the signed-in account
+// changes, so a shared phone never serves the previous account's
+// signed photo URLs from memory.
+export const AVATAR_SIGNED_URL_CACHE_MAX = 200;
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+export function clearAvatarSignedUrlCache(): void {
+  signedUrlCache.clear();
+}
+
+/** Current cache size — diagnostics/tests only. */
+export function avatarSignedUrlCacheSize(): number {
+  return signedUrlCache.size;
+}
+
+let signedUrlCacheUserId: string | null | undefined;
+try {
+  supabase.auth.onAuthStateChange((_event, session) => {
+    const userId = session?.user?.id ?? null;
+    if (signedUrlCacheUserId !== undefined && signedUrlCacheUserId !== userId) {
+      clearAvatarSignedUrlCache();
+    }
+    signedUrlCacheUserId = userId;
+  });
+} catch {
+  // Auth listener unavailable (tests): sign-out cleanup clears too.
+}
 
 /**
  * Signed URL for a profile-photo path (1 hour, cached per path).
@@ -104,13 +130,43 @@ const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
  */
 export async function getAvatarSignedUrl(path: string): Promise<string> {
   const cached = signedUrlCache.get(path);
-  if (cached && cached.expiresAt > Date.now() + 60_000) return cached.url;
+  if (cached && cached.expiresAt > Date.now() + 60_000) {
+    signedUrlCache.delete(path);
+    signedUrlCache.set(path, cached);
+    return cached.url;
+  }
   const { data, error } = await supabase.storage.from(AVATARS_BUCKET).createSignedUrl(path, 3600);
   if (error || !data?.signedUrl) {
     throw new Error(error?.message || "Could not load the photo");
   }
   signedUrlCache.set(path, { url: data.signedUrl, expiresAt: Date.now() + 3600_000 });
+  while (signedUrlCache.size > AVATAR_SIGNED_URL_CACHE_MAX) {
+    const oldest = signedUrlCache.keys().next().value;
+    if (oldest === undefined) break;
+    signedUrlCache.delete(oldest);
+  }
   return data.signedUrl;
+}
+
+/**
+ * Remove one stored avatar file, CHECKING the result (H7): storage
+ * remove() resolves with { error } instead of throwing, so the old
+ * `.remove(...).catch(...)` silently dropped every failure.
+ * Returns the error message, or null when the file is gone.
+ */
+async function removeAvatarObject(path: string): Promise<string | null> {
+  try {
+    const { error } = await supabase.storage.from(AVATARS_BUCKET).remove([path]);
+    if (error) {
+      console.warn("[avatar] storage remove failed:", error.message);
+      return error.message || "storage remove failed";
+    }
+    return null;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "storage remove failed";
+    console.warn("[avatar] storage remove failed:", message);
+    return message;
+  }
 }
 
 /** Drop a cached signed URL (photo changed/removed on this device). */
@@ -230,21 +286,19 @@ export async function uploadMyAvatar(file: File): Promise<string> {
   }
   const { data: oldPath, error } = await db.rpc("set_my_avatar", { _path: path });
   if (error) {
-    // Uploaded but not linked: remove the orphan, keep the old photo.
-    await supabase.storage
-      .from(AVATARS_BUCKET)
-      .remove([path])
-      .catch(() => {});
-    throw new Error(error.message || "ছবি সেভ করা যায়নি — আবার চেষ্টা করুন");
+    // Uploaded but not linked: remove the orphan, keep the old
+    // photo. If even the cleanup fails, say so in the error (H7).
+    const cleanupError = await removeAvatarObject(path);
+    const base = error.message || "ছবি সেভ করা যায়নি — আবার চেষ্টা করুন";
+    throw new Error(
+      cleanupError ? `${base} (আপলোড করা ছবিটিও সরানো যায়নি: ${cleanupError})` : base,
+    );
   }
   forgetAvatarSignedUrl(oldPath as string | null);
   if (oldPath && oldPath !== path) {
-    await supabase.storage
-      .from(AVATARS_BUCKET)
-      .remove([oldPath as string])
-      .catch(() => {
-        // Best-effort: an orphaned old photo is unreachable in the app.
-      });
+    // Checked + logged by removeAvatarObject. The new photo is
+    // already saved, so an orphaned old file must not fail this.
+    await removeAvatarObject(oldPath as string);
   }
   return path;
 }
@@ -256,11 +310,8 @@ export async function removeMyAvatar(): Promise<void> {
   if (error) throw new Error(error.message || "ছবি সরানো যায়নি — আবার চেষ্টা করুন");
   forgetAvatarSignedUrl(oldPath as string | null);
   if (oldPath) {
-    await supabase.storage
-      .from(AVATARS_BUCKET)
-      .remove([oldPath as string])
-      .catch(() => {
-        // Best-effort cleanup; the profile no longer points at it.
-      });
+    // Checked + logged; the profile no longer points at the file,
+    // so a cleanup failure must not report the removal as failed.
+    await removeAvatarObject(oldPath as string);
   }
 }

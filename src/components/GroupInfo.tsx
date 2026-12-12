@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ImagePlus, UserMinus, UserPlus, Volume2, VolumeX } from "lucide-react";
 import {
   addGroupMembers,
+  clearGroupAvatar,
   fetchUserDirectory,
   leaveGroup,
   removeGroupMember,
@@ -83,6 +84,9 @@ export function GroupInfo({
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : fail);
+      // Partial success (e.g. photo unlinked but stored file not
+      // removed) still changed server state: refresh the list.
+      onChanged();
     } finally {
       setBusy(false);
     }
@@ -114,14 +118,33 @@ export function GroupInfo({
             </p>
           </div>
           {isAdmin && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => avatarInputRef.current?.click()}
-            >
-              <ImagePlus className="mr-1 h-4 w-4" /> {t("Group photo")}
-            </Button>
+            <span className="flex flex-col gap-1">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => avatarInputRef.current?.click()}
+              >
+                <ImagePlus className="mr-1 h-4 w-4" /> {t("Group photo")}
+              </Button>
+              {conversation.avatar_url && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  className="text-destructive hover:text-destructive"
+                  onClick={() =>
+                    void run(
+                      () => clearGroupAvatar(conversation.id),
+                      t("Group photo removed"),
+                      t("Could not remove the group photo"),
+                    )
+                  }
+                >
+                  {t("Remove photo")}
+                </Button>
+              )}
+            </span>
           )}
           <input
             ref={avatarInputRef}

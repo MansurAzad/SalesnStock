@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageSquare } from "lucide-react";
 import { fetchConversations, totalUnread } from "@/lib/chat";
 import { useMe } from "@/lib/erp";
@@ -25,10 +25,18 @@ export function ChatFab() {
   const { data: me } = useMe();
   const myId = me?.id ?? "";
   const [unread, setUnread] = useState(0);
+  const refreshSeqRef = useRef(0);
 
   const refresh = useCallback(async () => {
+    // M9: before `me` loads myId is "" and totalUnread would count
+    // every conversation (no participant row matches, so none is
+    // muted) — skip until the account is known. Sequenced so a
+    // slow older fetch cannot resurrect a cleared badge.
+    if (!myId) return;
+    const seq = ++refreshSeqRef.current;
     try {
       const list = await fetchConversations();
+      if (seq !== refreshSeqRef.current) return;
       const count = totalUnread(list, myId);
       setUnread(count);
       // App-icon badge follows the same count (muted excluded).

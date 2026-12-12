@@ -199,6 +199,7 @@ export function DealerHouseScreens({
                 cashCollected: data.cashCollected,
                 duesTotal: data.dues.total + data.partnerPending.total,
                 customersOwing: data.dues.customers,
+                partnerDueTotal: data.partnerPending.total,
               },
               lang,
             )}

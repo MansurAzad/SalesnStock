@@ -218,7 +218,12 @@ export class CallRecorder {
   private stopPromise: Promise<FinishedRecording | null> | null = null;
   readonly mime: string | null;
 
-  constructor(private onTruncated?: () => void) {
+  constructor(
+    private onTruncated?: () => void,
+    /** Fired when recording stops on its own (size cap), so the
+     * banner can stop claiming the call is being recorded (M6). */
+    private onStopped?: () => void,
+  ) {
     this.mime =
       typeof MediaRecorder !== "undefined"
         ? pickRecordingMime((m) => MediaRecorder.isTypeSupported(m))
@@ -231,6 +236,11 @@ export class CallRecorder {
 
   get started(): boolean {
     return this.recorder !== null;
+  }
+
+  /** True only while audio is actually being captured (M6). */
+  get recording(): boolean {
+    return this.recorder?.state === "recording";
   }
 
   /**
@@ -283,6 +293,7 @@ export class CallRecorder {
             // Already stopping; stop() below still finalizes.
           }
           this.onTruncated?.();
+          this.onStopped?.();
         }
       };
       recorder.start(RECORDING_TIMESLICE_MS);

@@ -475,6 +475,31 @@ export type DailyProfit = {
  * only difference is whether partner receivables count as earned today
  * (provisional) or only when the cash arrives (confirmed).
  */
+/** Cash-book categories that are NOT profit expenses: purchase payments
+ * double-count COGS, sale refunds reverse revenue already excluded,
+ * reversals undo another row, and HQ deposits move cash between
+ * branches. A-H4: provisional (and confirmed) profit must exclude all
+ * four, even though the cash book still records the money out. */
+export const PROFIT_EXCLUDED_EXPENSE_CATEGORIES: ReadonlySet<string> = new Set([
+  "Purchase payment",
+  "Sale refund",
+  "Reversal",
+  "HQ deposit",
+]);
+
+export type ProfitExpenseTxRow = {
+  kind: string;
+  amount: number | string;
+  category: string;
+};
+
+/** Σ expense transactions that count against profit (A-H4 exclusions). */
+export function profitExpensesFromTransactions(tx: readonly ProfitExpenseTxRow[]): number {
+  return tx
+    .filter((t) => t.kind === "expense" && !PROFIT_EXCLUDED_EXPENSE_CATEGORIES.has(t.category))
+    .reduce((a, t) => a + Number(t.amount), 0);
+}
+
 export function computeDailyProfit(input: DailyProfitInput): DailyProfit {
   return {
     provisional: input.salesTotal - input.cogs - input.expenses,
@@ -545,6 +570,9 @@ export type DailyBranchData = {
   stockMovement: StockMovementSummary;
   stockOnHand: StockOnHandSummary;
   dues: DuesSummary;
+  /** Expenses counted against profit (A-H4: excludes Purchase payment /
+   * Sale refund / Reversal / HQ deposit cash-book rows). */
+  profitExpenses: number;
   profit: DailyProfit;
 };
 
@@ -580,7 +608,7 @@ async function fetchSalesToday(branchId: string, date: string) {
  * book, stock_reconciliation for movement, customer_dues for dues).
  */
 export async function fetchDailyBranch(branchId: string, date: string): Promise<DailyBranchData> {
-  const [salesRows, cashRows, reconRows, onHandRows, dueRows, caseRows, purchaseRows] =
+  const [salesRows, cashRows, reconRows, onHandRows, dueRows, caseRows, purchaseRows, txRows] =
     await Promise.all([
       fetchSalesToday(branchId, date),
       supabase.rpc("daily_cash_reconciliation", { _branch: branchId, _day: date }),
@@ -602,6 +630,17 @@ export async function fetchDailyBranch(branchId: string, date: string): Promise<
           .gte("created_at", dhakaDayStartIso(date))
           .lte("created_at", dhakaDayEndIso(date)),
       ),
+      // A-H4: profit expenses need the category split the cash RPC
+      // bucket does not carry.
+      fetchAllPages(
+        supabase
+          .from("transactions")
+          .select("kind,amount,category")
+          .eq("branch_id", branchId)
+          .eq("kind", "expense")
+          .gte("created_at", dhakaDayStartIso(date))
+          .lte("created_at", dhakaDayEndIso(date)),
+      ),
     ]);
   for (const r of [cashRows, reconRows, onHandRows, dueRows]) {
     if (r.error) throw r.error;
@@ -616,6 +655,7 @@ export async function fetchDailyBranch(branchId: string, date: string): Promise<
   const dues = aggregateCustomerDues((dueRows.data ?? []) as CustomerDueRow[]);
   const partnerPending = aggregatePartnerPending(caseRows as unknown as FinanceCaseRow[]);
   const purchases = aggregatePurchases(purchaseRows as { total: number; paid: number }[]);
+  const profitExpenses = profitExpensesFromTransactions(txRows as unknown as ProfitExpenseTxRow[]);
 
   return {
     branchId,
@@ -629,11 +669,12 @@ export async function fetchDailyBranch(branchId: string, date: string): Promise<
     stockMovement,
     stockOnHand,
     dues,
+    profitExpenses,
     profit: computeDailyProfit({
       salesTotal: sales.total,
       cashCollected: cash.moneyIn,
       cogs: sales.cogs,
-      expenses: cash.expenses,
+      expenses: profitExpenses,
     }),
   };
 }

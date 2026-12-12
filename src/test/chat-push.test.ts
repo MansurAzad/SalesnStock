@@ -205,7 +205,7 @@ describe("sendWebPush (web-push library)", () => {
     const result = await sendWebPush(sub, "{}", vapid, async () => {
       throw Object.assign(new Error("unauthorized"), { statusCode: 401, body: "bad vapid" });
     });
-    expect(result).toMatchObject({ ok: false, status: 401, gone: false, error: "bad vapid" });
+    expect(result).toMatchObject({ ok: false, status: 401, gone: true, error: "bad vapid" });
   });
 
   it("refuses invalid VAPID config before sending", async () => {

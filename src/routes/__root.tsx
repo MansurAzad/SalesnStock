@@ -12,7 +12,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { LangProvider } from "@/lib/i18n";
 import { supabase } from "@/integrations/supabase/client";
@@ -22,7 +22,7 @@ import { parseOpenChatMessage, queueOpenChat } from "@/lib/open-chat";
 import { parseOpenCallMessage, queueOpenCall } from "@/lib/open-call";
 import { OPEN_CALL_EVENT, openMessenger } from "@/lib/messenger";
 import { installChunkErrorReload, reloadOnceForChunkError } from "@/lib/chunk-error";
-import { dropStaleMoneyQueries } from "@/lib/query-invalidation";
+import { dropStaleMoneyQueries, persistedCacheOwnerMismatch } from "@/lib/query-invalidation";
 import { useMoneyRealtime } from "@/lib/realtime-money";
 
 import appCss from "../styles.css?url";
@@ -174,12 +174,39 @@ const basePersister = createAsyncStoragePersister({
 // mount-refetch and the Realtime subscription correct it in seconds).
 // Non-money queries pass through untouched and keep the 7-day cache.
 // The offline write queue (src/lib/offline.ts) is not touched.
+// Which user the persisted cache belongs to. Recorded on sign-in so a
+// session replaced WITHOUT a sign-out (another cashier on the shared
+// device) is detected and the previous user's cache is never restored.
+const CACHE_OWNER_KEY = `erp-query-cache-owner:${SUPABASE_PROJECT_ID}`;
+const readCacheOwner = () => {
+  try {
+    return localStorage.getItem(CACHE_OWNER_KEY);
+  } catch {
+    return null;
+  }
+};
+const writeCacheOwner = (userId: string | null) => {
+  try {
+    if (userId) localStorage.setItem(CACHE_OWNER_KEY, userId);
+    else localStorage.removeItem(CACHE_OWNER_KEY);
+  } catch {
+    // Storage refused (private mode): the in-memory check in RootComponent
+    // still covers a user change within this page load.
+  }
+};
+
 const persister: Persister = {
   persistClient: (client) => basePersister.persistClient(client),
   removeClient: () => basePersister.removeClient(),
   restoreClient: async () => {
     const restored = await basePersister.restoreClient();
-    return restored ? dropStaleMoneyQueries(restored) : restored;
+    if (!restored) return restored;
+    const { data } = await supabase.auth.getSession();
+    if (persistedCacheOwnerMismatch(readCacheOwner(), data.session?.user.id)) {
+      await basePersister.removeClient();
+      return undefined;
+    }
+    return dropStaleMoneyQueries(restored);
   },
 };
 
@@ -228,19 +255,43 @@ function RootComponent() {
   // Needs the tables in the supabase_realtime publication — see
   // src/lib/realtime-money.ts for the one-time SQL.
   useMoneyRealtime(queryClient);
+  const cacheOwnerRef = useRef<string | null>(readCacheOwner());
   useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((event) => {
+    const clearPersistedCache = () => {
+      // Never restore/keep the previous user's cached data on this device.
+      // The offline queue is kept: it holds sales that have not reached the
+      // server yet, and every entry carries the user who made it, so the next
+      // cashier on this device neither sees nor syncs them.
+      queryClient.clear();
+      void persister.removeClient();
+    };
+    const noteUser = (userId: string | null) => {
+      if (persistedCacheOwnerMismatch(cacheOwnerRef.current, userId)) {
+        clearPersistedCache();
+      }
+      cacheOwnerRef.current = userId;
+      writeCacheOwner(userId);
+    };
+    // Covers a session replaced while the app was closed (restoreClient
+    // also refuses the stale blob; this clears anything already in memory).
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (data.session) noteUser(data.session.user.id);
+      })
+      .catch(() => undefined);
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
       router.invalidate();
       if (event === "SIGNED_OUT") {
-        // Never restore the previous user's cached data on this device.
-        queryClient.clear();
-        void idbDel(`erp-query-cache:${SUPABASE_PROJECT_ID}`);
-        // The offline queue is kept: it holds sales that have not reached the
-        // server yet, and every entry carries the user who made it, so the next
-        // cashier on this device neither sees nor syncs them.
+        clearPersistedCache();
+        cacheOwnerRef.current = null;
+        writeCacheOwner(null);
         return;
       }
+      // SIGNED_IN / USER_UPDATED: clear first if this is a different user
+      // than the cache owner (no sign-out in between), then refetch.
+      noteUser(session?.user.id ?? null);
       queryClient.invalidateQueries();
     });
     return () => data.subscription.unsubscribe();

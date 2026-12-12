@@ -4,6 +4,8 @@ import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/
 import { buildChatPushPayload, type ChatPushMessageKind } from "@/lib/push-content";
 import {
   adminClient,
+  checkPushRate,
+  claimPushSend,
   sendToSubscriptions,
   unreadCountFor,
   vapidFromEnv,
@@ -29,6 +31,10 @@ import {
  */
 
 const FRESH_MS = 10 * 60 * 1000;
+/** Same message notified twice inside this window sends once (M4). */
+const DEDUPE_WINDOW_MS = 60 * 1000;
+/** Push-service hold time (M4): an hour-old chat buzz is noise. */
+const MESSAGE_PUSH_TTL_SECONDS = 60 * 60;
 
 interface ParticipantRow {
   conversation_id: string;
@@ -93,6 +99,13 @@ export const Route = createFileRoute("/api/chat-push")({
         if (Date.now() - new Date(message.created_at as string).getTime() > FRESH_MS) {
           return Response.json({ ok: true, skipped: "stale message" });
         }
+        // Rate (M4): a sender flooding notifies must not buzz
+        // phones repeatedly. (Dedupe is claimed just before send,
+        // after recipient checks, so a no-recipient attempt does
+        // not consume the claim.)
+        if (!checkPushRate(`msg-sender:${u.user.id}`, 60, 60 * 1000)) {
+          return Response.json({ ok: true, sent: 0, skipped: "rate limited" });
+        }
 
         const [
           { data: participants, error: participantsError },
@@ -108,7 +121,7 @@ export const Route = createFileRoute("/api/chat-push")({
             .select("id, kind, title")
             .eq("id", message.conversation_id)
             .maybeSingle(),
-          admin.from("profiles").select("full_name, email").eq("id", u.user.id).maybeSingle(),
+          admin.from("profiles").select("full_name").eq("id", u.user.id).maybeSingle(),
         ]);
         if (participantsError) {
           console.error("[chat-push] participants lookup failed:", participantsError.message);
@@ -116,7 +129,12 @@ export const Route = createFileRoute("/api/chat-push")({
         }
 
         const recipients = ((participants ?? []) as ParticipantRow[]).filter(
-          (p) => p.user_id !== u.user.id && !p.muted,
+          (p) =>
+            p.user_id !== u.user.id &&
+            !p.muted &&
+            // Already read it in the app (M4): no buzz for a message
+            // the recipient has seen.
+            !(p.last_read_at && p.last_read_at >= (message.created_at as string)),
         );
         if (recipients.length === 0) {
           return Response.json({ ok: true, sent: 0, skipped: "no recipients" });
@@ -141,10 +159,9 @@ export const Route = createFileRoute("/api/chat-push")({
           return Response.json({ ok: true, sent: 0, skipped: "no subscriptions" });
         }
 
-        const senderName =
-          (senderProfile?.full_name as string | null) ||
-          (senderProfile?.email as string | null) ||
-          "মেসেজ";
+        // No email fallback in the push title: an email address on a
+        // lock screen is a privacy leak, a generic label is not.
+        const senderName = (senderProfile?.full_name as string | null) || "মেসেজ";
 
         const badgeByUser = new Map<string, number>();
         await Promise.all(
@@ -162,6 +179,9 @@ export const Route = createFileRoute("/api/chat-push")({
           }),
         );
 
+        if (!claimPushSend(`msg:${messageId}`, DEDUPE_WINDOW_MS)) {
+          return Response.json({ ok: true, sent: 0, skipped: "duplicate" });
+        }
         const result = await sendToSubscriptions(
           admin,
           subs,
@@ -182,6 +202,7 @@ export const Route = createFileRoute("/api/chat-push")({
               }),
             ),
           vapid,
+          { ttlSeconds: MESSAGE_PUSH_TTL_SECONDS, urgency: "high" },
         );
         return Response.json({ ok: result.failed === 0, ...result });
       },

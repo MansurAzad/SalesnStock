@@ -79,8 +79,11 @@ afterEach(() => {
 });
 
 function expectProjectIsolation() {
-  expect(mocks.get).toHaveBeenCalledTimes(1);
-  expect(mocks.get).toHaveBeenCalledWith(PROJECT_KEY);
+  // Every save re-reads the queue to merge other tabs' ops (multi-tab
+  // safety), so get may run several times — but only ever on the
+  // canonical project key.
+  expect(mocks.get.mock.calls.length).toBeGreaterThanOrEqual(1);
+  for (const [key] of mocks.get.mock.calls) expect(key).toBe(PROJECT_KEY);
   for (const [key] of mocks.set.mock.calls) expect(key).toBe(PROJECT_KEY);
   expect(mocks.del).not.toHaveBeenCalled();
   expect(mocks.clear).not.toHaveBeenCalled();

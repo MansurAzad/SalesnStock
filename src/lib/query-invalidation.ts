@@ -119,6 +119,22 @@ export function invalidateQueryRoots(
  * dataUpdatedAt instead. Non-money queries pass through untouched, and a
  * money query with no fetch timestamp (nothing to show) is dropped.
  */
+/**
+ * The persisted cache belongs to the user who was signed in when it was
+ * written. Signing out already clears it, but a session can also be
+ * replaced without a sign-out (another cashier signs in on the shared
+ * device, token swapped) — then the previous user's cached lists must not
+ * be restored or kept. True only when both ids are known and differ: an
+ * unknown owner (first run) or unknown current user (session still
+ * loading) never triggers a wipe on its own.
+ */
+export function persistedCacheOwnerMismatch(
+  cacheOwnerId: string | null | undefined,
+  currentUserId: string | null | undefined,
+): boolean {
+  return !!cacheOwnerId && !!currentUserId && cacheOwnerId !== currentUserId;
+}
+
 export function dropStaleMoneyQueries(
   client: PersistedClient,
   now: number = Date.now(),

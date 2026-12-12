@@ -175,6 +175,19 @@ export function sortConversations<T extends { last_message_at: string | null; cr
   });
 }
 
+/**
+ * Message order: (created_at, id). The id tiebreaker matters when
+ * several messages share a timestamp (bulk inserts, call-log rows):
+ * without it paging can skip or repeat a message at a page edge.
+ */
+export function compareMessages(
+  a: Pick<ChatMessage, "created_at" | "id">,
+  b: Pick<ChatMessage, "created_at" | "id">,
+): number {
+  if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
 /** One-line preview for a conversation list row. Never returns a body of a deleted message. */
 export function messagePreview(
   msg: Pick<ChatMessage, "kind" | "body" | "voice_seconds" | "file_name" | "deleted_at">,
@@ -453,24 +466,60 @@ function randomId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// message id -> { signed url, expiry epoch ms }. Shared by the media
-// bubble and group avatars: a signed URL lives an hour, the cache
-// entry lives the same hour (plus a 60s safety margin on reads).
+// (bucket, path) -> { signed url, expiry epoch ms }. Shared by the
+// media/voice bubbles and group avatars: a signed URL lives an
+// hour, the cache entry lives the same hour (plus a 60s safety
+// margin on reads). Bounded (oldest evicted) and cleared whenever
+// the signed-in account changes, so a shared phone never serves the
+// previous account's signed URLs from memory.
+export const SIGNED_URL_CACHE_MAX = 200;
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
+export function clearChatSignedUrlCache(): void {
+  signedUrlCache.clear();
+}
+
+/** Current cache size — diagnostics/tests only. */
+export function chatSignedUrlCacheSize(): number {
+  return signedUrlCache.size;
+}
+
+let signedUrlCacheUserId: string | null | undefined;
+try {
+  supabase.auth.onAuthStateChange((_event, session) => {
+    const userId = session?.user?.id ?? null;
+    if (signedUrlCacheUserId !== undefined && signedUrlCacheUserId !== userId) {
+      clearChatSignedUrlCache();
+    }
+    signedUrlCacheUserId = userId;
+  });
+} catch {
+  // Auth listener unavailable (tests): sign-out cleanup clears too.
+}
+
 /**
- * Signed URL for a path in a private chat bucket (chat-media). Cached
- * per (bucket, path) for an hour, like the voice bubble's own cache.
+ * Signed URL for a path in a private chat bucket (chat-media /
+ * chat-voice). Cached per (bucket, path) for an hour.
  */
 export async function getSignedChatUrl(bucket: string, path: string): Promise<string> {
   const key = `${bucket}:${path}`;
   const cached = signedUrlCache.get(key);
-  if (cached && cached.expiresAt > Date.now() + 60_000) return cached.url;
+  if (cached && cached.expiresAt > Date.now() + 60_000) {
+    // Refresh recency so hot entries survive eviction.
+    signedUrlCache.delete(key);
+    signedUrlCache.set(key, cached);
+    return cached.url;
+  }
   const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
   if (error || !data?.signedUrl) {
     throw new Error(error?.message || "Could not load the file");
   }
   signedUrlCache.set(key, { url: data.signedUrl, expiresAt: Date.now() + 3600_000 });
+  while (signedUrlCache.size > SIGNED_URL_CACHE_MAX) {
+    const oldest = signedUrlCache.keys().next().value;
+    if (oldest === undefined) break;
+    signedUrlCache.delete(oldest);
+  }
   return data.signedUrl;
 }
 
@@ -586,6 +635,7 @@ export async function fetchConversations(): Promise<ChatConversation[]> {
     .in("id", ids)
     .order("last_message_at", { ascending: false, nullsFirst: false })
     .order("created_at", { foreignTable: "chat_messages", ascending: false })
+    .order("id", { foreignTable: "chat_messages", ascending: false })
     .limit(1, { foreignTable: "chat_messages" });
   throwIfError(convError, "Could not load your chats");
 
@@ -632,7 +682,7 @@ export async function fetchConversations(): Promise<ChatConversation[]> {
  */
 export async function fetchMessages(
   conversationId: string,
-  opts: { before?: string; limit?: number } = {},
+  opts: { before?: string; beforeId?: string; limit?: number } = {},
 ): Promise<ChatMessage[]> {
   if (!conversationId) throw new Error("Choose a chat first");
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
@@ -640,12 +690,25 @@ export async function fetchMessages(
     .from("chat_messages")
     .select("*")
     .eq("conversation_id", conversationId)
+    // (created_at, id) order + cursor: messages sharing a timestamp
+    // page without skips/repeats at the boundary.
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(limit);
-  if (opts.before) query = query.lt("created_at", opts.before);
+  if (opts.before) {
+    // Only a UUID cursor id is interpolated into the or() filter.
+    const beforeId =
+      opts.beforeId &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(opts.beforeId)
+        ? opts.beforeId
+        : null;
+    query = beforeId
+      ? query.or(`created_at.lt.${opts.before},and(created_at.eq.${opts.before},id.lt.${beforeId})`)
+      : query.lt("created_at", opts.before);
+  }
   const { data, error } = await query;
   throwIfError(error, "Could not load messages");
-  return ((data ?? []) as MessageRow[]).map(toMessage).reverse();
+  return ((data ?? []) as MessageRow[]).map(toMessage).sort(compareMessages);
 }
 
 /** Send a text message. Trims, rejects empty, rejects over 4000 chars. */
@@ -766,15 +829,44 @@ export function chatObjectForMessage(
   return null;
 }
 
+/** One stored file that could not be removed from its bucket. */
+export interface ChatObjectRemovalFailure extends ChatStoredObject {
+  error: string;
+}
+
 /**
- * Remove stored chat files through the Storage API, grouped by bucket.
- * Best-effort by design: the caller has already unlinked the paths
- * from every message row, so a storage failure must not report the
- * delete as failed — and the file is unreachable through the app
- * afterwards (no stored path remains to mint a signed URL from).
- * The matching storage DELETE policies live in migration 0070.
+ * The rows were deleted/unlinked, but removing the stored file(s)
+ * failed (H7). Callers must still apply the deletion locally — the
+ * message is gone from the app — and surface this error so the
+ * orphaned file is not silently forgotten. `cleared` carries the
+ * clear-history count when thrown from clearChatHistory.
  */
-export async function removeChatObjects(objects: ChatStoredObject[]): Promise<void> {
+export class ChatStorageCleanupError extends Error {
+  readonly failures: ChatObjectRemovalFailure[];
+  readonly cleared?: number;
+  constructor(failures: ChatObjectRemovalFailure[], cleared?: number) {
+    super(
+      `Deleted, but ${failures.length} stored file(s) could not be removed: ${failures
+        .map((f) => f.error)
+        .join("; ")}`,
+    );
+    this.name = "ChatStorageCleanupError";
+    this.failures = failures;
+    if (cleared !== undefined) this.cleared = cleared;
+  }
+}
+
+/**
+ * Remove stored chat files through the Storage API, grouped by
+ * bucket. Storage remove() RESOLVES with { error } instead of
+ * throwing, so the error must be checked explicitly (H7) — it used
+ * to be silently dropped. Returns the failures (empty = all gone)
+ * and logs each one; the matching storage DELETE policies live in
+ * migration 0070.
+ */
+export async function removeChatObjects(
+  objects: ChatStoredObject[],
+): Promise<ChatObjectRemovalFailure[]> {
   const byBucket = new Map<string, string[]>();
   for (const o of objects) {
     if (!o?.path) continue;
@@ -782,13 +874,23 @@ export async function removeChatObjects(objects: ChatStoredObject[]): Promise<vo
     list.push(o.path);
     byBucket.set(o.bucket, list);
   }
+  const failures: ChatObjectRemovalFailure[] = [];
   for (const [bucket, paths] of byBucket) {
     try {
-      await supabase.storage.from(bucket).remove(paths);
-    } catch {
-      // Best-effort cleanup — the rows are already unlinked (see above).
+      const { error } = await supabase.storage.from(bucket).remove(paths);
+      if (error) {
+        for (const path of paths) {
+          failures.push({ bucket, path, error: error.message || "storage remove failed" });
+        }
+        console.warn(`[chat] storage remove failed bucket=${bucket}:`, error.message);
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "storage remove failed";
+      for (const path of paths) failures.push({ bucket, path, error: message });
+      console.warn(`[chat] storage remove failed bucket=${bucket}:`, message);
     }
   }
+  return failures;
 }
 
 /**
@@ -824,7 +926,12 @@ export async function deleteMessageForEveryone(messageId: string): Promise<void>
     .eq("sender_id", me);
   throwIfError(error, "Could not delete the message");
   const object = chatObjectForMessage(row as Pick<ChatMessage, "kind" | "voice_url" | "file_url">);
-  if (object) await removeChatObjects([object]);
+  if (object) {
+    const failures = await removeChatObjects([object]);
+    // The row is already unlinked: report the orphaned file (H7)
+    // instead of pretending the stored file is gone.
+    if (failures.length > 0) throw new ChatStorageCleanupError(failures);
+  }
 }
 
 /**
@@ -844,7 +951,10 @@ export async function clearChatHistory(conversationId: string): Promise<number> 
     cleared?: number;
     objects?: ChatStoredObject[];
   };
-  await removeChatObjects(result.objects ?? []);
+  const failures = await removeChatObjects(result.objects ?? []);
+  if (failures.length > 0) {
+    throw new ChatStorageCleanupError(failures, result.cleared ?? 0);
+  }
   return result.cleared ?? 0;
 }
 
@@ -1074,8 +1184,9 @@ export async function uploadMedia(conversationId: string, file: File): Promise<C
 /**
  * Upload a group photo (group admins only — enforced by the
  * conversations-update RLS policy) and store its path as the
- * conversation's avatar_url. Old photos are left in the bucket;
- * only the latest path is shown.
+ * conversation's avatar_url. The replaced photo is removed from
+ * the bucket (failure is logged, not hidden — the new photo is
+ * already saved either way).
  */
 export async function uploadGroupAvatar(conversationId: string, file: File): Promise<string> {
   await requireMyId();
@@ -1105,10 +1216,53 @@ export async function uploadGroupAvatar(conversationId: string, file: File): Pro
     }
     throw new Error(message || "Could not upload the photo");
   }
+  const { data: previous } = await db
+    .from("chat_conversations")
+    .select("avatar_url")
+    .eq("id", conversationId)
+    .maybeSingle();
   const { error } = await db
     .from("chat_conversations")
     .update({ avatar_url: path })
     .eq("id", conversationId);
-  throwIfError(error, "Could not save the group photo");
+  if (error) {
+    // Uploaded but not linked: remove the orphan (checked/logged).
+    await removeChatObjects([{ bucket: CHAT_MEDIA_BUCKET, path }]);
+    throwIfError(error, "Could not save the group photo");
+  }
+  const oldPath = (previous?.avatar_url as string | null) ?? null;
+  if (oldPath && oldPath !== path) {
+    // removeChatObjects logs + returns failures; the new photo is
+    // saved, so an orphaned old file must not fail the upload.
+    await removeChatObjects([{ bucket: CHAT_MEDIA_BUCKET, path: oldPath }]);
+  }
   return path;
+}
+
+/**
+ * Remove a group photo (group admins only — RLS): unlink
+ * avatar_url, then delete the stored file. A storage failure
+ * throws ChatStorageCleanupError AFTER unlinking, so the UI drops
+ * the photo and still surfaces the orphaned file (H7).
+ */
+export async function clearGroupAvatar(conversationId: string): Promise<void> {
+  await requireMyId();
+  if (!conversationId) throw new Error("Choose a chat first");
+  const { data: previous, error: fetchError } = await db
+    .from("chat_conversations")
+    .select("avatar_url")
+    .eq("id", conversationId)
+    .maybeSingle();
+  throwIfError(fetchError, "Could not remove the group photo");
+  const { error } = await db
+    .from("chat_conversations")
+    .update({ avatar_url: null })
+    .eq("id", conversationId);
+  throwIfError(error, "Could not remove the group photo");
+  const oldPath = (previous?.avatar_url as string | null) ?? null;
+  if (oldPath) {
+    signedUrlCache.delete(`${CHAT_MEDIA_BUCKET}:${oldPath}`);
+    const failures = await removeChatObjects([{ bucket: CHAT_MEDIA_BUCKET, path: oldPath }]);
+    if (failures.length > 0) throw new ChatStorageCleanupError(failures);
+  }
 }

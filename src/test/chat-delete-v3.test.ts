@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   rpcCalls: [] as Array<{ name: string; args: unknown }>,
   removeCalls: [] as Array<{ bucket: string; paths: string[] }>,
   removeThrows: false,
+  removeError: null as { message: string } | null,
 }));
 
 vi.mock("@/integrations/supabase/client", () => {
@@ -64,7 +65,8 @@ vi.mock("@/integrations/supabase/client", () => {
           remove: async (paths: string[]) => {
             state.removeCalls.push({ bucket, paths });
             if (state.removeThrows) throw new Error("storage down");
-            return { data: [], error: null };
+            // Storage remove() RESOLVES with { error } (H7).
+            return { data: [], error: state.removeError };
           },
         }),
       },
@@ -73,6 +75,7 @@ vi.mock("@/integrations/supabase/client", () => {
 });
 
 import {
+  ChatStorageCleanupError,
   chatObjectForMessage,
   clearChatHistory,
   deleteMessageForEveryone,
@@ -106,6 +109,7 @@ function resetState() {
   state.rpcCalls = [];
   state.removeCalls = [];
   state.removeThrows = false;
+  state.removeError = null;
 }
 
 describe("chatObjectForMessage", () => {
@@ -191,13 +195,25 @@ describe("deleteMessageForEveryone", () => {
     expect(state.removeCalls).toEqual([]);
   });
 
-  it("still resolves when the storage removal itself fails", async () => {
+  it("surfaces a storage removal failure after unlinking (H7)", async () => {
     resetState();
     state.row = { id: "m1", kind: "voice", voice_url: "c1/abc.webm", file_url: null };
     state.removeThrows = true;
-    await deleteMessageForEveryone("m1");
+    await expect(deleteMessageForEveryone("m1")).rejects.toBeInstanceOf(ChatStorageCleanupError);
+    // The row was still unlinked first.
     expect(state.updates).toHaveLength(1);
     expect(state.removeCalls).toEqual([{ bucket: "chat-voice", paths: ["c1/abc.webm"] }]);
+  });
+
+  it("checks the resolved { error } from storage remove() (H7)", async () => {
+    resetState();
+    state.row = { id: "m1", kind: "image", voice_url: null, file_url: "c1/pic.png" };
+    state.removeError = { message: "permission denied" };
+    const failure = await deleteMessageForEveryone("m1").catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ChatStorageCleanupError);
+    expect((failure as ChatStorageCleanupError).failures).toEqual([
+      { bucket: "chat-media", path: "c1/pic.png", error: "permission denied" },
+    ]);
   });
 });
 
@@ -226,6 +242,18 @@ describe("clearChatHistory", () => {
     state.rpcResult = { cleared: 0, objects: [] };
     await expect(clearChatHistory("c1")).resolves.toBe(0);
     expect(state.removeCalls).toEqual([]);
+  });
+
+  it("surfaces storage failures with the cleared count (H7)", async () => {
+    resetState();
+    state.rpcResult = {
+      cleared: 2,
+      objects: [{ bucket: "chat-media", path: "c1/b.png" }],
+    };
+    state.removeError = { message: "storage down" };
+    const failure = await clearChatHistory("c1").catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ChatStorageCleanupError);
+    expect((failure as ChatStorageCleanupError).cleared).toBe(2);
   });
 
   it("surfaces an RPC failure (for example a non-Super-Admin refusal)", async () => {

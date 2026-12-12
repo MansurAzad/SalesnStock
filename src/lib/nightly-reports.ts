@@ -1,3 +1,5 @@
+import { truncateGraphemes } from "@/lib/boss-nightly";
+
 import {
   shapeCustomerDues,
   shapePartnerReceivables,
@@ -15,6 +17,8 @@ import {
   type SalesRegisterRow,
   type StockDetailRow,
 } from "@/lib/owner-reports";
+
+export { truncateGraphemes };
 
 /**
  * Nightly 11pm branch reports — pure model + shaping (2026-12-12).
@@ -181,6 +185,10 @@ export type BranchNightlyReport = {
 export type CombinedNightlyReport = {
   date: string;
   branches: BranchNightlyReport[];
+  /** C-H4: active branches that failed to load and are NOT in the
+   * totals — stamped on every combined file so a partial combined
+   * report never reads as complete. */
+  missingBranches?: string[];
   totals: {
     salesCount: number;
     salesTotal: number;
@@ -274,12 +282,14 @@ export function shapeBranchReport(raw: BranchReportRaw): BranchNightlyReport {
 export function combineBranchReports(
   date: string,
   branches: readonly BranchNightlyReport[],
+  missingBranches: readonly string[] = [],
 ): CombinedNightlyReport {
   const sum = (pick: (b: BranchNightlyReport) => number) =>
     branches.reduce((a, b) => a + pick(b), 0);
   return {
     date,
     branches: [...branches],
+    missingBranches: [...missingBranches],
     totals: {
       salesCount: sum((b) => b.salesTotals.count),
       salesTotal: sum((b) => b.salesTotals.total),
@@ -373,6 +383,12 @@ export function formatDateBn(day: string): string {
   return `${Number(m[3])} ${month} ${m[1]}`;
 }
 
+/** C-H4 warning stamped on combined files when branches are missing. */
+export function missingBranchesWarning(missing: readonly string[] | undefined): string | null {
+  if (!missing || missing.length === 0) return null;
+  return `⚠ অসম্পূর্ণ রিপোর্ট — এই শাখাগুলো বাদ পড়েছে: ${missing.join(", ")}`;
+}
+
 // ---------------------------------------------------------------------------
 // Push payload (manager notification after generation)
 // ---------------------------------------------------------------------------
@@ -450,6 +466,33 @@ export function monthRange(month: string): { from: string; to: string } {
 
 export function isValidMonth(month: string): boolean {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+}
+
+/** C-M3: a real calendar date in YYYY-MM-DD (2026-02-30 is rejected,
+ * not silently rolled into March). */
+export function isValidCalendarDate(day: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day ?? "");
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1) return false;
+  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
+
+/**
+ * C-M3: validate a report date range against Dhaka today. Returns an
+ * i18n message key, or null when the range may run. Future dates are
+ * rejected — a report for tomorrow would stamp today's stock/due
+ * under tomorrow's date.
+ */
+export function reportRangeError(from: string, to: string, today: string): string | null {
+  if (!isValidCalendarDate(from) || !isValidCalendarDate(to)) {
+    return "Enter a valid date.";
+  }
+  if (from > to) return "The From date cannot be after the To date.";
+  if (to > today || from > today) return "Dates cannot be in the future.";
+  return null;
 }
 
 /** "2026-12" -> "ডিসেম্বর 2026" */
@@ -542,6 +585,8 @@ export type CombinedMonthlyReport = {
   from: string;
   to: string;
   branches: BranchMonthlyReport[];
+  /** C-H4: see CombinedNightlyReport.missingBranches. */
+  missingBranches?: string[];
   totals: {
     salesCount: number;
     salesTotal: number;
@@ -610,6 +655,7 @@ export function shapeBranchMonthlyReport(raw: BranchMonthlyRaw): BranchMonthlyRe
 export function combineMonthlyReports(
   month: string,
   branches: readonly BranchMonthlyReport[],
+  missingBranches: readonly string[] = [],
 ): CombinedMonthlyReport {
   const { from, to } = monthRange(month);
   const sum = (pick: (b: BranchMonthlyReport) => number) =>
@@ -619,6 +665,7 @@ export function combineMonthlyReports(
     from,
     to,
     branches: [...branches],
+    missingBranches: [...missingBranches],
     totals: {
       salesCount: sum((b) => b.salesTotals.count),
       salesTotal: sum((b) => b.salesTotals.total),

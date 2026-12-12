@@ -115,8 +115,21 @@ export function zipStore(entries: ZipEntry[]): Uint8Array {
   return concat([...chunks, centralBytes, end]);
 }
 
+/** Strip characters XML 1.0 forbids (control chars except tab/LF/CR)
+ * — one stray \u0001 in a name makes Excel reject the whole file. */
+export function stripControlChars(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+}
+
+/** Phone-like text (+8801…, 01…) is data, not a formula — exempt it
+ * from the formula-injection apostrophe so numbers stay readable. */
+export function isPhoneLike(s: string): boolean {
+  return /^\+?[\d][\d\s-]{6,}\d$/.test(s.trim());
+}
+
 const esc = (s: string) =>
-  s
+  stripControlChars(s)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -125,11 +138,17 @@ const esc = (s: string) =>
 
 /** Excel sheet names: max 31 chars, none of \ / ? * [ ] : */
 export function sheetName(name: string): string {
-  const clean = name
+  const clean = stripControlChars(name)
     .replace(/[\\/?*[\]:]/g, " ")
-    .trim()
-    .slice(0, 31);
-  return clean || "Sheet";
+    .trim();
+  const graphemes =
+    typeof Intl !== "undefined" && "Segmenter" in Intl
+      ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(clean)].map(
+          (x) => x.segment,
+        )
+      : [...clean];
+  const sliced = graphemes.slice(0, 31).join("").trim();
+  return sliced || "Sheet";
 }
 
 function colName(index: number): string {
@@ -158,8 +177,8 @@ function sheetXml(sheet: XlsxSheet): string {
             return `<c r="${ref}"${style}><v>${cell}</v></c>`;
           }
           // Neutralise spreadsheet formula injection, like csv.ts.
-          const raw = String(cell);
-          const safe = /^[ \t\r\n]*[=+\-@]/.test(raw) ? `'${raw}` : raw;
+          const raw = stripControlChars(String(cell));
+          const safe = /^[ \t\r\n]*[=+\-@]/.test(raw) && !isPhoneLike(raw) ? `'${raw}` : raw;
           return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${esc(safe)}</t></is></c>`;
         })
         .join("");

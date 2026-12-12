@@ -114,8 +114,11 @@ const defaultSender: Sender = async (subscription, payload, vapid, options) => {
 };
 
 /**
- * Send one encrypted push. `gone` (404/410) means the subscription is
- * dead and the caller should delete the stored row. Never throws;
+ * Send one encrypted push. `gone` means the subscription can never
+ * succeed again and the caller should delete the stored row:
+ * 404/410 (endpoint dead) and 401/403 (subscription bound to a
+ * different VAPID key — M8; the device re-subscribes and re-saves
+ * on next app open via ensurePushSubscription). Never throws;
  * failures carry the push service status (0 = network/config).
  */
 export async function sendWebPush(
@@ -134,6 +137,6 @@ export async function sendWebPush(
     const err = e as { statusCode?: number; body?: string; message?: string };
     const status = typeof err.statusCode === "number" ? err.statusCode : 0;
     const detail = (err.body || err.message || "push send failed").slice(0, 300);
-    return { ok: false, status, gone: status === 404 || status === 410, error: detail };
+    return { ok: false, status, gone: [401, 403, 404, 410].includes(status), error: detail };
   }
 }

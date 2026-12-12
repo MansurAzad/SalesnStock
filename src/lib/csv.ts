@@ -10,7 +10,9 @@ export function toCsv(rows: Record<string, unknown>[]): string {
     const s = String(v);
     // Neutralise spreadsheet formula injection (=, +, -, @). Excel skips leading
     // spaces and tabs, so the check looks at the first character that matters.
-    const safe = /^[ \t\r\n]*[=+\-@]/.test(s) ? `'${s}` : s;
+    // Phone numbers (+8801…) are data, not formulas — exempt them.
+    const phoneLike = /^\+?[\d][\d\s-]{6,}\d$/.test(s.trim());
+    const safe = /^[ \t\r\n]*[=+\-@]/.test(s) && !phoneLike ? `'${s}` : s;
     return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   return [

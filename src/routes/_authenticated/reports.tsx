@@ -37,6 +37,8 @@ import { methodLabel, isMfs } from "@/lib/payment-methods";
 import { EXPENSE_HEADS } from "@/lib/expense-heads";
 import { matchesImei } from "@/lib/imei";
 import { netSalesBreakdown } from "@/lib/sales-breakdown";
+import { isValidCalendarDate, reportRangeError } from "@/lib/nightly-reports";
+import { allocateDiscount, partnerReceivableFromCases } from "@/lib/owner-reports";
 
 export const Route = createFileRoute("/_authenticated/reports")({
   head: () => ({
@@ -51,11 +53,17 @@ export const Route = createFileRoute("/_authenticated/reports")({
     brand?: string | undefined;
     from?: string | undefined;
     to?: string | undefined;
-  } => ({
-    brand: typeof search["brand"] === "string" ? search["brand"] : undefined,
-    from: typeof search["from"] === "string" ? search["from"] : undefined,
-    to: typeof search["to"] === "string" ? search["to"] : undefined,
-  }),
+  } => {
+    // C-M3: invalid / future deep-link dates are dropped, never run.
+    const today = dhakaDate();
+    const valid = (v: unknown) =>
+      typeof v === "string" && isValidCalendarDate(v) && v <= today ? v : undefined;
+    return {
+      brand: typeof search["brand"] === "string" ? search["brand"] : undefined,
+      from: valid(search["from"]),
+      to: valid(search["to"]),
+    };
+  },
   component: Reports,
 });
 
@@ -182,8 +190,8 @@ function Reports() {
   );
   const bname = (id: string | null) => branches.find((b) => b.id === id)?.name ?? "";
   const f = { branch, from, to, brand };
-  // L-12: same periodError banner as the accounts page.
-  const periodError = isReversedPeriod(from, to);
+  // L-12 + C-M3: reversed, invalid and future ranges never run.
+  const periodError = reportRangeError(from, to, todayStr);
 
   // Shared link reopens the same filters: URL -> local state.
   useEffect(() => {
@@ -214,7 +222,7 @@ function Reports() {
   }, [searchOutJson, urlJson, navigate, searchOut]);
 
   return (
-    <div>
+    <div className="reports-print">
       <PageHeader title={t("Reports")}>
         <BranchPicker value={branch} onChange={setBranch} allowAll />
         <div className="flex min-w-36 flex-1 items-center gap-1 sm:flex-none">
@@ -223,6 +231,7 @@ function Reports() {
             type="date"
             className="w-full bg-card sm:w-40"
             value={from}
+            max={todayStr}
             onChange={(e) => setFrom(e.target.value)}
           />
         </div>
@@ -232,6 +241,7 @@ function Reports() {
             type="date"
             className="w-full bg-card sm:w-40"
             value={to}
+            max={todayStr}
             onChange={(e) => setTo(e.target.value)}
           />
         </div>
@@ -254,7 +264,7 @@ function Reports() {
         <Button
           variant="outline"
           className="print:hidden"
-          disabled={!branch}
+          disabled={!branch || periodError !== null}
           onClick={() => window.print()}
         >
           <Printer className="mr-1 h-4 w-4" /> Print / PDF
@@ -262,7 +272,7 @@ function Reports() {
       </PageHeader>
       {periodError && (
         <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          {t("The From date cannot be after the To date.")}
+          {t(periodError)}
         </p>
       )}
       {brand !== "any" && (
@@ -305,34 +315,36 @@ function Reports() {
           {new Date().toLocaleString()}
         </div>
       </div>
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="print:hidden">
-          <TabsTrigger value="sales">{t("Sales")}</TabsTrigger>
-          <TabsTrigger value="inventory">{t("Inventory")}</TabsTrigger>
-          <TabsTrigger value="stockledger">{t("Stock ledger")}</TabsTrigger>
-          <TabsTrigger value="transfers">{t("Transfers")}</TabsTrigger>
-          <TabsTrigger value="kisti">{t("Installments")}</TabsTrigger>
-          <TabsTrigger value="expenses">{t("Expenses")}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="sales">
-          <SalesReport {...f} bname={bname} />
-        </TabsContent>
-        <TabsContent value="inventory">
-          <InventoryReport {...f} bname={bname} />
-        </TabsContent>
-        <TabsContent value="stockledger">
-          <StockLedgerReport {...f} bname={bname} />
-        </TabsContent>
-        <TabsContent value="transfers">
-          <TransferReport {...f} bname={bname} />
-        </TabsContent>
-        <TabsContent value="kisti">
-          <KistiReport {...f} bname={bname} />
-        </TabsContent>
-        <TabsContent value="expenses">
-          <ExpenseReport {...f} bname={bname} />
-        </TabsContent>
-      </Tabs>
+      {periodError === null && (
+        <Tabs value={tab} onValueChange={setTab}>
+          <TabsList className="print:hidden">
+            <TabsTrigger value="sales">{t("Sales")}</TabsTrigger>
+            <TabsTrigger value="inventory">{t("Inventory")}</TabsTrigger>
+            <TabsTrigger value="stockledger">{t("Stock ledger")}</TabsTrigger>
+            <TabsTrigger value="transfers">{t("Transfers")}</TabsTrigger>
+            <TabsTrigger value="kisti">{t("Installments")}</TabsTrigger>
+            <TabsTrigger value="expenses">{t("Expenses")}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="sales">
+            <SalesReport {...f} bname={bname} />
+          </TabsContent>
+          <TabsContent value="inventory">
+            <InventoryReport {...f} bname={bname} />
+          </TabsContent>
+          <TabsContent value="stockledger">
+            <StockLedgerReport {...f} bname={bname} />
+          </TabsContent>
+          <TabsContent value="transfers">
+            <TransferReport {...f} bname={bname} />
+          </TabsContent>
+          <TabsContent value="kisti">
+            <KistiReport {...f} bname={bname} />
+          </TabsContent>
+          <TabsContent value="expenses">
+            <ExpenseReport {...f} bname={bname} />
+          </TabsContent>
+        </Tabs>
+      )}
     </div>
   );
 }
@@ -495,7 +507,7 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
     queryKey: ["rep-partner-cases", branch],
     enabled: !!branch,
     queryFn: async () => {
-      let q = supabase.from("finance_cases").select("sale_id");
+      let q = supabase.from("finance_cases").select("sale_id,amount,status");
       if (branch !== "all") q = q.eq("branch_id", branch);
       return fetchAllPages(q);
     },
@@ -511,10 +523,16 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
   );
   const activeSales = matchingSales.filter((s) => s.status !== "returned");
   const returnedSales = matchingSales.filter((s) => s.status === "returned");
-  const rows: Row[] = activeSales.flatMap((s) =>
-    s.sale_items.map((i) => {
+  const rows: Row[] = activeSales.flatMap((s) => {
+    // C-M2: this invoice's discount, allocated across its items.
+    const shares = allocateDiscount(
+      s.sale_items.map((i) => Number(i.price)),
+      Number(s.discount ?? 0),
+    );
+    return s.sale_items.map((i, itemIndex) => {
       const list = Number(i.inventory_items?.products?.sale_price ?? 0);
       const price = Number(i.price);
+      const discountShare = shares[itemIndex] ?? 0;
       return {
         Invoice: s.invoice_no,
         Date: dt(s.created_at),
@@ -529,17 +547,20 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
         Qty: 1,
         "List price": list,
         Discount: Math.max(list - price, 0),
+        "Invoice discount share": discountShare,
         "Sale price": price,
         Cost: Number(i.inventory_items?.purchase_price ?? 0),
-        Profit: price - Number(i.inventory_items?.purchase_price ?? 0),
+        // Net of the allocated invoice discount — item profits now
+        // sum to the invoice gross profit.
+        Profit: price - discountShare - Number(i.inventory_items?.purchase_price ?? 0),
         // L-14a: a partner-financed sale is not a kisti sale — the balance
         // is the partner's, not the customer's — so it gets its own type.
         Type: saleKind(s, partnerSaleIds),
         Method: methodLabel(s.payment_method),
         "Sold by": staff.find((u) => u.id === s.created_by)?.full_name ?? "",
       };
-    }),
-  );
+    });
+  });
   // H-6: the headline total INCLUDES partner receivables (Σ total),
   // but the cash book only ever saw Σ paid — so the summary labels the
   // total as such and splits it into collected vs partner-receivable.
@@ -574,7 +595,7 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
           [t("Net sales (incl. partner receivables)"), taka(total)],
           ["Gross profit", taka(profit)],
           [t("Cash / down payments collected"), taka(paid)],
-          [t("Partner receivables"), taka(breakdown.receivable)],
+          [t("Partner receivables"), taka(partnerReceivableFromCases(activeSales, partnerCases))],
           ["Discounts", taka(activeSales.reduce((a, s) => a + Number(s.discount), 0))],
           ["Cash sales", activeSales.filter((s) => saleKind(s, partnerSaleIds) === "cash").length],
           // L-14a: split, not relabelled — the owner needs both numbers:
@@ -594,7 +615,7 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
       <DataTable
         rows={rows}
         name={`sales_${from}_${to}`}
-        money={["List price", "Discount", "Sale price", "Cost", "Profit"]}
+        money={["List price", "Discount", "Invoice discount share", "Sale price", "Cost", "Profit"]}
       />
     </>
   );

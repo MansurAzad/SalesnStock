@@ -8,7 +8,7 @@ import {
   type ChatConversation,
   type ChatUser,
 } from "@/lib/chat";
-import { useChatPresence } from "@/lib/realtime-chat";
+import { useChatListSubscription, useChatPresence } from "@/lib/realtime-chat";
 import { useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import {
@@ -58,6 +58,12 @@ export function Messenger() {
   const [usersById, setUsersById] = useState<Map<string, ChatUser>>(new Map());
   const pendingOpen = useRef<OpenChatRequest | null>(null);
   const [focusComposer, setFocusComposer] = useState(false);
+  const conversationsRef = useRef<ChatConversation[]>([]);
+  conversationsRef.current = conversations;
+  const openRef = useRef(false);
+  openRef.current = open;
+  const refreshSeqRef = useRef(0);
+  const listRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { onlineUserIds } = useChatPresence(myId, myName);
 
@@ -77,18 +83,45 @@ export function Messenger() {
   }, [open, myId]);
 
   const refreshConversations = useCallback(async () => {
+    // Sequenced (M2/M9): a slow older fetch must not overwrite a
+    // newer list (stale unread counts / previews coming back).
+    const seq = ++refreshSeqRef.current;
     setListLoading(true);
     try {
       const rows = await fetchConversations();
+      if (seq !== refreshSeqRef.current) return;
       setConversations(rows);
       setListError(null);
     } catch (e) {
+      if (seq !== refreshSeqRef.current) return;
       setListError(e instanceof Error ? e.message : t("Could not load your chats"));
     } finally {
-      setListLoading(false);
-      dispatchChatUnreadRefresh();
+      if (seq === refreshSeqRef.current) {
+        setListLoading(false);
+        dispatchChatUnreadRefresh();
+      }
     }
   }, [t]);
+
+  // Realtime list/badge refresh (M2): a message arriving, being
+  // edited/deleted, or my read/mute state changing on another
+  // device updates the list + badges without reopening the panel.
+  // Debounced so a burst of messages is one refetch.
+  useChatListSubscription(
+    myId,
+    useCallback(() => {
+      if (listRefreshTimerRef.current) clearTimeout(listRefreshTimerRef.current);
+      listRefreshTimerRef.current = setTimeout(() => {
+        void refreshConversations();
+      }, 300);
+    }, [refreshConversations]),
+  );
+  useEffect(
+    () => () => {
+      if (listRefreshTimerRef.current) clearTimeout(listRefreshTimerRef.current);
+    },
+    [],
+  );
 
   // Directory for display names (direct-chat titles, sender names).
   // Fetched when the panel opens; cheap enough to re-read each open.
@@ -108,19 +141,37 @@ export function Messenger() {
       // A queued notification tap (root listener) wins; otherwise use
       // the id carried by the event itself.
       const queued = consumeOpenChat();
-      if (queued) pendingOpen.current = queued;
-      else if (detail?.conversationId) {
-        pendingOpen.current = {
-          conversationId: detail.conversationId,
-          reply: detail.reply === true,
-          at: Date.now(),
-        };
+      const request: OpenChatRequest | null =
+        queued ??
+        (detail?.conversationId
+          ? {
+              conversationId: detail.conversationId,
+              reply: detail.reply === true,
+              at: Date.now(),
+            }
+          : null);
+      if (request && request.conversationId !== "list") {
+        // Warm tap while the panel is ALREADY open (M1): the
+        // pending-open effect below only runs when the conversation
+        // list changes, so select directly when it is already
+        // loaded; otherwise keep it pending AND refetch (the
+        // open-triggered refetch does not fire when already open).
+        if (conversationsRef.current.some((c) => c.id === request.conversationId)) {
+          pendingOpen.current = null;
+          setSelectedId(request.conversationId);
+          setFocusComposer(request.reply);
+          setShowNewChat(false);
+          setShowGroupInfo(false);
+        } else {
+          pendingOpen.current = request;
+          if (openRef.current) void refreshConversations();
+        }
       }
       setOpen(true);
     };
     window.addEventListener(MESSENGER_OPEN_EVENT, onOpen);
     return () => window.removeEventListener(MESSENGER_OPEN_EVENT, onOpen);
-  }, []);
+  }, [refreshConversations]);
 
   // Notification tap cold start: the request was queued before
   // routing (src/router.tsx) or by the root SW listener. Consume it

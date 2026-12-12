@@ -15,7 +15,9 @@ import {
   X,
 } from "lucide-react";
 import {
+  ChatStorageCleanupError,
   clearChatHistory,
+  compareMessages,
   deleteMessageForEveryone,
   editMessage,
   fetchDeliveries,
@@ -33,11 +35,13 @@ import {
   uploadMedia,
   type ChatConversation,
   type ChatMessage,
+  type ChatParticipant,
   type ChatUser,
 } from "@/lib/chat";
 import {
   useChatDeliverySubscription,
   useChatMessageSubscription,
+  useChatParticipantSubscription,
   useTypingBroadcast,
 } from "@/lib/realtime-chat";
 import { useT } from "@/lib/i18n";
@@ -105,6 +109,29 @@ export function ChatView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [deliveries, setDeliveries] = useState<Map<string, Set<string>>>(new Map());
+  // Participants are live state (M2): read ticks follow the other
+  // side's last_read_at over Realtime, not just the prop snapshot.
+  const [participants, setParticipants] = useState<ChatParticipant[]>(
+    conversation.participants ?? [],
+  );
+  useEffect(() => {
+    // Merge with local state: a list fetch that started before a
+    // realtime last_read_at update must not regress the read tick.
+    setParticipants((current) => {
+      const incoming = conversation.participants ?? [];
+      if (current.length === 0) return incoming;
+      const localById = new Map(current.map((p) => [p.user_id, p]));
+      return incoming.map((p) => {
+        const local = localById.get(p.user_id);
+        if (!local) return p;
+        const lastRead =
+          local.last_read_at && (!p.last_read_at || local.last_read_at > p.last_read_at)
+            ? local.last_read_at
+            : p.last_read_at;
+        return { ...p, last_read_at: lastRead };
+      });
+    });
+  }, [conversation.id, conversation.participants]);
   const [otherLastSeen, setOtherLastSeen] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
@@ -117,7 +144,7 @@ export function ChatView({
     ? null
     : ((conversation.participants ?? []).find((p) => p.user_id !== myId)?.user_id ?? null);
   const otherOnline = otherId !== null && onlineUserIds.has(otherId);
-  const myMuted = (conversation.participants ?? []).find((p) => p.user_id === myId)?.muted ?? false;
+  const myMuted = participants.find((p) => p.user_id === myId)?.muted ?? false;
 
   const mergeDeliveries = useCallback(
     (rows: readonly { message_id: string; user_id: string }[]) => {
@@ -165,8 +192,14 @@ export function ChatView({
     try {
       const map = await fetchDeliveries(rows.map((m) => m.id));
       setDeliveries((current) => {
+        // Union, never replace: a delivery that arrived over
+        // Realtime while this fetch was in flight must survive it.
         const next = new Map(current);
-        for (const [id, users] of map) next.set(id, users);
+        for (const [id, users] of map) {
+          const merged = new Set(next.get(id) ?? []);
+          for (const user of users) merged.add(user);
+          next.set(id, merged);
+        }
         return next;
       });
     } catch {
@@ -187,8 +220,16 @@ export function ChatView({
     void fetchMessages(conversation.id, { limit: PAGE_SIZE })
       .then((rows) => {
         if (cancelled) return;
-        setMessages(rows);
-        messageIdsRef.current = new Set(rows.map((m) => m.id));
+        // Merge, never blindly replace (M2): a message that arrived
+        // over Realtime while this fetch was in flight is not in
+        // `rows` yet and must not vanish until the next reload.
+        setMessages((current) => {
+          const byId = new Map(rows.map((m) => [m.id, m]));
+          for (const m of current) if (!byId.has(m.id)) byId.set(m.id, m);
+          const merged = [...byId.values()].sort(compareMessages);
+          messageIdsRef.current = new Set(merged.map((m) => m.id));
+          return merged;
+        });
         setHasMore(rows.length === PAGE_SIZE);
         setLoading(false);
         requestAnimationFrame(scrollToBottom);
@@ -237,7 +278,7 @@ export function ChatView({
       setMessages((current) => {
         if (current.some((m) => m.id === msg.id)) return current;
         messageIdsRef.current = new Set([...messageIdsRef.current, msg.id]);
-        return [...current, msg];
+        return [...current, msg].sort(compareMessages);
       });
       if (msg.sender_id !== myId) {
         markDelivered([msg]);
@@ -251,7 +292,36 @@ export function ChatView({
     [myId, markRead, markDelivered, onConversationChanged, scrollToBottom],
   );
 
-  useChatMessageSubscription(conversation.id, appendMessage);
+  useChatMessageSubscription(conversation.id, appendMessage, {
+    // Edit / delete-for-everyone by the other side (M2).
+    onUpdate: (updated) => {
+      setMessages((current) =>
+        current.some((m) => m.id === updated.id)
+          ? current.map((m) => (m.id === updated.id ? { ...m, ...updated } : m))
+          : current,
+      );
+      onConversationChanged();
+    },
+    // Hard delete / clear history (M2).
+    onDelete: (messageId) => {
+      setMessages((current) => current.filter((m) => m.id !== messageId));
+      messageIdsRef.current.delete(messageId);
+      onConversationChanged();
+    },
+  });
+
+  // Read ticks + mute/member changes follow participant rows (M2).
+  useChatParticipantSubscription(
+    conversation.id,
+    useCallback((participant: ChatParticipant, event: "INSERT" | "UPDATE" | "DELETE") => {
+      setParticipants((current) => {
+        if (event === "DELETE") return current.filter((p) => p.user_id !== participant.user_id);
+        return current.some((p) => p.user_id === participant.user_id)
+          ? current.map((p) => (p.user_id === participant.user_id ? { ...p, ...participant } : p))
+          : [...current, participant];
+      });
+    }, []),
+  );
 
   // A delivery row for one of my messages: merge it if the message
   // is on screen (rows for other conversations are ignored).
@@ -281,10 +351,15 @@ export function ChatView({
     try {
       const older = await fetchMessages(conversation.id, {
         before: oldest.created_at,
+        beforeId: oldest.id,
         limit: PAGE_SIZE,
       });
       setHasMore(older.length === PAGE_SIZE);
-      setMessages((current) => [...older, ...current]);
+      setMessages((current) => {
+        const byId = new Map(current.map((m) => [m.id, m]));
+        for (const m of older) if (!byId.has(m.id)) byId.set(m.id, m);
+        return [...byId.values()].sort(compareMessages);
+      });
       messageIdsRef.current = new Set([...older.map((m) => m.id), ...messageIdsRef.current]);
       void loadDeliveries(older);
       markDelivered(older);
@@ -317,8 +392,7 @@ export function ChatView({
   const deleteMessage = async (msg: ChatMessage) => {
     setMenuFor(null);
     if (!window.confirm(t("Delete this message for everyone?"))) return;
-    try {
-      await deleteMessageForEveryone(msg.id);
+    const applyDeleted = () => {
       setMessages((current) =>
         current.map((m) =>
           m.id === msg.id
@@ -335,7 +409,14 @@ export function ChatView({
         ),
       );
       onConversationChanged();
+    };
+    try {
+      await deleteMessageForEveryone(msg.id);
+      applyDeleted();
     } catch (e) {
+      // H7: row deleted, stored file orphaned — show the deletion
+      // AND surface the cleanup failure.
+      if (e instanceof ChatStorageCleanupError) applyDeleted();
       setError(e instanceof Error ? e.message : t("Could not delete the message"));
     }
   };
@@ -344,13 +425,18 @@ export function ChatView({
     setHeaderMenuOpen(false);
     if (!window.confirm(t("Clear all messages in this chat for everyone? This cannot be undone.")))
       return;
-    try {
-      await clearChatHistory(conversation.id);
+    const applyCleared = () => {
       setMessages([]);
+      messageIdsRef.current = new Set();
       setHasMore(false);
       setDeliveries(new Map());
       onConversationChanged();
+    };
+    try {
+      await clearChatHistory(conversation.id);
+      applyCleared();
     } catch (e) {
+      if (e instanceof ChatStorageCleanupError) applyCleared();
       setError(e instanceof Error ? e.message : t("Could not clear the chat history"));
     }
   };
@@ -395,8 +481,7 @@ export function ChatView({
     return text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text;
   };
 
-  const tickFor = (msg: ChatMessage) =>
-    messageTick(msg, myId, conversation.participants ?? [], deliveries);
+  const tickFor = (msg: ChatMessage) => messageTick(msg, myId, participants, deliveries);
 
   const typingLine =
     typingNames.length === 1
@@ -407,7 +492,7 @@ export function ChatView({
 
   const lastSeenSuffix = otherId && !isGroup ? formatLastSeen(otherLastSeen, lang) : null;
   const headerStatus = isGroup
-    ? `${(conversation.participants ?? []).length} ${t("members")}`
+    ? `${participants.length} ${t("members")}`
     : otherOnline || isLastSeenFresh(otherLastSeen)
       ? t("Online")
       : lastSeenSuffix
