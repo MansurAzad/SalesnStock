@@ -39,7 +39,18 @@ import {
 type AdminClient = SupabaseClient<Database>;
 
 export type NightlyDeliveryResult =
-  | { success: true; providerMessageId: string | null }
+  | {
+      success: true;
+      providerMessageId: string | null;
+      /**
+       * Non-fatal problems the boss should still see (e.g. the PDF
+       * could not be rendered or sent) — present only when non-empty,
+       * so a clean send keeps the old result shape. Surfaced in the
+       * Settings test result; never silently swallowed (2026-12-12:
+       * the PDF failed on Vercel and nobody could see why).
+       */
+      warnings?: string[];
+    }
   | { success: false; retryable: boolean; errorCode: string };
 
 function providerFailure(provider: string, status: number): NightlyDeliveryResult {
@@ -168,20 +179,55 @@ async function postJson(
   }
 }
 
-type RenderedFiles = { png: Uint8Array | null; pdf: Uint8Array | null };
+type RenderedFiles = {
+  png: Uint8Array | null;
+  pdf: Uint8Array | null;
+  /** Human-readable render failures, for logs + delivery warnings. */
+  errors: string[];
+};
 
-/** Render PNG + PDF, each independently optional (null on failure). */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Render PNG + PDF, each independently optional (null on failure).
+ * Failures are logged and returned — a missing PDF must be visible
+ * in the delivery result, not silently skipped.
+ */
 async function renderSummaryFiles(summary: BranchDailySummary): Promise<RenderedFiles> {
+  const errors: string[] = [];
+  let render: typeof import("@/lib/boss-nightly-render.server");
   try {
-    const render = await import("@/lib/boss-nightly-render.server");
-    const [png, pdf] = await Promise.all([
-      render.renderBranchDailySummaryPng(summary).catch(() => null),
-      render.renderBranchDailySummaryPdf(summary).catch(() => null),
-    ]);
-    return { png, pdf };
-  } catch {
-    return { png: null, pdf: null };
+    render = await import("@/lib/boss-nightly-render.server");
+  } catch (error) {
+    const message = `summary render module failed to load: ${errorMessage(error)}`;
+    console.error("Boss nightly render failed", { branch: summary.branchName, message });
+    return { png: null, pdf: null, errors: [message] };
   }
+  const attempt = async (
+    kind: "PNG" | "PDF",
+    fn: () => Promise<Uint8Array>,
+  ): Promise<Uint8Array | null> => {
+    try {
+      return await fn();
+    } catch (error) {
+      const message = `${kind} render failed: ${errorMessage(error)}`;
+      console.error("Boss nightly render failed", { branch: summary.branchName, message });
+      errors.push(message);
+      return null;
+    }
+  };
+  const [png, pdf] = await Promise.all([
+    attempt("PNG", () => render.renderBranchDailySummaryPng(summary)),
+    attempt("PDF", () => render.renderBranchDailySummaryPdf(summary)),
+  ]);
+  return { png, pdf, errors };
+}
+
+function withWarnings(result: NightlyDeliveryResult, warnings: string[]): NightlyDeliveryResult {
+  if (!result.success || warnings.length === 0) return result;
+  return { ...result, warnings: [...(result.warnings ?? []), ...warnings] };
 }
 
 async function telegramPost(
@@ -227,7 +273,8 @@ export async function sendNightlyTelegram(
   if (!opts.chatId) {
     return { success: false, retryable: false, errorCode: "telegram_no_chat_id" };
   }
-  const { png, pdf } = await renderSummaryFiles(summary);
+  const { png, pdf, errors } = await renderSummaryFiles(summary);
+  const warnings = [...errors];
 
   let primary: NightlyDeliveryResult;
   if (png) {
@@ -262,10 +309,16 @@ export async function sendNightlyTelegram(
       new Blob([pdf as BlobPart], { type: "application/pdf" }),
       nightlyFileName(summary, "pdf"),
     );
-    // Best-effort second file: the photo already delivered the figures.
-    await telegramPost(opts.token, "sendDocument", form).catch(() => null);
+    // Second file: the photo already delivered the figures, but a
+    // failed PDF send is reported as a warning, never swallowed.
+    const pdfResult = await telegramPost(opts.token, "sendDocument", form);
+    if (!pdfResult.success) {
+      const message = `PDF send failed: ${pdfResult.errorCode}`;
+      console.error("Boss nightly PDF send failed", { branch: summary.branchName, message });
+      warnings.push(message);
+    }
   }
-  return primary;
+  return withWarnings(primary, warnings);
 }
 
 function nightlyEmailHtml(summary: BranchDailySummary): string {
@@ -308,7 +361,7 @@ export async function sendNightlyEmail(
   if (!opts.to) {
     return { success: false, retryable: false, errorCode: "email_no_recipient" };
   }
-  const { png, pdf } = await renderSummaryFiles(summary);
+  const { png, pdf, errors } = await renderSummaryFiles(summary);
   const attachments: { filename: string; content: string; type: string }[] = [];
   if (png) {
     attachments.push({
@@ -331,7 +384,7 @@ export async function sendNightlyEmail(
       type: "image/svg+xml",
     });
   }
-  return postJson(
+  const result = await postJson(
     "resend",
     "https://api.resend.com/emails",
     { Authorization: `Bearer ${opts.apiKey}`, "Content-Type": "application/json" },
@@ -344,6 +397,7 @@ export async function sendNightlyEmail(
       attachments,
     },
   );
+  return withWarnings(result, errors);
 }
 
 export type NightlyBranchDelivery = {

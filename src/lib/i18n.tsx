@@ -627,6 +627,7 @@ const dict: Record<string, string> = {
   "Nothing to send — enable email or Telegram first.":
     "পাঠানোর কিছু নেই — প্রথমে ইমেইল বা টেলিগ্রাম চালু করুন।",
   Sent: "পাঠানো",
+  "Sent, but with warnings": "পাঠানো হয়েছে, তবে সতর্কবার্তা আছে",
   Failed: "ব্যর্থ",
   "Last test:": "শেষ পরীক্ষা:",
   "No test sent yet": "এখনো কোনো পরীক্ষা পাঠানো হয়নি",
