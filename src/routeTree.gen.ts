@@ -27,6 +27,7 @@ import { Route as AuthenticatedInstallmentsRouteImport } from './routes/_authent
 import { Route as AuthenticatedInventoryRouteImport } from './routes/_authenticated/inventory'
 import { Route as AuthenticatedLabelsRouteImport } from './routes/_authenticated/labels'
 import { Route as AuthenticatedMyShopReportRouteImport } from './routes/_authenticated/my-shop-report'
+import { Route as AuthenticatedNightlyReportsRouteImport } from './routes/_authenticated/nightly-reports'
 import { Route as AuthenticatedPosRouteImport } from './routes/_authenticated/pos'
 import { Route as AuthenticatedPurchasesRouteImport } from './routes/_authenticated/purchases'
 import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticated/reports'
@@ -50,6 +51,7 @@ import { Route as AuthenticatedImeiImeiRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedKistiReceiptInstallmentIdRouteImport } from './routes/_authenticated/kisti-receipt.$installmentId'
 import { Route as AuthenticatedPurchasePrintPurchaseIdRouteImport } from './routes/_authenticated/purchase-print.$purchaseId'
 import { Route as AuthenticatedReceiptSaleIdRouteImport } from './routes/_authenticated/receipt.$saleId'
+import { Route as ApiNightlyReportsRunRouteImport } from './routes/api/nightly-reports/run'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -141,6 +143,12 @@ const AuthenticatedMyShopReportRoute =
   AuthenticatedMyShopReportRouteImport.update({
     id: '/my-shop-report',
     path: '/my-shop-report',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedNightlyReportsRoute =
+  AuthenticatedNightlyReportsRouteImport.update({
+    id: '/nightly-reports',
+    path: '/nightly-reports',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedPosRoute = AuthenticatedPosRouteImport.update({
@@ -262,6 +270,11 @@ const AuthenticatedReceiptSaleIdRoute =
     path: '/receipt/$saleId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const ApiNightlyReportsRunRoute = ApiNightlyReportsRunRouteImport.update({
+  id: '/api/nightly-reports/run',
+  path: '/api/nightly-reports/run',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -281,6 +294,7 @@ export interface FileRoutesByFullPath {
   '/inventory': typeof AuthenticatedInventoryRoute
   '/labels': typeof AuthenticatedLabelsRoute
   '/my-shop-report': typeof AuthenticatedMyShopReportRoute
+  '/nightly-reports': typeof AuthenticatedNightlyReportsRoute
   '/pos': typeof AuthenticatedPosRoute
   '/purchases': typeof AuthenticatedPurchasesRoute
   '/reports': typeof AuthenticatedReportsRoute
@@ -304,6 +318,7 @@ export interface FileRoutesByFullPath {
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
   '/purchase-print/$purchaseId': typeof AuthenticatedPurchasePrintPurchaseIdRoute
   '/receipt/$saleId': typeof AuthenticatedReceiptSaleIdRoute
+  '/api/nightly-reports/run': typeof ApiNightlyReportsRunRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -323,6 +338,7 @@ export interface FileRoutesByTo {
   '/inventory': typeof AuthenticatedInventoryRoute
   '/labels': typeof AuthenticatedLabelsRoute
   '/my-shop-report': typeof AuthenticatedMyShopReportRoute
+  '/nightly-reports': typeof AuthenticatedNightlyReportsRoute
   '/pos': typeof AuthenticatedPosRoute
   '/purchases': typeof AuthenticatedPurchasesRoute
   '/reports': typeof AuthenticatedReportsRoute
@@ -346,6 +362,7 @@ export interface FileRoutesByTo {
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
   '/purchase-print/$purchaseId': typeof AuthenticatedPurchasePrintPurchaseIdRoute
   '/receipt/$saleId': typeof AuthenticatedReceiptSaleIdRoute
+  '/api/nightly-reports/run': typeof ApiNightlyReportsRunRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -367,6 +384,7 @@ export interface FileRoutesById {
   '/_authenticated/inventory': typeof AuthenticatedInventoryRoute
   '/_authenticated/labels': typeof AuthenticatedLabelsRoute
   '/_authenticated/my-shop-report': typeof AuthenticatedMyShopReportRoute
+  '/_authenticated/nightly-reports': typeof AuthenticatedNightlyReportsRoute
   '/_authenticated/pos': typeof AuthenticatedPosRoute
   '/_authenticated/purchases': typeof AuthenticatedPurchasesRoute
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
@@ -390,6 +408,7 @@ export interface FileRoutesById {
   '/_authenticated/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
   '/_authenticated/purchase-print/$purchaseId': typeof AuthenticatedPurchasePrintPurchaseIdRoute
   '/_authenticated/receipt/$saleId': typeof AuthenticatedReceiptSaleIdRoute
+  '/api/nightly-reports/run': typeof ApiNightlyReportsRunRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -411,6 +430,7 @@ export interface FileRouteTypes {
     | '/inventory'
     | '/labels'
     | '/my-shop-report'
+    | '/nightly-reports'
     | '/pos'
     | '/purchases'
     | '/reports'
@@ -434,6 +454,7 @@ export interface FileRouteTypes {
     | '/kisti-receipt/$installmentId'
     | '/purchase-print/$purchaseId'
     | '/receipt/$saleId'
+    | '/api/nightly-reports/run'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -453,6 +474,7 @@ export interface FileRouteTypes {
     | '/inventory'
     | '/labels'
     | '/my-shop-report'
+    | '/nightly-reports'
     | '/pos'
     | '/purchases'
     | '/reports'
@@ -476,6 +498,7 @@ export interface FileRouteTypes {
     | '/kisti-receipt/$installmentId'
     | '/purchase-print/$purchaseId'
     | '/receipt/$saleId'
+    | '/api/nightly-reports/run'
   id:
     | '__root__'
     | '/'
@@ -496,6 +519,7 @@ export interface FileRouteTypes {
     | '/_authenticated/inventory'
     | '/_authenticated/labels'
     | '/_authenticated/my-shop-report'
+    | '/_authenticated/nightly-reports'
     | '/_authenticated/pos'
     | '/_authenticated/purchases'
     | '/_authenticated/reports'
@@ -519,6 +543,7 @@ export interface FileRouteTypes {
     | '/_authenticated/kisti-receipt/$installmentId'
     | '/_authenticated/purchase-print/$purchaseId'
     | '/_authenticated/receipt/$saleId'
+    | '/api/nightly-reports/run'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -534,6 +559,7 @@ export interface RootRouteChildren {
   ApiDueRemindersRoute: typeof ApiDueRemindersRoute
   ApiIceServersRoute: typeof ApiIceServersRoute
   ApiInsightsRoute: typeof ApiInsightsRoute
+  ApiNightlyReportsRunRoute: typeof ApiNightlyReportsRunRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -662,6 +688,13 @@ declare module '@tanstack/react-router' {
       path: '/my-shop-report'
       fullPath: '/my-shop-report'
       preLoaderRoute: typeof AuthenticatedMyShopReportRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/nightly-reports': {
+      id: '/_authenticated/nightly-reports'
+      path: '/nightly-reports'
+      fullPath: '/nightly-reports'
+      preLoaderRoute: typeof AuthenticatedNightlyReportsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/pos': {
@@ -825,6 +858,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedReceiptSaleIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/nightly-reports/run': {
+      id: '/api/nightly-reports/run'
+      path: '/api/nightly-reports/run'
+      fullPath: '/api/nightly-reports/run'
+      preLoaderRoute: typeof ApiNightlyReportsRunRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -844,6 +884,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedInventoryRoute: typeof AuthenticatedInventoryRoute
   AuthenticatedLabelsRoute: typeof AuthenticatedLabelsRoute
   AuthenticatedMyShopReportRoute: typeof AuthenticatedMyShopReportRoute
+  AuthenticatedNightlyReportsRoute: typeof AuthenticatedNightlyReportsRoute
   AuthenticatedPosRoute: typeof AuthenticatedPosRoute
   AuthenticatedPurchasesRoute: typeof AuthenticatedPurchasesRoute
   AuthenticatedReportsRoute: typeof AuthenticatedReportsRoute
@@ -876,6 +917,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedInventoryRoute: AuthenticatedInventoryRoute,
   AuthenticatedLabelsRoute: AuthenticatedLabelsRoute,
   AuthenticatedMyShopReportRoute: AuthenticatedMyShopReportRoute,
+  AuthenticatedNightlyReportsRoute: AuthenticatedNightlyReportsRoute,
   AuthenticatedPosRoute: AuthenticatedPosRoute,
   AuthenticatedPurchasesRoute: AuthenticatedPurchasesRoute,
   AuthenticatedReportsRoute: AuthenticatedReportsRoute,
@@ -910,6 +952,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDueRemindersRoute: ApiDueRemindersRoute,
   ApiIceServersRoute: ApiIceServersRoute,
   ApiInsightsRoute: ApiInsightsRoute,
+  ApiNightlyReportsRunRoute: ApiNightlyReportsRunRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

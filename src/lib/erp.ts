@@ -91,7 +91,8 @@ export type MenuKey =
   | "audit"
   | "settings"
   | "boss"
-  | "my-shop-report";
+  | "my-shop-report"
+  | "nightly-reports";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -165,6 +166,15 @@ export function canAccessMenu(
   // is not theirs. The branch itself is enforced on the page
   // (managerReportBranch fails closed on a missing branch).
   if (menu === "my-shop-report") return canAccessManagerReport(user.roles);
+  // Nightly 11pm reports: Super Admin (combined + all branches) and
+  // the branch managers who receive them (branch_manager for brand
+  // shops, dealer_admin for the dealer house). RLS (0086) scopes
+  // every manager to their own branch; owner/auditor/accountant/
+  // sales never qualify and it is not grantable via extra_menus.
+  if (menu === "nightly-reports")
+    return user.roles.some((role) =>
+      ["super_admin", "branch_manager", "dealer_admin"].includes(role),
+    );
   // The owner sees ONLY the boss dashboard plus the nightly-settings
   // card inside Settings (reached from the boss dashboard, never from a
   // menu entry). No other menu, no matter what extra_menus rows exist —
@@ -195,7 +205,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
   );
   if (direct) return direct.key;
   const adminRoute = (
-    ["branches", "users", "audit", "settings", "boss", "my-shop-report"] as const
+    ["branches", "users", "audit", "settings", "boss", "my-shop-report", "nightly-reports"] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;
   return null;

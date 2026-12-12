@@ -1,0 +1,93 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { dhakaDate } from "@/lib/date";
+
+/**
+ * Nightly 11pm branch reports — generation endpoint.
+ *
+ * Schedule lives in vercel.json (`0 17 * * *` = 23:00 Dhaka).
+ * Vercel Cron authenticates with the same `CRON_SECRET` Bearer token
+ * as /api/due-reminders and /api/boss-nightly. A signed-in Super
+ * Admin may also run it manually (the "এখনই তৈরি করুন" button sends
+ * the session JWT) — the owner and every other role fail closed.
+ *
+ * Optional date: `?date=YYYY-MM-DD` (GET) or JSON `{ "date": ... }`
+ * (POST); default is today in Dhaka. Regenerating a date overwrites
+ * that date's files (deterministic storage paths + upsert, 0086).
+ * On the last day of a month the nightly run ALSO generates that
+ * month's monthly reports. A Super Admin can generate a chosen
+ * month anytime with `{ "monthly": "YYYY-MM" }` / `?monthly=YYYY-MM`
+ * (monthly only, no daily run).
+ *
+ * Generation is heavy (PDF + PNG per branch): allow the platform's
+ * longer function budget where supported.
+ */
+export const Route = createFileRoute("/api/nightly-reports/run")({
+  server: {
+    handlers: {
+      GET: async ({ request }) => run(request),
+      POST: async ({ request }) => run(request),
+    },
+  },
+});
+
+async function run(request: Request): Promise<Response> {
+  const { authenticateReminderCron } =
+    await import("@/integrations/supabase/reminder-cron-auth.server");
+  const cronError = authenticateReminderCron(request);
+  if (cronError) {
+    // Not the cron: a Super Admin manual run is the only other way in.
+    // (When CRON_SECRET is unset the cron auth returns 500 — a manual
+    // run must still work, so fall through to the JWT check either way;
+    // a request with neither credential fails there with 401/403.)
+    const { authenticateSuperAdmin } = await import("@/lib/nightly-admin-auth.server");
+    const admin = await authenticateSuperAdmin(request);
+    if (admin instanceof Response) return admin;
+  }
+
+  const url = new URL(request.url);
+  let date = url.searchParams.get("date")?.trim() || "";
+  let monthly = url.searchParams.get("monthly")?.trim() || "";
+  if (request.method === "POST") {
+    const body = (await request.json().catch(() => null)) as {
+      date?: unknown;
+      monthly?: unknown;
+    } | null;
+    if (!date && typeof body?.date === "string") date = body.date.trim();
+    if (!monthly && typeof body?.monthly === "string") monthly = body.monthly.trim();
+  }
+  if (monthly && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthly)) {
+    return new Response("Invalid month, use YYYY-MM", { status: 400 });
+  }
+  if (!date) date = dhakaDate(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return new Response("Invalid date, use YYYY-MM-DD", { status: 400 });
+  }
+
+  const { adminClient } = await import("@/lib/push-server.server");
+  const { admin, problem } = await adminClient();
+  if (!admin) {
+    console.error("[nightly-reports] server client unavailable:", problem);
+    return Response.json({ error: problem ?? "Server not configured" }, { status: 500 });
+  }
+
+  try {
+    if (monthly) {
+      const { runMonthlyReports } = await import("@/lib/nightly-reports.server");
+      const result = await runMonthlyReports(admin, monthly);
+      const failed = result.branches.filter((b) => b.error).length;
+      return Response.json(
+        { monthly: result },
+        { status: failed > 0 && failed === result.branches.length ? 502 : 200 },
+      );
+    }
+    const { runNightlyReports } = await import("@/lib/nightly-reports.server");
+    const result = await runNightlyReports(admin, date);
+    const failed = result.branches.filter((b) => b.error).length;
+    return Response.json(result, {
+      status: failed > 0 && failed === result.branches.length ? 502 : 200,
+    });
+  } catch (e) {
+    console.error("[nightly-reports] run failed", (e as Error).message);
+    return Response.json({ error: "Nightly report generation failed" }, { status: 502 });
+  }
+}

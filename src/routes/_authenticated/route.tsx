@@ -45,6 +45,7 @@ import {
   History,
   Wrench,
   MessageSquare,
+  MoonStar,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -53,6 +54,7 @@ import { ChatBell } from "@/components/ChatBell";
 import { UserAvatar } from "@/components/UserAvatar";
 import { Messenger } from "@/components/Messenger";
 import { ChatCallProvider } from "@/components/ChatCallProvider";
+import { NightlyAutoSaveRunner } from "@/components/NightlyAutoSave";
 import { openMessenger } from "@/lib/messenger";
 import { useEffect, useState } from "react";
 import { logoSrc } from "@/lib/brand";
@@ -93,6 +95,9 @@ const nav = [
   { key: "reports", to: "/reports", label: "Reports", icon: FileBarChart },
   { key: "insights", to: "/insights", label: "AI insights", icon: Sparkles },
   { key: "boss", to: "/boss", label: "Owner dashboard", icon: Crown },
+  // Nightly 11pm reports: Super Admin + branch/dealer-house managers
+  // (canAccessMenu gates "nightly-reports"; RLS scopes managers).
+  { key: "nightly-reports", to: "/nightly-reports", label: "Nightly reports", icon: MoonStar },
   { key: "branches", to: "/branches", label: "Branches", icon: Store, hq: true },
   { key: "users", to: "/users", label: "Users", icon: ShieldCheck, hq: true },
   { key: "sync", to: "/sync", label: "Offline sync", icon: RefreshCw },
@@ -349,6 +354,8 @@ function Layout() {
       {/* In-app chat: the FAB (with the unread badge) and the panel
           itself, available on every page in the normal layout. */}
       <ChatFab />
+      {/* Nightly report auto-save pass (no-op unless enabled). */}
+      <NightlyAutoSaveRunner />
       <Messenger />
       {/* Audio calls: incoming ring + call screen on every page. */}
       <ChatCallProvider />

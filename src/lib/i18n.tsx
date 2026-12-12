@@ -1063,6 +1063,46 @@ const dict: Record<string, string> = {
   "Could not delete the kisti payment": "কিস্তির পেমেন্ট মোছা যায়নি",
   "The kisti and its cash-book entry move together — the plan status follows from what is paid. To remove the collection entirely, delete it instead.":
     "কিস্তি ও তার ক্যাশবুক এন্ট্রি একসাথে বদলায় — পরিকল্পনার অবস্থা পরিশোধিত পরিমাণ অনুযায়ী বদলায়। সংগ্রহটি পুরোপুরি সরাতে চাইলে মুছে ফেলুন।",
+  // Nightly 11pm reports (0086).
+  "Nightly reports": "রাতের রিপোর্ট",
+  "Every night at 11pm: sales, stock, expense and due reports as one PDF and four images.":
+    "প্রতিদিন রাত ১১টায়: বিক্রি, স্টক, খরচ ও বকেয়া রিপোর্ট — একটি PDF ও চারটি ছবি।",
+  "Nightly reports are only for Super Admin and branch managers.":
+    "রাতের রিপোর্ট শুধু সুপার অ্যাডমিন ও শাখা ম্যানেজারদের জন্য।",
+  "Report date": "রিপোর্টের তারিখ",
+  "Save all (PDF + images)": "সব সেভ করুন (PDF + ছবি)",
+  "Reports saved to your phone": "রিপোর্ট ফোনে সেভ হয়েছে",
+  "Download failed": "ডাউনলোড হয়নি",
+  "Could not load reports": "রিপোর্ট লোড করা যায়নি",
+  "No report for this date yet. Reports are made every night at 11pm.":
+    "এই তারিখের রিপোর্ট এখনো তৈরি হয়নি। প্রতিদিন রাত ১১টায় রিপোর্ট তৈরি হয়।",
+  "No report for this date yet.": "এই তারিখের রিপোর্ট এখনো তৈরি হয়নি।",
+  "Today's reports are ready. Tap Save all to keep the PDF and images on this phone.":
+    "আজকের রিপোর্ট তৈরি। PDF ও ছবিগুলো এই ফোনে রাখতে ‘সব সেভ করুন’ চাপুন।",
+  "All branches together": "সব শাখা একসাথে",
+  "Create now": "এখনই তৈরি করুন",
+  "Creating reports…": "রিপোর্ট তৈরি হচ্ছে…",
+  "Automatic every night at 11pm": "প্রতিদিন রাত ১১টায় অটোমেটিক তৈরি হয়",
+  "Reports created and managers notified": "রিপোর্ট তৈরি হয়েছে, ম্যানেজারদের জানানো হয়েছে",
+  "Report generation failed": "রিপোর্ট তৈরি হয়নি",
+  "branches failed — see server log": "টি শাখা ব্যর্থ — সার্ভার লগ দেখুন",
+  "Sign in required": "লগইন দরকার",
+  "Auto-save reports to phone": "রিপোর্ট ফোনে অটো-সেভ",
+  "Reports are ready every night at 11pm. A phone app cannot save files while it is closed, so with this on, the PDF and images are saved to your phone when you open the app (or tap the notification).":
+    "রিপোর্ট প্রতিদিন রাত ১১টায় তৈরি হয়। অ্যাপ বন্ধ থাকলে ফোনে ফাইল সেভ করা যায় না, তাই এটি চালু থাকলে অ্যাপ খুললেই (বা নোটিফিকেশনে ট্যাপ করলেই) PDF ও ছবি ফোনে সেভ হবে।",
+  "Saving folder": "সেভের ফোল্ডার",
+  "You will choose a folder once; after that saving is automatic.":
+    "একবার ফোল্ডার বেছে নিলেই পরে অটোমেটিক সেভ হবে।",
+  "This phone's browser cannot pick a folder, so use the one-tap Save all button on the reports page — files go to Downloads.":
+    "এই ফোনের ব্রাউজারে ফোল্ডার বাছা যায় না, তাই রিপোর্ট পেজের ‘সব সেভ করুন’ বাটন চাপুন — ফাইল Downloads-এ যাবে।",
+  "report files waiting to be saved": "টি রিপোর্ট ফাইল সেভের অপেক্ষায়",
+  "Choose saving folder": "সেভের ফোল্ডার বাছুন",
+  "Folder not chosen — auto-save stays off": "ফোল্ডার বাছা হয়নি — অটো-সেভ বন্ধ থাকল",
+  "Report month": "রিপোর্টের মাস",
+  "Create monthly report": "মাসিক রিপোর্ট তৈরি করুন",
+  "Automatic on the last night of the month": "মাসের শেষ রাতে অটোমেটিক তৈরি হয়",
+  "No monthly report for this month yet. It is made on the last night of the month.":
+    "এই মাসের মাসিক রিপোর্ট এখনো তৈরি হয়নি। মাসের শেষ রাতে তৈরি হয়।",
 };
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (s: string) => string }>({

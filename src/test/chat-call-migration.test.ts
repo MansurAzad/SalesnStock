@@ -87,7 +87,7 @@ describe("audio calls migration (0082)", () => {
       entries: { idx: number; tag: string }[];
     };
     expect(journal.entries.find((e) => e.idx === 82)?.tag).toBe("0082_chat_calls");
-    expect(viteConfigRaw).toContain('importScripts: ["push-sw-v4.js"]');
+    expect(viteConfigRaw).toContain('importScripts: ["push-sw-v5.js"]');
   });
 
   it("touches no money, stock, sales or transfer table or function", () => {
