@@ -7,14 +7,16 @@
  * delivers it through the channels the boss enabled in Settings.
  *
  * Delivery notes (see docs/boss-nightly.md for the full story):
- *  - Telegram: the SVG is sent as a document via `sendDocument` — the
- *    server has no canvas, so a true PNG cannot be rasterised here without
- *    a native dependency (sharp / resvg). The SVG opens as an image on the
- *    phone and can be saved to the gallery; the in-app download button is
- *    the one that produces a real PNG.
+ *  - Telegram: a real PNG photo (sendPhoto, caption = text summary)
+ *    followed by a one-page PDF document (sendDocument). The old SVG
+ *    document showed blank on Telegram Android (no SVG preview), so
+ *    PNG/PDF are rendered server-side via the lazy-loaded
+ *    boss-nightly-render.server.ts (sharp + pdf-lib); if rendering
+ *    fails the SVG document is sent as before so a summary always
+ *    arrives.
  *  - Email: Resend, the same provider + env vars as the due-reminder
  *    worker (`RESEND_API_KEY`, `REMINDER_EMAIL_FROM`). The summary is an
- *    HTML table in the body with the SVG attached.
+ *    HTML table in the body with the PNG + PDF attached (SVG fallback).
  *  - Secrets come from env vars only. The bot token is `TELEGRAM_BOT_TOKEN`
  *    (already used by due reminders); the chat id, email address, toggles
  *    and time come from `app_settings` — never the token, because that
@@ -166,33 +168,31 @@ async function postJson(
   }
 }
 
-/**
- * Send one branch summary to Telegram as a document (SVG file + caption).
- * The bot token comes from `TELEGRAM_BOT_TOKEN`; the chat id from settings.
- */
-export async function sendNightlyTelegram(
-  summary: BranchDailySummary,
-  opts: { token: string | undefined; chatId: string | null },
+type RenderedFiles = { png: Uint8Array | null; pdf: Uint8Array | null };
+
+/** Render PNG + PDF, each independently optional (null on failure). */
+async function renderSummaryFiles(summary: BranchDailySummary): Promise<RenderedFiles> {
+  try {
+    const render = await import("@/lib/boss-nightly-render.server");
+    const [png, pdf] = await Promise.all([
+      render.renderBranchDailySummaryPng(summary).catch(() => null),
+      render.renderBranchDailySummaryPdf(summary).catch(() => null),
+    ]);
+    return { png, pdf };
+  } catch {
+    return { png: null, pdf: null };
+  }
+}
+
+async function telegramPost(
+  token: string,
+  method: "sendPhoto" | "sendDocument",
+  form: FormData,
 ): Promise<NightlyDeliveryResult> {
-  if (!opts.token) {
-    return { success: false, retryable: false, errorCode: "telegram_not_configured" };
-  }
-  if (!opts.chatId) {
-    return { success: false, retryable: false, errorCode: "telegram_no_chat_id" };
-  }
-  const svg = renderBranchDailySummarySvg(summary);
-  const form = new FormData();
-  form.append("chat_id", opts.chatId);
-  form.append("caption", telegramCaption(summary));
-  form.append(
-    "document",
-    new Blob([svg], { type: "image/svg+xml" }),
-    nightlyFileName(summary, "svg"),
-  );
   try {
     const response = await fetch(
-      `https://api.telegram.org/bot${encodeURIComponent(opts.token)}/sendDocument`,
-      { method: "POST", body: form, signal: AbortSignal.timeout(15_000) },
+      `https://api.telegram.org/bot${encodeURIComponent(token)}/${method}`,
+      { method: "POST", body: form, signal: AbortSignal.timeout(30_000) },
     );
     if (!response.ok) return providerFailure("telegram", response.status);
     const result = (await response.json().catch(() => null)) as {
@@ -209,6 +209,63 @@ export async function sendNightlyTelegram(
   } catch {
     return { success: false, retryable: true, errorCode: "telegram_network_error" };
   }
+}
+
+/**
+ * Send one branch summary to Telegram: PNG photo with the text caption
+ * first, then the PDF document. Falls back to the old SVG document if
+ * PNG rendering fails; a PDF failure never blocks the photo.
+ * The bot token comes from `TELEGRAM_BOT_TOKEN`; the chat id from settings.
+ */
+export async function sendNightlyTelegram(
+  summary: BranchDailySummary,
+  opts: { token: string | undefined; chatId: string | null },
+): Promise<NightlyDeliveryResult> {
+  if (!opts.token) {
+    return { success: false, retryable: false, errorCode: "telegram_not_configured" };
+  }
+  if (!opts.chatId) {
+    return { success: false, retryable: false, errorCode: "telegram_no_chat_id" };
+  }
+  const { png, pdf } = await renderSummaryFiles(summary);
+
+  let primary: NightlyDeliveryResult;
+  if (png) {
+    const form = new FormData();
+    form.append("chat_id", opts.chatId);
+    form.append("caption", telegramCaption(summary));
+    form.append(
+      "photo",
+      new Blob([png as BlobPart], { type: "image/png" }),
+      nightlyFileName(summary, "png"),
+    );
+    primary = await telegramPost(opts.token, "sendPhoto", form);
+  } else {
+    const form = new FormData();
+    form.append("chat_id", opts.chatId);
+    form.append("caption", telegramCaption(summary));
+    form.append(
+      "document",
+      new Blob([renderBranchDailySummarySvg(summary)], { type: "image/svg+xml" }),
+      nightlyFileName(summary, "svg"),
+    );
+    primary = await telegramPost(opts.token, "sendDocument", form);
+  }
+  if (!primary.success) return primary;
+
+  if (pdf) {
+    const form = new FormData();
+    form.append("chat_id", opts.chatId);
+    form.append("caption", `Daily summary PDF — ${summary.branchName} (${summary.date})`);
+    form.append(
+      "document",
+      new Blob([pdf as BlobPart], { type: "application/pdf" }),
+      nightlyFileName(summary, "pdf"),
+    );
+    // Best-effort second file: the photo already delivered the figures.
+    await telegramPost(opts.token, "sendDocument", form).catch(() => null);
+  }
+  return primary;
 }
 
 function nightlyEmailHtml(summary: BranchDailySummary): string {
@@ -232,14 +289,14 @@ function nightlyEmailHtml(summary: BranchDailySummary): string {
   return (
     `<h2 style="font-family:system-ui,sans-serif;color:#14532d;">Daily summary — ${summary.branchName} (${summary.date})</h2>` +
     `<table style="border-collapse:collapse;font-family:system-ui,sans-serif;font-size:15px;">${body}</table>` +
-    `<p style="font-family:system-ui,sans-serif;color:#94a3b8;font-size:13px;">The full summary image is attached as an SVG file. Figures cover up to the send time; sales after that appear in the next nightly summary.</p>`
+    `<p style="font-family:system-ui,sans-serif;color:#94a3b8;font-size:13px;">The full summary is attached as a PNG image and a PDF file. Figures cover up to the send time; sales after that appear in the next nightly summary.</p>`
   );
 }
 
 /**
  * Send one branch summary by email via Resend (same provider + env vars as
- * the due-reminder worker). The SVG image is attached; the figures are also
- * in the body as an HTML table.
+ * the due-reminder worker). PNG + PDF are attached (SVG fallback if
+ * rendering fails); the figures are also in the body as an HTML table.
  */
 export async function sendNightlyEmail(
   summary: BranchDailySummary,
@@ -251,7 +308,29 @@ export async function sendNightlyEmail(
   if (!opts.to) {
     return { success: false, retryable: false, errorCode: "email_no_recipient" };
   }
-  const svg = renderBranchDailySummarySvg(summary);
+  const { png, pdf } = await renderSummaryFiles(summary);
+  const attachments: { filename: string; content: string; type: string }[] = [];
+  if (png) {
+    attachments.push({
+      filename: nightlyFileName(summary, "png"),
+      content: Buffer.from(png).toString("base64"),
+      type: "image/png",
+    });
+  }
+  if (pdf) {
+    attachments.push({
+      filename: nightlyFileName(summary, "pdf"),
+      content: Buffer.from(pdf).toString("base64"),
+      type: "application/pdf",
+    });
+  }
+  if (attachments.length === 0) {
+    attachments.push({
+      filename: nightlyFileName(summary, "svg"),
+      content: Buffer.from(renderBranchDailySummarySvg(summary), "utf8").toString("base64"),
+      type: "image/svg+xml",
+    });
+  }
   return postJson(
     "resend",
     "https://api.resend.com/emails",
@@ -262,13 +341,7 @@ export async function sendNightlyEmail(
       subject: `Daily summary — ${summary.branchName} (${summary.date})`,
       text: branchDailySummaryText(summary),
       html: nightlyEmailHtml(summary),
-      attachments: [
-        {
-          filename: nightlyFileName(summary, "svg"),
-          content: Buffer.from(svg, "utf8").toString("base64"),
-          type: "image/svg+xml",
-        },
-      ],
+      attachments,
     },
   );
 }

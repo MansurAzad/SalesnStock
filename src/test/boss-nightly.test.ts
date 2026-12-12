@@ -236,7 +236,7 @@ describe("nightly senders", () => {
     });
   });
 
-  it("Telegram sends the SVG as a document with the summary caption", async () => {
+  it("Telegram sends a PNG photo with caption, then the PDF document", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(Response.json({ ok: true, result: { message_id: 42 } }));
@@ -244,17 +244,23 @@ describe("nightly senders", () => {
 
     const result = await sendNightlyTelegram(summary, { token: "bot-token", chatId: "123" });
     expect(result).toEqual({ success: true, providerMessageId: "42" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("https://api.telegram.org/botbot-token/sendDocument");
+    expect(url).toBe("https://api.telegram.org/botbot-token/sendPhoto");
     const body = options.body as FormData;
     expect(body.get("chat_id")).toBe("123");
     expect(String(body.get("caption"))).toContain("Vivo Mouchak");
-    const file = body.get("document") as File;
-    expect(file.name).toBe("daily-summary-vivo-mouchak-2026-12-05.svg");
-    expect(file.type).toBe("image/svg+xml");
-    expect(file.size).toBeGreaterThan(0);
-    // The file body is the SVG from renderBranchDailySummarySvg, covered
-    // by the renderer tests above (jsdom cannot read a File back to text).
+    const photo = body.get("photo") as File;
+    expect(photo.name).toBe("daily-summary-vivo-mouchak-2026-12-05.png");
+    expect(photo.type).toBe("image/png");
+    expect(photo.size).toBeGreaterThan(1000);
+    const [pdfUrl, pdfOptions] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(pdfUrl).toBe("https://api.telegram.org/botbot-token/sendDocument");
+    const pdfBody = pdfOptions.body as FormData;
+    const pdf = pdfBody.get("document") as File;
+    expect(pdf.name).toBe("daily-summary-vivo-mouchak-2026-12-05.pdf");
+    expect(pdf.type).toBe("application/pdf");
+    expect(pdf.size).toBeGreaterThan(1000);
   });
 
   it("Telegram marks a 500 as retryable", async () => {
@@ -280,7 +286,7 @@ describe("nightly senders", () => {
     });
   });
 
-  it("email sends via Resend with the SVG attached", async () => {
+  it("email sends via Resend with PNG + PDF attached", async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ id: "email-1" }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -299,9 +305,16 @@ describe("nightly senders", () => {
     };
     expect(body.to).toEqual(["boss@example.com"]);
     expect(body.subject).toContain("Vivo Mouchak");
-    expect(body.attachments[0]?.filename).toBe("daily-summary-vivo-mouchak-2026-12-05.svg");
-    expect(Buffer.from(body.attachments[0]?.content ?? "", "base64").toString("utf8")).toContain(
-      "<svg ",
+    expect(body.attachments.map((a) => a.filename)).toEqual([
+      "daily-summary-vivo-mouchak-2026-12-05.png",
+      "daily-summary-vivo-mouchak-2026-12-05.pdf",
+    ]);
+    // PNG magic bytes + PDF header prove real rendered files, not SVG.
+    expect(Buffer.from(body.attachments[0]?.content ?? "", "base64").subarray(0, 4)).toEqual(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    );
+    expect(Buffer.from(body.attachments[1]?.content ?? "", "base64").toString("utf8", 0, 5)).toBe(
+      "%PDF-",
     );
   });
 });
