@@ -51,14 +51,10 @@ import {
   type NightlyReportKind,
   type RawExpenseRow,
 } from "@/lib/nightly-reports";
-import {
-  renderBranchImage,
-  renderBranchMonthlyPdf,
-  renderBranchPdf,
-  renderCombinedImage,
-  renderCombinedMonthlyPdf,
-  renderCombinedPdf,
-} from "@/lib/nightly-reports-render.server";
+// Rendering (pdf-lib/fontkit/sharp/base64 fonts) is loaded lazily
+// inside generation only, so the SSR entry for normal pages never
+// pulls the heavy report deps into its module graph.
+const loadRender = () => import("@/lib/nightly-reports-render.server");
 import {
   sendToSubscriptions,
   vapidFromEnv,
@@ -188,6 +184,7 @@ async function storeFile(
 async function branchFiles(
   b: BranchNightlyReport,
 ): Promise<{ kind: NightlyReportKind; bytes: Uint8Array }[]> {
+  const { renderBranchPdf, renderBranchImage } = await loadRender();
   const files: { kind: NightlyReportKind; bytes: Uint8Array }[] = [
     { kind: "pdf", bytes: await renderBranchPdf(b) },
   ];
@@ -203,6 +200,7 @@ async function branchFiles(
 async function combinedFiles(
   c: CombinedNightlyReport,
 ): Promise<{ kind: NightlyReportKind; bytes: Uint8Array }[]> {
+  const { renderCombinedPdf, renderCombinedImage } = await loadRender();
   const files: { kind: NightlyReportKind; bytes: Uint8Array }[] = [
     { kind: "combined_pdf", bytes: await renderCombinedPdf(c) },
     { kind: "combined_image_summary", bytes: await renderCombinedImage(c, "summary") },
@@ -492,7 +490,7 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
         date: to,
         branchId: branch.id,
         kind: "monthly_pdf",
-        bytes: await renderBranchMonthlyPdf(report),
+        bytes: await (await loadRender()).renderBranchMonthlyPdf(report),
         periodType: "monthly",
       });
       entry.files = 1;
@@ -526,7 +524,7 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
       date: to,
       branchId: null,
       kind: "combined_monthly_pdf",
-      bytes: await renderCombinedMonthlyPdf(combined),
+      bytes: await (await loadRender()).renderCombinedMonthlyPdf(combined),
       periodType: "monthly",
     });
     result.combinedFiles = 1;
