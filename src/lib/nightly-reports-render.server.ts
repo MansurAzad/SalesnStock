@@ -4,15 +4,17 @@
  * PDF: pdf-lib + @foliojs-fork/fontkit (the @pdf-lib/fontkit UMD
  * build crashes on Indic shaping — regeneratorRuntime — verified
  * 2026-12-12; the foliojs fork shapes Bengali conjuncts correctly
- * and subsets, so PDFs stay ~20-60 KB).
+ * and subsets, so PDFs stay ~20-60 KB). Loaded via
+ * `loadFontkit()` in nightly-text.server.ts: the bundled fontkit
+ * reads its .trie shaping tables via __dirname and throws on
+ * Vercel without that shim (nightly PDF missing, 2026-12-12).
  *
- * PNG: sharp (librsvg + Pango). @resvg/resvg-js was tried first and
- * mangles Bengali (collapsed spaces, broken ো matra — verified
- * visually 2026-12-12), so SVG→PNG goes through sharp with the
- * font embedded as a base64 @font-face. sharp is a native dep but
- * is the standard Vercel-supported rasteriser (prebuilt binaries);
- * it is imported only from this .server.ts module, dynamically, so
- * it never reaches the client bundle.
+ * PNG: shape-only SVG background + sharp Pango text layers in the
+ * embedded font (nightly-text.server.ts). SVG <text> with a base64
+ * @font-face rendered as tofu boxes on the fontless Vercel runtime
+ * (2026-12-12) — never rasterise SVG text on the server.
+ * @resvg/resvg-js was also tried and mangles Bengali (collapsed
+ * spaces, broken ো matra — verified visually 2026-12-12).
  *
  * Font: Hind Siliguri Regular + Bold (SIL OFL 1.1, licence in
  * src/assets/fonts/OFL.txt) — one family covering Bengali + Latin +
@@ -25,16 +27,11 @@
  * Admin files pass includeCost=true.
  */
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-// Import the package's transpiled CJS bundle explicitly: the bare
-// specifier resolves via "jsnext:main" to raw src/ with legacy
-// decorators (@cache) that the bundler passed through untranspiled,
-// producing an SSR chunk Node cannot parse — which took the whole
-// app down with 500s (2026-12-12). index.js is the built bundle.
-import fontkit from "@foliojs-fork/fontkit/index.js";
 import {
   HIND_SILIGURI_BOLD_BASE64,
   HIND_SILIGURI_REGULAR_BASE64,
 } from "@/lib/nightly-fonts.server";
+import { fontkitForPdfLib, renderPngWithText, type PngTextSpec } from "@/lib/nightly-text.server";
 import {
   CATEGORY_LABEL_BN,
   formatDateBn,
@@ -46,19 +43,6 @@ import {
   type CombinedNightlyReport,
   type ReportCategory,
 } from "@/lib/nightly-reports";
-
-let cachedFonts: { regular: Buffer; bold: Buffer } | null = null;
-function fonts() {
-  if (!cachedFonts) {
-    // fontkit sniffs the format from a real Buffer; a plain
-    // Uint8Array view is rejected as "Unknown font format".
-    cachedFonts = {
-      regular: Buffer.from(HIND_SILIGURI_REGULAR_BASE64, "base64"),
-      bold: Buffer.from(HIND_SILIGURI_BOLD_BASE64, "base64"),
-    };
-  }
-  return cachedFonts;
-}
 
 // ---------------------------------------------------------------------------
 // Generic table model shared by PDF + PNG
@@ -416,17 +400,10 @@ async function buildPdf(
   }[],
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  // pdf-lib hands fontkit a plain Uint8Array; fontkit's format probe
-  // needs a real Buffer. Wrap create() to convert (also keeps the
-  // jsdom test realm, where Buffer is not instanceof Uint8Array,
-  // from breaking embedFont's validators — hence data-URI strings
-  // built from the embedded base64 fonts).
-  doc.registerFontkit({
-    create: (data: Uint8Array) =>
-      (fontkit as { create: (b: Buffer) => unknown }).create(
-        Buffer.isBuffer(data) ? data : Buffer.from(data),
-      ),
-  } as never);
+  // loadFontkit() shim + Buffer wrapper live in nightly-text.server.ts.
+  // Data-URI strings (not Uint8Array) keep embedFont's validators
+  // happy in the jsdom test realm too.
+  doc.registerFontkit((await fontkitForPdfLib()) as never);
   const ctx: PdfCtx = {
     doc,
     regular: await doc.embedFont(`data:font/ttf;base64,${HIND_SILIGURI_REGULAR_BASE64}`, {
@@ -538,35 +515,22 @@ export async function renderCombinedPdf(c: CombinedNightlyReport): Promise<Uint8
 }
 
 // ---------------------------------------------------------------------------
-// PNG (SVG -> sharp)
+// PNG (shape-only SVG background + Pango text layers, nightly-text.server.ts)
 // ---------------------------------------------------------------------------
 
 const PNG_W = 1080;
 const MAX_IMAGE_ROWS = 60;
 
-function esc(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 function truncateChars(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-async function svgToPng(svg: string): Promise<Uint8Array> {
-  const sharp = (await import("sharp")).default;
-  return new Uint8Array(await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer());
-}
-
-function tableSvg(input: {
+async function tablePng(input: {
   heading: string;
   subheading: string;
   table: Table;
   summary?: [string, string][];
-}): string {
+}): Promise<Uint8Array> {
   const pad = 44;
   const tableW = PNG_W - pad * 2;
   const summaryRows = input.summary ? Math.ceil(input.summary.length / 2) : 0;
@@ -584,103 +548,157 @@ function tableSvg(input: {
     colX.push(acc);
     acc += c.w * tableW;
   }
-  const cellText = (row: string[], y: number, bold: boolean, fill: string) =>
-    row
-      .map((cell, i) => {
-        const c = input.table.columns[i]!;
-        const w = c.w * tableW;
-        const maxChars = Math.max(6, Math.floor(w / (bold ? 15.5 : 13.5)));
-        const text = esc(truncateChars(cell, maxChars));
-        const x = c.align === "right" ? colX[i]! + w - 14 : colX[i]! + 14;
-        const anchor = c.align === "right" ? "end" : "start";
-        return `<text x="${x}" y="${y}" font-size="25" ${bold ? 'font-weight="bold"' : ""} fill="${fill}" text-anchor="${anchor}">${text}</text>`;
-      })
-      .join("");
-  let y = headerH;
-  const parts: string[] = [];
-  parts.push(
+  const shapes: string[] = [
     `<rect width="${PNG_W}" height="${height}" fill="#ffffff"/>`,
     `<rect width="${PNG_W}" height="10" fill="#07734d"/>`,
-    `<text x="${pad}" y="78" font-size="44" font-weight="bold" fill="#17211b">${esc(truncateChars(input.heading, 42))}</text>`,
-    `<text x="${pad}" y="126" font-size="30" fill="#5b6b60">${esc(input.subheading)}</text>`,
-  );
+  ];
+  const texts: PngTextSpec[] = [
+    {
+      text: truncateChars(input.heading, 42),
+      x: pad,
+      y: 40,
+      size: 44,
+      bold: true,
+      color: "#17211b",
+      maxWidth: tableW,
+    },
+    { text: input.subheading, x: pad, y: 100, size: 30, color: "#5b6b60", maxWidth: tableW },
+  ];
+  const cellTexts = (row: string[], top: number, bold: boolean, color: string) => {
+    row.forEach((cell, i) => {
+      const c = input.table.columns[i]!;
+      const w = c.w * tableW;
+      texts.push({
+        text: cell,
+        x: c.align === "right" ? colX[i]! + w - 14 : colX[i]! + 14,
+        y: top,
+        size: 25,
+        bold,
+        color,
+        anchor: c.align === "right" ? "end" : "start",
+        maxWidth: w - 24,
+      });
+    });
+  };
   if (input.summary) {
     input.summary.forEach(([label, value], i) => {
       const x = pad + (i % 2) * (tableW / 2);
       const top = 148 + Math.floor(i / 2) * 86;
-      parts.push(
+      shapes.push(
         `<rect x="${x + 4}" y="${top}" width="${tableW / 2 - 10}" height="76" rx="14" fill="#eef4f0"/>`,
-        `<text x="${x + 22}" y="${top + 32}" font-size="24" fill="#5b6b60">${esc(label)}</text>`,
-        `<text x="${x + 22}" y="${top + 66}" font-size="31" font-weight="bold" fill="#17211b">${esc(truncateChars(value, 34))}</text>`,
+      );
+      texts.push(
+        {
+          text: label,
+          x: x + 22,
+          y: top + 10,
+          size: 24,
+          color: "#5b6b60",
+          maxWidth: tableW / 2 - 40,
+        },
+        {
+          text: truncateChars(value, 34),
+          x: x + 22,
+          y: top + 38,
+          size: 31,
+          bold: true,
+          color: "#17211b",
+          maxWidth: tableW / 2 - 40,
+        },
       );
     });
   }
-  parts.push(
-    `<text x="${pad}" y="${y + 6}" font-size="36" font-weight="bold" fill="#17211b">${esc(input.table.title)}</text>`,
-  );
+  let y = headerH;
+  texts.push({
+    text: input.table.title,
+    x: pad,
+    y: y - 26,
+    size: 36,
+    bold: true,
+    color: "#17211b",
+    maxWidth: tableW,
+  });
   if (input.table.subtitle) {
-    parts.push(
-      `<text x="${pad}" y="${y + 44}" font-size="25" fill="#5b6b60">${esc(truncateChars(input.table.subtitle, 72))}</text>`,
-    );
+    texts.push({
+      text: truncateChars(input.table.subtitle, 72),
+      x: pad,
+      y: y + 22,
+      size: 25,
+      color: "#5b6b60",
+      maxWidth: tableW,
+    });
     y += 54;
   } else {
     y += 18;
   }
-  parts.push(`<rect x="${pad}" y="${y}" width="${tableW}" height="${rowH}" fill="#07734d"/>`);
-  parts.push(
-    cellText(
-      input.table.columns.map((c) => c.label),
-      y + 33,
-      true,
-      "#ffffff",
-    ),
+  shapes.push(`<rect x="${pad}" y="${y}" width="${tableW}" height="${rowH}" fill="#07734d"/>`);
+  cellTexts(
+    input.table.columns.map((c) => c.label),
+    y + 11,
+    true,
+    "#ffffff",
   );
   y += rowH;
   if (rows.length === 0) {
-    parts.push(
-      `<text x="${pad + 14}" y="${y + 34}" font-size="28" fill="#5b6b60">${esc(input.table.emptyText)}</text>`,
-    );
+    texts.push({
+      text: input.table.emptyText,
+      x: pad + 14,
+      y: y + 10,
+      size: 28,
+      color: "#5b6b60",
+      maxWidth: tableW - 28,
+    });
     y += rowH;
   }
   rows.forEach((row, i) => {
     if (i % 2 === 1) {
-      parts.push(`<rect x="${pad}" y="${y}" width="${tableW}" height="${rowH}" fill="#f2f6f3"/>`);
+      shapes.push(`<rect x="${pad}" y="${y}" width="${tableW}" height="${rowH}" fill="#f2f6f3"/>`);
     }
-    parts.push(cellText(row, y + 33, false, "#17211b"));
+    cellTexts(row, y + 11, false, "#17211b");
     y += rowH;
   });
   if (truncated > 0) {
-    parts.push(
-      `<text x="${pad + 14}" y="${y + 34}" font-size="26" fill="#5b6b60">আরও ${truncated}টি লাইন PDF রিপোর্টে আছে</text>`,
-    );
+    texts.push({
+      text: `আরও ${truncated}টি লাইন PDF রিপোর্টে আছে`,
+      x: pad + 14,
+      y: y + 12,
+      size: 26,
+      color: "#5b6b60",
+      maxWidth: tableW - 28,
+    });
     y += rowH;
   }
   if (input.table.totalRow) {
-    parts.push(`<rect x="${pad}" y="${y}" width="${tableW}" height="${rowH}" fill="#e3efe7"/>`);
-    parts.push(cellText(input.table.totalRow, y + 33, true, "#17211b"));
+    shapes.push(`<rect x="${pad}" y="${y}" width="${tableW}" height="${rowH}" fill="#e3efe7"/>`);
+    cellTexts(input.table.totalRow, y + 11, true, "#17211b");
     y += rowH;
   }
-  parts.push(
-    `<text x="${pad}" y="${height - 34}" font-size="24" fill="#5b6b60">${esc(FOOTER)}</text>`,
-  );
-  const { regular, bold } = fonts();
-  const fontFace = (bytes: Buffer, weight: number) =>
-    `@font-face{font-family:'Hind Siliguri';font-weight:${weight};src:url(data:font/ttf;base64,${bytes.toString("base64")});}`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${PNG_W}" height="${height}"><style>${fontFace(regular, 400)}${fontFace(bold, 700)} text{font-family:'Hind Siliguri',sans-serif;}</style>${parts.join("")}</svg>`;
+  texts.push({
+    text: FOOTER,
+    x: pad,
+    y: height - 56,
+    size: 24,
+    color: "#5b6b60",
+    maxWidth: tableW,
+  });
+  return renderPngWithText({
+    width: PNG_W,
+    height,
+    backgroundSvg: `<svg xmlns="http://www.w3.org/2000/svg" width="${PNG_W}" height="${height}">${shapes.join("")}</svg>`,
+    texts,
+  });
 }
 
 export async function renderBranchImage(
   b: BranchNightlyReport,
   category: ReportCategory,
 ): Promise<Uint8Array> {
-  return svgToPng(
-    tableSvg({
-      heading: b.branchName,
-      subheading: `দৈনিক রিপোর্ট · ${formatDateBn(b.date)}`,
-      table: branchTable(b, category, false),
-      summary: branchSummaryLines(b, false).slice(0, 4),
-    }),
-  );
+  return tablePng({
+    heading: b.branchName,
+    subheading: `দৈনিক রিপোর্ট · ${formatDateBn(b.date)}`,
+    table: branchTable(b, category, false),
+    summary: branchSummaryLines(b, false).slice(0, 4),
+  });
 }
 
 function combinedCategoryTable(c: CombinedNightlyReport, category: ReportCategory): Table {
@@ -814,14 +832,12 @@ export async function renderCombinedImage(
           emptyText: "কোনো শাখা নেই",
         }
       : combinedCategoryTable(c, category);
-  return svgToPng(
-    tableSvg({
-      heading: "সব শাখার রিপোর্ট",
-      subheading: `দৈনিক রিপোর্ট · ${formatDateBn(c.date)}`,
-      table,
-      summary,
-    }),
-  );
+  return tablePng({
+    heading: "সব শাখার রিপোর্ট",
+    subheading: `দৈনিক রিপোর্ট · ${formatDateBn(c.date)}`,
+    table,
+    summary,
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -151,8 +151,14 @@ Steps for the boss:
 Telegram Android does not preview SVG documents (the boss received a
 blank .svg on 2026-12-12), so the summary is rendered server-side to
 real files by `src/lib/boss-nightly-render.server.ts` (lazy-loaded
-from the send path only): sharp rasterises the SVG to PNG with Hind
-Siliguri embedded, pdf-lib + fontkit builds a one-page PDF.
+from the send path only). Text is rendered with sharp's Pango API
+against the embedded Hind Siliguri font file
+(`src/lib/nightly-text.server.ts`) — SVG `<text>` with a base64
+`@font-face` renders as tofu boxes on the fontless Vercel runtime
+(2026-12-12), so only shapes go through SVG. The PDF is pdf-lib +
+fontkit, loaded through the same module's `__dirname`/`.trie` shim
+(the bundled fontkit throws on Vercel without it, which silently
+dropped the PDF the same day).
 
 - **Telegram: PNG photo** (`sendPhoto`, text caption) followed by the
   **PDF document** (`sendDocument`).
@@ -160,7 +166,9 @@ Siliguri embedded, pdf-lib + fontkit builds a one-page PDF.
   table.
 - **In-app download: real PNG** (canvas rasterises the SVG on the device).
 - If PNG/PDF rendering ever fails, delivery falls back to the old SVG
-  document/attachment so a summary always arrives.
+  document/attachment so a summary always arrives — and the failure
+  is reported as a warning in the Settings test result (and logged),
+  never silently swallowed.
 
 ## Figures in the image
 

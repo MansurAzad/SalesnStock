@@ -2,52 +2,104 @@
  * Boss nightly summary file rendering — server only, lazy-loaded.
  *
  * Telegram on Android does not preview SVG documents (the boss saw a
- * blank .svg file, 2026-12-12), so the nightly summary is rasterised
- * to a real PNG and also rendered as a one-page PDF:
- *  - PNG: sharp (librsvg + Pango) over the pure SVG renderer, with
- *    Hind Siliguri embedded as a base64 @font-face (same approach as
- *    nightly-reports-render.server.ts) so Bangla branch names and the
- *    ৳ sign shape correctly on the fontless server.
- *  - PDF: pdf-lib + @foliojs-fork/fontkit (transpiled bundle only —
- *    see nightly-reports-render.server.ts for the jsnext:main crash)
- *    with the same embedded Hind Siliguri fonts.
+ * blank .svg file, 2026-12-12), so the nightly summary is rendered
+ * as a real PNG and a one-page PDF:
+ *  - PNG: shape-only SVG background + Pango text layers in the
+ *    embedded Hind Siliguri font (nightly-text.server.ts). SVG
+ *    <text> with a base64 @font-face rendered as tofu boxes on
+ *    Vercel (librsvg ignores @font-face, no system fonts there) —
+ *    never rasterise SVG text on the server.
+ *  - PDF: pdf-lib + @foliojs-fork/fontkit loaded through
+ *    `loadFontkit()` (the __dirname/.trie shim in
+ *    nightly-text.server.ts; without it the bundled fontkit throws
+ *    on Vercel and the PDF silently never arrived).
  *
  * This module is imported dynamically from the send path only, so the
  * native/heavy deps never enter the normal SSR graph.
  */
-import { Buffer } from "node:buffer";
-import {
-  renderBranchDailySummarySvg,
-  summaryRows,
-  type BranchDailySummary,
-} from "@/lib/boss-nightly";
+import { summaryRows, type BranchDailySummary } from "@/lib/boss-nightly";
 import {
   HIND_SILIGURI_BOLD_BASE64,
   HIND_SILIGURI_REGULAR_BASE64,
 } from "@/lib/nightly-fonts.server";
+import { fontkitForPdfLib, renderPngWithText, type PngTextSpec } from "@/lib/nightly-text.server";
 
-function fontFaceCss(): string {
-  const face = (base64: string, weight: number) =>
-    `@font-face{font-family:'Hind Siliguri';font-weight:${weight};src:url(data:font/ttf;base64,${base64});}`;
-  return (
-    face(HIND_SILIGURI_REGULAR_BASE64, 400) +
-    face(HIND_SILIGURI_BOLD_BASE64, 700) +
-    // CSS font-family beats the SVG presentation attributes, so this
-    // one rule switches every text node to the embedded font.
-    `text{font-family:'Hind Siliguri',sans-serif;}`
-  );
-}
+const PNG_WIDTH = 1080;
+const HEADER_HEIGHT = 210;
+const ROW_HEIGHT = 92;
+const FOOTER_HEIGHT = 90;
 
-/** Rasterise the summary SVG to PNG bytes (1080 px wide). */
+/** Render the summary card to PNG bytes (1080 px wide). */
 export async function renderBranchDailySummaryPng(
   summary: BranchDailySummary,
 ): Promise<Uint8Array> {
-  const svg = renderBranchDailySummarySvg(summary).replace(
-    /(<svg[^>]*>)/,
-    `$1<style>${fontFaceCss()}</style>`,
-  );
-  const sharp = (await import("sharp")).default;
-  return new Uint8Array(await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer());
+  const rows = summaryRows(summary);
+  const height = HEADER_HEIGHT + rows.length * ROW_HEIGHT + FOOTER_HEIGHT;
+  const title = summary.isDealerHouse ? "Dealer House" : (summary.brand ?? "Brand Shop");
+  const shapes = [
+    `<rect width="${PNG_WIDTH}" height="${height}" fill="#ffffff"/>`,
+    `<rect width="${PNG_WIDTH}" height="170" fill="#0f172a"/>`,
+    ...rows.map((_, i) => {
+      const y = HEADER_HEIGHT + i * ROW_HEIGHT;
+      return `<rect x="48" y="${y + 14}" width="984" height="78" rx="14" fill="${i % 2 === 0 ? "#f8fafc" : "#ffffff"}"/>`;
+    }),
+  ].join("");
+  const texts: PngTextSpec[] = [
+    {
+      text: summary.branchName,
+      x: 48,
+      y: 34,
+      size: 44,
+      bold: true,
+      color: "#ffffff",
+      maxWidth: PNG_WIDTH - 96,
+    },
+    {
+      text: `${title} · Daily summary · ${summary.date}`,
+      x: 48,
+      y: 98,
+      size: 32,
+      color: "#cbd5e1",
+      maxWidth: PNG_WIDTH - 96,
+    },
+    ...rows.flatMap((row, i): PngTextSpec[] => {
+      const y = HEADER_HEIGHT + i * ROW_HEIGHT;
+      return [
+        {
+          text: row.label,
+          x: 76,
+          y: y + 36,
+          size: 34,
+          color: "#475569",
+          maxWidth: 560,
+        },
+        {
+          text: row.value,
+          x: 1004,
+          y: y + 34,
+          size: 36,
+          bold: true,
+          color: row.highlight ? "#166534" : "#111827",
+          anchor: "end",
+          maxWidth: 380,
+        },
+      ];
+    }),
+    {
+      text: "SalesnStock · Figures up to the send time.",
+      x: 48,
+      y: height - 62,
+      size: 26,
+      color: "#94a3b8",
+      maxWidth: PNG_WIDTH - 96,
+    },
+  ];
+  return renderPngWithText({
+    width: PNG_WIDTH,
+    height,
+    backgroundSvg: `<svg xmlns="http://www.w3.org/2000/svg" width="${PNG_WIDTH}" height="${height}" viewBox="0 0 ${PNG_WIDTH} ${height}">${shapes}</svg>`,
+    texts,
+  });
 }
 
 /** One-page A4 PDF with the same figures as the summary image. */
@@ -55,16 +107,10 @@ export async function renderBranchDailySummaryPdf(
   summary: BranchDailySummary,
 ): Promise<Uint8Array> {
   const { PDFDocument, rgb } = await import("pdf-lib");
-  const fontkit = (await import("@foliojs-fork/fontkit/index.js")).default;
   const doc = await PDFDocument.create();
-  // pdf-lib hands fontkit a plain Uint8Array; fontkit's format probe
-  // needs a real Buffer (same wrapper as nightly-reports-render).
-  doc.registerFontkit({
-    create: (data: Uint8Array) =>
-      (fontkit as { create: (b: Buffer) => unknown }).create(
-        Buffer.isBuffer(data) ? data : Buffer.from(data),
-      ),
-  } as never);
+  doc.registerFontkit((await fontkitForPdfLib()) as never);
+  // Data-URI strings (not Uint8Array) keep embedFont's validators
+  // happy in every realm — same form as nightly-reports-render.
   const regular = await doc.embedFont(`data:font/ttf;base64,${HIND_SILIGURI_REGULAR_BASE64}`, {
     subset: true,
   });
@@ -123,5 +169,7 @@ export async function renderBranchDailySummaryPdf(
     "SalesnStock · Figures up to the send time; sales after that appear in the next nightly summary.",
     { x: margin, y: 48, size: 10, font: regular, color: rgb(0.58, 0.64, 0.72) },
   );
+  doc.setTitle(`Daily summary — ${summary.branchName} (${summary.date})`);
+  doc.setCreator("SalesnStock nightly summary");
   return doc.save();
 }

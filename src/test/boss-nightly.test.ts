@@ -19,6 +19,11 @@ import {
   type BranchDailySummary,
 } from "@/lib/boss-nightly";
 import { sendNightlyEmail, sendNightlyTelegram } from "@/lib/boss-nightly.server";
+import {
+  renderBranchDailySummaryPdf,
+  renderBranchDailySummaryPng,
+} from "@/lib/boss-nightly-render.server";
+import { fontkitTrieBytes, loadFontkit } from "@/lib/nightly-text.server";
 
 const summary: BranchDailySummary = {
   branchId: "branch-1",
@@ -263,6 +268,19 @@ describe("nightly senders", () => {
     expect(pdf.size).toBeGreaterThan(1000);
   });
 
+  it("Telegram surfaces a failed PDF send as a warning, not silence", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ ok: true, result: { message_id: 7 } }))
+      .mockResolvedValueOnce(new Response("err", { status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await sendNightlyTelegram(summary, { token: "bot-token", chatId: "123" });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.warnings).toEqual(["PDF send failed: telegram_http_500"]);
+    }
+  });
+
   it("Telegram marks a 500 as retryable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("err", { status: 500 })));
     const result = await sendNightlyTelegram(summary, { token: "bot-token", chatId: "123" });
@@ -316,5 +334,44 @@ describe("nightly senders", () => {
     expect(Buffer.from(body.attachments[1]?.content ?? "", "base64").toString("utf8", 0, 5)).toBe(
       "%PDF-",
     );
+  });
+});
+
+describe("summary file rendering (fontless-server proof)", () => {
+  // Regression 2026-12-12: SVG @font-face text rendered as tofu on
+  // Vercel and the PDF died on fontkit's __dirname .trie read.
+  const banglaSummary: BranchDailySummary = {
+    ...summary,
+    branchName: "টেকনো শোরুম Konabari",
+    brand: "TECNO",
+  };
+
+  it("renders a 1080px PNG with Pango text layers (no SVG text)", async () => {
+    const png = await renderBranchDailySummaryPng(banglaSummary);
+    expect(Buffer.from(png.subarray(0, 4))).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    // IHDR width/height
+    expect(Buffer.from(png.subarray(16, 20)).readUInt32BE(0)).toBe(1080);
+    expect(Buffer.from(png.subarray(20, 24)).readUInt32BE(0)).toBe(210 + 8 * 92 + 90);
+    expect(png.length).toBeGreaterThan(5000);
+  });
+
+  it("renders a valid one-page PDF with Bangla + ৳ figures", async () => {
+    const pdf = await renderBranchDailySummaryPdf(banglaSummary);
+    expect(Buffer.from(pdf.subarray(0, 5)).toString()).toBe("%PDF-");
+    expect(pdf.length).toBeGreaterThan(5000);
+  });
+
+  it("embeds fontkit's .trie shaping tables at their real sizes", () => {
+    const tries = fontkitTrieBytes();
+    expect(tries["data.trie"]?.length).toBe(526);
+    expect(tries["indic.trie"]?.length).toBe(3959);
+    expect(tries["use.trie"]?.length).toBe(3606);
+  });
+
+  it("loads fontkit through the __dirname shim", async () => {
+    const fontkit = await loadFontkit();
+    expect(typeof fontkit.create).toBe("function");
+    // The shim must not leak into the process globals.
+    expect((globalThis as { __dirname?: string }).__dirname).toBeUndefined();
   });
 });

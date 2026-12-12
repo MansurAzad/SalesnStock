@@ -82,7 +82,7 @@ type NightlyStatus = {
 };
 
 type NightlyChannelResult =
-  | { success: true; providerMessageId: string | null }
+  | { success: true; providerMessageId: string | null; warnings?: string[] }
   | {
       success: false;
       retryable: boolean;
@@ -184,11 +184,18 @@ function NightlyChannelResultLine({
     );
   }
   if (channel.success) {
+    const warnings = channel.warnings ?? [];
     return (
       <div className="flex items-start gap-2 text-sm">
         <Check className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
         <span>
-          <span className="font-medium">{label}</span> — {t("Sent")}
+          <span className="font-medium">{label}</span> —{" "}
+          {warnings.length > 0 ? t("Sent, but with warnings") : t("Sent")}
+          {warnings.map((warning) => (
+            <span key={warning} className="block text-xs text-amber-700 dark:text-amber-400">
+              {warning}
+            </span>
+          ))}
         </span>
       </div>
     );
