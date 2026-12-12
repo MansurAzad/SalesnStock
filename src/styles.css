@@ -205,3 +205,36 @@
   main [class*="w-"]:not(.w-full):not([class*="h-"]) { max-width: 100%; }
   main input[type="date"] { width: auto; flex: 1 1 8rem; }
 }
+
+/* Owner register reports (/boss): the owner reads this on a phone, so
+   nothing inside may be wider than the screen — a single overflowing
+   card or table made the whole page wobble sideways while scrolling.
+   Sources are fixed in boss.tsx (fluid summary numbers, min-w-0,
+   slim phone padding); this is the scoped guard + card fit. */
+.owner-reports { overflow-x: clip; }
+.owner-reports .owner-summary > * { min-width: 0; }
+.owner-reports section, .owner-reports table { max-width: 100%; }
+
+@media screen and (max-width: 767px) {
+  /* Register rows run edge-to-edge inside their section card instead
+     of stacking section padding + row margin + row padding. */
+  .owner-reports .card-table tbody tr {
+    margin: 0.5rem 0;
+    padding: 0.5rem 0.625rem;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .owner-reports .card-table tbody td {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .owner-reports .card-table tbody td[data-label]:not([data-label=""])::before {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media print {
+  .owner-reports .owner-summary-value { font-size: 18px !important; }
+}
