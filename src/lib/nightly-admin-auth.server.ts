@@ -69,3 +69,24 @@ export async function authenticateNightlyAdmin(request: Request): Promise<string
   }
   return u.user.id;
 }
+
+/**
+ * Any signed-in user + their roles. Used by /api/nightly-catchup:
+ * generation itself is safe for any staff trigger (files stay
+ * RLS-scoped), while the Telegram summary leg additionally checks
+ * the roles server-side.
+ */
+export async function authenticateAnyUser(
+  request: Request,
+): Promise<{ userId: string; roles: string[] } | Response> {
+  const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+  if (!token) return new Response("Sign in required", { status: 401 });
+  const sb = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const { data: u } = await sb.auth.getUser(token);
+  if (!u.user) return new Response("Sign in required", { status: 401 });
+  const { data: roleRows } = await sb.from("user_roles").select("role").eq("user_id", u.user.id);
+  return { userId: u.user.id, roles: (roleRows ?? []).map((r) => r.role as string) };
+}

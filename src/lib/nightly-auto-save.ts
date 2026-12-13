@@ -140,7 +140,11 @@ export function autoSaveScope(me: { roles: string[]; branch_id: string | null })
   return null;
 }
 
-/** Latest report date's files in scope (RLS enforces the same bound). */
+/**
+ * Last 3 report dates' files in scope (RLS enforces the same bound).
+ * Catch-up can generate several missed days at once; saving only the
+ * latest date would strand the older days on the server forever.
+ */
 export async function fetchLatestAutoSaveFiles(me: {
   roles: string[];
   branch_id: string | null;
@@ -154,17 +158,17 @@ export async function fetchLatestAutoSaveFiles(me: {
       .eq("period_type", periodType)
       .order("report_date", { ascending: false })
       .order("kind", { ascending: true })
-      .limit(50);
+      .limit(200);
     query =
       scope.branchId === null ? query.is("branch_id", null) : query.eq("branch_id", scope.branchId);
     const { data, error } = await query;
     if (error) throw error;
     const rows = (data ?? []) as unknown as NightlyReportFileRow[];
     if (rows.length === 0) return [];
-    const latest = rows[0]!.report_date;
-    return rows.filter((r) => r.report_date === latest);
+    const dates = [...new Set(rows.map((r) => r.report_date))].slice(0, 3);
+    return rows.filter((r) => dates.includes(r.report_date));
   };
-  // Latest daily set + latest monthly PDF (month-end) together.
+  // Recent daily sets + recent monthly PDFs (month-end) together.
   const [daily, monthly] = await Promise.all([fetchLatest("daily"), fetchLatest("monthly")]);
   return [...daily, ...monthly];
 }

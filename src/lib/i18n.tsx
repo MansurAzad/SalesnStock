@@ -1073,6 +1073,8 @@ const dict: Record<string, string> = {
   "Report date": "রিপোর্টের তারিখ",
   "Save all (PDF + images)": "সব সেভ করুন (PDF + ছবি)",
   "Reports saved to your phone": "রিপোর্ট ফোনে সেভ হয়েছে",
+  "Missed nightly report sent to Telegram": "বকেয়া রাতের রিপোর্ট Telegram-এ পাঠানো হয়েছে",
+  "Missed nightly reports are ready": "বকেয়া রাতের রিপোর্ট তৈরি হয়েছে",
   "Download failed": "ডাউনলোড হয়নি",
   "Could not load reports": "রিপোর্ট লোড করা যায়নি",
   "No report for this date yet. Reports are made every night at 11pm.":

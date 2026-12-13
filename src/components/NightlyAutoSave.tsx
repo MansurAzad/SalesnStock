@@ -161,3 +161,65 @@ export function NightlyAutoSaveRunner() {
   }, [me, t]);
   return null;
 }
+
+/**
+ * App-open catch-up runner: whenever the app is opened (and every
+ * 5 minutes while open), ask the server whether the 22:00 Telegram
+ * summary or 23:00 branch reports were missed; the server sends /
+ * generates the overdue day immediately, once (marker-guarded).
+ * Afterwards the auto-save pass runs so freshly generated files
+ * land in the local folder on the same open. Silent unless
+ * something was actually sent/generated/saved.
+ */
+export function NightlyCatchupRunner() {
+  const { data: me } = useMe();
+  const { t } = useT();
+  useEffect(() => {
+    if (!me) return;
+    let cancelled = false;
+    const pass = async () => {
+      try {
+        const { data: session } = await supabase.auth.getSession();
+        const token = session.session?.access_token;
+        if (!token) return;
+        const res = await fetch("/api/nightly-catchup", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok || cancelled) return;
+        const result = (await res.json()) as {
+          done: { kind: string; date: string }[];
+          pending: { kind: string; date: string }[];
+        };
+        if (cancelled) return;
+        if (result.done.some((d) => d.kind === "boss_summary")) {
+          toast.success(t("Missed nightly report sent to Telegram"));
+        }
+        if (result.done.some((d) => d.kind !== "boss_summary")) {
+          toast.success(t("Missed nightly reports are ready"));
+        }
+        // Save freshly generated (or previously pending) files to
+        // the local folder right away.
+        if (autoSaveScope(me) && isAutoSaveEnabled()) {
+          const branchName = await ownBranchName(me.branch_id);
+          const saved = await runAutoSavePass({ ...me, branchName });
+          if (!cancelled && saved > 0) toast.success(t("Reports saved to your phone"));
+        }
+      } catch {
+        /* offline / server hiccup: next open retries */
+      }
+    };
+    void pass();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void pass();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const id = setInterval(() => void pass(), 5 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      clearInterval(id);
+    };
+  }, [me, t]);
+  return null;
+}

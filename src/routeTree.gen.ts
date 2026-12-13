@@ -46,6 +46,7 @@ import { Route as ApiChatPushTestRouteImport } from './routes/api/chat-push-test
 import { Route as ApiDueRemindersRouteImport } from './routes/api/due-reminders'
 import { Route as ApiIceServersRouteImport } from './routes/api/ice-servers'
 import { Route as ApiInsightsRouteImport } from './routes/api/insights'
+import { Route as ApiNightlyCatchupRouteImport } from './routes/api/nightly-catchup'
 import { Route as AuthenticatedCustomersCustomerIdRouteImport } from './routes/_authenticated/customers_.$customerId'
 import { Route as AuthenticatedImeiImeiRouteImport } from './routes/_authenticated/imei.$imei'
 import { Route as AuthenticatedKistiReceiptInstallmentIdRouteImport } from './routes/_authenticated/kisti-receipt.$installmentId'
@@ -241,6 +242,11 @@ const ApiInsightsRoute = ApiInsightsRouteImport.update({
   path: '/api/insights',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiNightlyCatchupRoute = ApiNightlyCatchupRouteImport.update({
+  id: '/api/nightly-catchup',
+  path: '/api/nightly-catchup',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedCustomersCustomerIdRoute =
   AuthenticatedCustomersCustomerIdRouteImport.update({
     id: '/customers_/$customerId',
@@ -313,6 +319,7 @@ export interface FileRoutesByFullPath {
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/ice-servers': typeof ApiIceServersRoute
   '/api/insights': typeof ApiInsightsRoute
+  '/api/nightly-catchup': typeof ApiNightlyCatchupRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -357,6 +364,7 @@ export interface FileRoutesByTo {
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/ice-servers': typeof ApiIceServersRoute
   '/api/insights': typeof ApiInsightsRoute
+  '/api/nightly-catchup': typeof ApiNightlyCatchupRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -403,6 +411,7 @@ export interface FileRoutesById {
   '/api/due-reminders': typeof ApiDueRemindersRoute
   '/api/ice-servers': typeof ApiIceServersRoute
   '/api/insights': typeof ApiInsightsRoute
+  '/api/nightly-catchup': typeof ApiNightlyCatchupRoute
   '/_authenticated/customers_/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/_authenticated/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/_authenticated/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -449,6 +458,7 @@ export interface FileRouteTypes {
     | '/api/due-reminders'
     | '/api/ice-servers'
     | '/api/insights'
+    | '/api/nightly-catchup'
     | '/customers/$customerId'
     | '/imei/$imei'
     | '/kisti-receipt/$installmentId'
@@ -493,6 +503,7 @@ export interface FileRouteTypes {
     | '/api/due-reminders'
     | '/api/ice-servers'
     | '/api/insights'
+    | '/api/nightly-catchup'
     | '/customers/$customerId'
     | '/imei/$imei'
     | '/kisti-receipt/$installmentId'
@@ -538,6 +549,7 @@ export interface FileRouteTypes {
     | '/api/due-reminders'
     | '/api/ice-servers'
     | '/api/insights'
+    | '/api/nightly-catchup'
     | '/_authenticated/customers_/$customerId'
     | '/_authenticated/imei/$imei'
     | '/_authenticated/kisti-receipt/$installmentId'
@@ -559,6 +571,7 @@ export interface RootRouteChildren {
   ApiDueRemindersRoute: typeof ApiDueRemindersRoute
   ApiIceServersRoute: typeof ApiIceServersRoute
   ApiInsightsRoute: typeof ApiInsightsRoute
+  ApiNightlyCatchupRoute: typeof ApiNightlyCatchupRoute
   ApiNightlyReportsRunRoute: typeof ApiNightlyReportsRunRoute
 }
 
@@ -823,6 +836,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiInsightsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/nightly-catchup': {
+      id: '/api/nightly-catchup'
+      path: '/api/nightly-catchup'
+      fullPath: '/api/nightly-catchup'
+      preLoaderRoute: typeof ApiNightlyCatchupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_authenticated/customers_/$customerId': {
       id: '/_authenticated/customers_/$customerId'
       path: '/customers/$customerId'
@@ -952,6 +972,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDueRemindersRoute: ApiDueRemindersRoute,
   ApiIceServersRoute: ApiIceServersRoute,
   ApiInsightsRoute: ApiInsightsRoute,
+  ApiNightlyCatchupRoute: ApiNightlyCatchupRoute,
   ApiNightlyReportsRunRoute: ApiNightlyReportsRunRoute,
 }
 export const routeTree = rootRouteImport
