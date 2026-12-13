@@ -64,6 +64,7 @@ import { FilterChips, type FilterChip } from "@/components/FilterChips";
 import { Highlight } from "@/components/Highlight";
 import { useSearchShortcuts } from "@/lib/search-shortcuts";
 import { downloadCsv } from "@/lib/csv";
+import { Stock360Section } from "@/components/Stock360Section";
 import {
   MONEY_CACHE_TTL_MS,
   invalidateMoneyQueries,
@@ -92,7 +93,7 @@ export const Route = createFileRoute("/_authenticated/inventory")({
     q?: string | undefined;
     branch?: string | undefined;
     status?: InventoryStatusFilter | undefined;
-    tab?: "products" | undefined;
+    tab?: "products" | "stock360" | undefined;
     brand?: string | undefined;
     minPrice?: string | undefined;
     maxPrice?: string | undefined;
@@ -103,7 +104,7 @@ export const Route = createFileRoute("/_authenticated/inventory")({
     q: typeof search["q"] === "string" ? search["q"] : undefined,
     branch: typeof search["branch"] === "string" ? search["branch"] : undefined,
     status: isInventoryStatusFilter(search["status"]) ? search["status"] : undefined,
-    tab: search["tab"] === "products" ? "products" : undefined,
+    tab: search["tab"] === "products" || search["tab"] === "stock360" ? search["tab"] : undefined,
     brand: typeof search["brand"] === "string" ? search["brand"] : undefined,
     minPrice: typeof search["minPrice"] === "string" ? search["minPrice"] : undefined,
     maxPrice: typeof search["maxPrice"] === "string" ? search["maxPrice"] : undefined,
@@ -614,6 +615,7 @@ function Inventory() {
         <TabsList>
           <TabsTrigger value="items">IMEI</TabsTrigger>
           <TabsTrigger value="products">{t("Products")}</TabsTrigger>
+          <TabsTrigger value="stock360">{t("Stock 360")}</TabsTrigger>
         </TabsList>
         <TabsContent value="items">
           <div className="mb-3 flex flex-wrap gap-2">
@@ -826,6 +828,13 @@ function Inventory() {
               </TableBody>
             </Table>
           </Card>
+        </TabsContent>
+        <TabsContent value="stock360">
+          <Stock360Section
+            branch={branch || "all"}
+            branches={branches}
+            me={me ? { id: me.id, roles: me.roles, branch_id: me.branch_id } : null}
+          />
         </TabsContent>
         <TabsContent value="products">
           <ProductsTab

@@ -40,6 +40,7 @@ import { matchesImei } from "@/lib/imei";
 import { netSalesBreakdown } from "@/lib/sales-breakdown";
 import { isValidCalendarDate, reportRangeError } from "@/lib/nightly-reports";
 import { allocateDiscount, partnerReceivableFromCases } from "@/lib/owner-reports";
+import { Stock360Section } from "@/components/Stock360Section";
 
 export const Route = createFileRoute("/_authenticated/reports")({
   head: () => ({
@@ -311,6 +312,7 @@ function Reports() {
                 transfers: "Transfer",
                 kisti: "Kisti",
                 expenses: "Expense",
+                stock360: "Stock 360",
               } as Record<string, string>
             )[tab]
           }{" "}
@@ -330,6 +332,7 @@ function Reports() {
             <TabsTrigger value="transfers">{t("Transfers")}</TabsTrigger>
             <TabsTrigger value="kisti">{t("Installments")}</TabsTrigger>
             <TabsTrigger value="expenses">{t("Expenses")}</TabsTrigger>
+            <TabsTrigger value="stock360">{t("Stock 360")}</TabsTrigger>
           </TabsList>
           <TabsContent value="sales">
             <SalesReport {...f} bname={bname} />
@@ -345,6 +348,13 @@ function Reports() {
           </TabsContent>
           <TabsContent value="kisti">
             <KistiReport {...f} bname={bname} />
+          </TabsContent>
+          <TabsContent value="stock360">
+            <Stock360Section
+              branch={branch || "all"}
+              branches={branches}
+              me={me ? { id: me.id, roles: me.roles, branch_id: me.branch_id } : null}
+            />
           </TabsContent>
           <TabsContent value="expenses">
             <ExpenseReport {...f} bname={bname} />

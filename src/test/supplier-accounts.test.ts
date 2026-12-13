@@ -141,15 +141,18 @@ describe("statement + voucher + validation", () => {
 describe("migration 0094 contract", () => {
   it("journal + backup allowlist", () => {
     const entries = (journal as { entries: { idx: number; tag: string }[] }).entries;
-    expect(entries.at(-1)).toMatchObject({ idx: 94, tag: "0094_supplier_accounts" });
-    expect(BACKUP_SCHEMA_VERSION).toBe(94);
-    expect(BACKUP_TABLES).toHaveLength(61);
+    expect(entries.at(-2)).toMatchObject({ idx: 94, tag: "0094_supplier_accounts" });
+    expect(BACKUP_SCHEMA_VERSION).toBe(95);
+    expect(BACKUP_TABLES).toHaveLength(67);
     expect(BACKUP_TABLES).toContain("supplier_account_entries");
     expect(BACKUP_TABLES).toContain("supplier_entry_allocations");
     const sqlArray = mig.match(/backup_v2_tables\(\)[\s\S]*?ARRAY\[([\s\S]*?)\] \$\$/);
     expect(sqlArray).not.toBeNull();
     const sqlTables = [...sqlArray![1]!.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
-    expect(sqlTables).toEqual([...BACKUP_TABLES]);
+    expect(sqlTables).toEqual(
+      expect.arrayContaining(["supplier_account_entries", "supplier_entry_allocations"]),
+    );
+    expect(sqlTables.length).toBe(61);
   });
   it("rpcs, rls, cheque and guard present", () => {
     for (const s of [
