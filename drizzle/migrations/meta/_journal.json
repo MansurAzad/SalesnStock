@@ -652,6 +652,13 @@
       "when": 1797795289347,
       "tag": "0092_retailers_sr",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797881689347,
+      "tag": "0093_retailer_credit_collections",
+      "breakpoints": true
     }
   ]
 }

@@ -19,13 +19,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0092). */
-export const BACKUP_SCHEMA_VERSION = 92;
+/** Highest migration the backup format understands (0093). */
+export const BACKUP_SCHEMA_VERSION = 93;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 55 application tables in FK-safe INSERT order (parents first).
+ * All 59 application tables in FK-safe INSERT order (parents first).
  * Restore inserts in this order; reset deletes in reverse order.
  * chat_messages.reply_to is a self-FK handled two-pass by 0089.
  */
@@ -62,6 +62,10 @@ export const BACKUP_TABLES = [
   "inventory_movements",
   "expenses",
   "transactions",
+  "retailer_collections",
+  "retailer_collection_allocations",
+  "retailer_ledger",
+  "sr_commission_accruals",
   "attendance",
   "employee_payroll",
   "daily_cash_records",
