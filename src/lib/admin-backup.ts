@@ -139,6 +139,13 @@ export type ManifestBucket = {
   bytes: number;
 };
 
+export type ManifestWarning = {
+  bucket: string;
+  path: string;
+  /** Why the object is not in the zip (e.g. orphan metadata). */
+  error: string;
+};
+
 export type BackupManifest = {
   format: typeof BACKUP_FORMAT_V2;
   schemaVersion: number;
@@ -152,6 +159,13 @@ export type BackupManifest = {
   totalRows: number;
   totalStorageObjects: number;
   totalStorageBytes: number;
+  /**
+   * Storage objects listed in metadata but missing in the bucket
+   * (orphan rows, e.g. a deleted avatar file whose profile row still
+   * points at it). Recorded, never fatal: the backup contains
+   * everything that exists and names what does not.
+   */
+  warnings?: ManifestWarning[];
   /** Plain-language list of what a backup can never contain. */
   excludes: string[];
 };
@@ -271,6 +285,25 @@ export function validateManifest(raw: unknown): {
       const key = `${bucket}/${path}`;
       if (seen.has(key)) problems.push(`storage entry ${key} is listed twice`);
       seen.add(key);
+    }
+  }
+
+  const warnings = m["warnings"];
+  if (warnings !== undefined) {
+    if (!Array.isArray(warnings)) {
+      problems.push("warnings must be an array");
+    } else {
+      for (const w of warnings as Record<string, unknown>[]) {
+        if (
+          !w ||
+          typeof w["bucket"] !== "string" ||
+          typeof w["path"] !== "string" ||
+          typeof w["error"] !== "string"
+        ) {
+          problems.push("warning entries need bucket, path and error strings");
+          break;
+        }
+      }
     }
   }
 
@@ -447,6 +480,11 @@ export const AUTO_BACKUP_KEEP_DAYS = 7;
  * heavy and the catch-up pass runs every few minutes.
  */
 export const AUTO_BACKUP_RETRY_MS = 30 * 60 * 1000;
+
+/** Supabase storage "object listed but gone" error (orphan metadata). */
+export function isMissingStorageObject(message: string): boolean {
+  return /object not found|not found|does not exist|no such key/i.test(message);
+}
 
 export function autoBackupRetryDue(
   marker: { status: "claimed" | "sent" | "failed"; updated_at: string } | null,

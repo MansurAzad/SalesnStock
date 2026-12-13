@@ -18,7 +18,7 @@
  * Failure marks the row failed so the next open retries; a claim
  * abandoned by a crashed function is reclaimable after 30 minutes.
  *
- * One overdue item per call (oldest first): generation is heavy
+ * One overdue item per call (newest first, backup last): generation is heavy
  * and function time is finite. The client re-checks every few
  * minutes while open, so a 3-day backlog drains over a few passes
  * instead of timing out in one.
@@ -38,6 +38,7 @@ import {
   dueCatchupDates,
   markerDecision,
   NIGHTLY_REPORTS_TIME,
+  sortCatchupJobs,
   type DeliveryMarker,
 } from "@/lib/nightly-catchup";
 import { AUTO_BACKUP_TIME, autoBackupRetryDue } from "@/lib/admin-backup";
@@ -218,13 +219,11 @@ export async function runNightlyCatchup(
     jobs.push({ kind: "nightly_reports", date });
     if (isMonthEnd(date)) jobs.push({ kind: "monthly_reports", date });
   }
-  const kindOrder: Record<CatchupKind, number> = {
-    boss_summary: 0,
-    auto_backup: 1,
-    nightly_reports: 2,
-    monthly_reports: 3,
-  };
-  jobs.sort((a, b) => a.date.localeCompare(b.date) || kindOrder[a.kind] - kindOrder[b.kind]);
+  // Newest first; summary + reports before the heavy auto-backup so
+  // a backup failure can never block the accounts delivery.
+  const sortedJobs = sortCatchupJobs(jobs);
+  jobs.length = 0;
+  jobs.push(...sortedJobs);
 
   for (const job of jobs) {
     // Cheap existence pre-check for reports: files already there

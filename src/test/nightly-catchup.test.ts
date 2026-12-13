@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { dueCatchupDates, markerDecision, nightlySendDue, shiftDate } from "@/lib/nightly-catchup";
+import {
+  dueCatchupDates,
+  effectiveMarkerStatus,
+  markerDecision,
+  nightlySendDue,
+  shiftDate,
+  sortCatchupJobs,
+} from "@/lib/nightly-catchup";
 
 // Dhaka = UTC+6. 2026-12-13 11:00 Dhaka = 05:00 UTC.
 const morning = new Date(Date.UTC(2026, 11, 13, 5, 0));
@@ -54,5 +61,42 @@ describe("shiftDate", () => {
   it("crosses month and year boundaries", () => {
     expect(shiftDate("2026-01-01", -1)).toBe("2025-12-31");
     expect(shiftDate("2026-12-31", 1)).toBe("2027-01-01");
+  });
+});
+
+describe("sortCatchupJobs (2026-12-13 live failure)", () => {
+  it("newest date first; summary+reports before auto-backup", () => {
+    const jobs = sortCatchupJobs([
+      { kind: "auto_backup" as const, date: "2026-12-10" },
+      { kind: "boss_summary" as const, date: "2026-12-10" },
+      { kind: "nightly_reports" as const, date: "2026-12-12" },
+      { kind: "auto_backup" as const, date: "2026-12-12" },
+      { kind: "boss_summary" as const, date: "2026-12-12" },
+    ]);
+    expect(jobs.map((j) => `${j.date}:${j.kind}`)).toEqual([
+      "2026-12-12:boss_summary",
+      "2026-12-12:nightly_reports",
+      "2026-12-12:auto_backup",
+      "2026-12-10:boss_summary",
+      "2026-12-10:auto_backup",
+    ]);
+  });
+  it("stale claimed displays as stuck, fresh as claimed", () => {
+    const now = new Date(Date.UTC(2026, 11, 13, 5, 0));
+    expect(
+      effectiveMarkerStatus(
+        { status: "claimed", updated_at: new Date(now.getTime() - 31 * 60_000).toISOString() },
+        now,
+      ),
+    ).toBe("stuck");
+    expect(
+      effectiveMarkerStatus(
+        { status: "claimed", updated_at: new Date(now.getTime() - 5 * 60_000).toISOString() },
+        now,
+      ),
+    ).toBe("claimed");
+    expect(effectiveMarkerStatus({ status: "failed", updated_at: now.toISOString() }, now)).toBe(
+      "failed",
+    );
   });
 });
