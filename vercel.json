@@ -22,10 +22,5 @@
       "path": "/api/nightly-reports/run",
       "schedule": "0 17 * * *"
     }
-  ],
-  "functions": {
-    "src/routes/api/**": {
-      "maxDuration": 60
-    }
-  }
+  ]
 }
