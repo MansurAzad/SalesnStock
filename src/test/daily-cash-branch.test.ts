@@ -76,10 +76,14 @@ describe("0096 migration contract", () => {
     });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 95 });
   });
-  it("drops non-canonical overloads and recreates (uuid, date)", () => {
+  it("drops ALL overloads (incl. uuid,date) and recreates (uuid, date)", () => {
+    // Live (uuid, date) has a different return type (42P13 on first
+    // apply), so it must be dropped too — CREATE OR REPLACE cannot
+    // change a return type.
     expect(mig).toContain("DROP FUNCTION");
+    expect(mig).not.toContain("CREATE OR REPLACE FUNCTION public.daily_cash_reconciliation");
     expect(mig).toContain(
-      "CREATE OR REPLACE FUNCTION public.daily_cash_reconciliation(_branch uuid, _day date)",
+      "CREATE FUNCTION public.daily_cash_reconciliation(_branch uuid, _day date)",
     );
     expect(mig).toContain("RETURN QUERY SELECT");
     expect(mig).toContain("0096 guard");

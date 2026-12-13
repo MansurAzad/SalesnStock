@@ -17,38 +17,37 @@
 -- set / a shape the client cannot read as a row.
 --
 -- Fix, in this migration:
---   1. Drop EVERY overload of public.daily_cash_reconciliation except
---      (uuid, date) — dynamically, whatever signatures exist live.
+--   1. Drop EVERY overload of public.daily_cash_reconciliation,
+--      INCLUDING (uuid, date) — dynamically, whatever signatures and
+--      return types exist live.
 --   2. Recreate (uuid, date) with the canonical 0054 body verbatim:
 --      deposit, opening carry-forward, closing identity, counted /
 --      variance / balanced are byte-for-byte the same formulas.
 --   3. Revoke/grant as before, then a guard that fails the apply if
 --      anything other than exactly one (uuid, date) SECURITY DEFINER
 --      overload remains.
--- Idempotent: re-applying drops nothing and recreates the same body.
+-- Idempotent: re-applying drops and recreates the same body.
 -- The client also normalizes a single-object RPC result now, so either
 -- shape reads as the one day-book row.
+--
+-- REVISED 2026-12-14 after the first apply attempt failed live with
+-- ERROR 42P13 "cannot change return type of existing function / HINT:
+-- Use DROP FUNCTION daily_cash_reconciliation(uuid,date) first".
+-- That proved the live (uuid, date) overload exists but with a
+-- DIFFERENT return type than 0054 (an older shape PostgREST answers
+-- with an empty/unreadable result), so CREATE OR REPLACE cannot
+-- replace it. The first version of this file kept (uuid, date) and
+-- therefore never applied; this revision drops it too. Same filename
+-- and journal idx 96 — 0096 has never been applied anywhere.
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '120s';
 
--- 1. Remove any non-canonical overloads (unknown live signatures).
+-- 1. Remove ALL overloads, canonical signature included (its live
+-- return type differs, so it cannot be CREATE OR REPLACE'd).
 DO $$
 DECLARE r record;
 BEGIN
-  FOR r IN
-    SELECT p.oid::regprocedure AS sig
-      FROM pg_proc p
-      JOIN pg_namespace n ON n.oid = p.pronamespace
-     WHERE n.nspname = 'public'
-       AND p.proname = 'daily_cash_reconciliation'
-       AND p.oid <> 'public.daily_cash_reconciliation(uuid, date)'::regprocedure::oid
-  LOOP
-    EXECUTE 'DROP FUNCTION ' || r.sig::text;
-  END LOOP;
-EXCEPTION WHEN undefined_function THEN
-  -- Canonical signature does not exist yet: drop every overload, the
-  -- CREATE below installs the one true function.
   FOR r IN
     SELECT p.oid::regprocedure AS sig
       FROM pg_proc p
@@ -61,7 +60,7 @@ EXCEPTION WHEN undefined_function THEN
 END $$;
 
 -- 2. Canonical function (0054 body verbatim).
-CREATE OR REPLACE FUNCTION public.daily_cash_reconciliation(_branch uuid, _day date)
+CREATE FUNCTION public.daily_cash_reconciliation(_branch uuid, _day date)
 RETURNS TABLE(
   branch_id uuid, day date,
   opening_cash numeric,
