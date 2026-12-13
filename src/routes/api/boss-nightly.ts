@@ -3,7 +3,6 @@ import { dhakaDate } from "@/lib/date";
 import {
   isEmailChannelReady,
   isTelegramChannelReady,
-  nightlyTimeMatches,
   parseNightlySettings,
 } from "@/lib/boss-nightly";
 import { deliverNightlyBranch, fetchBranchDailySummaries } from "@/lib/boss-nightly.server";
@@ -64,12 +63,19 @@ export const Route = createFileRoute("/api/boss-nightly")({
 
         const url = new URL(request.url);
         const force = url.searchParams.get("force") === "1";
-        if (!force && !nightlyTimeMatches(new Date(), settings.time)) {
+        // Late is fine, early skips: Vercel Hobby cron fires sometime
+        // WITHIN the scheduled hour (22:00 slot may run 22:47). The
+        // old ±15-minute match skipped those runs entirely and the
+        // summary never went out (2026-12-12). The delivery marker
+        // below prevents duplicates; app-open catch-up covers a
+        // cron that never fires at all.
+        const { nightlySendDue } = await import("@/lib/nightly-catchup");
+        if (!force && !nightlySendDue(new Date(), settings.time)) {
           return Response.json({
             sent: 0,
-            skipped: "schedule_mismatch",
+            skipped: "not_due_yet",
             configuredTime: settings.time,
-            hint: "The vercel.json cron schedule does not match the configured Dhaka send time. Move the cron entry to the UTC equivalent of the configured time (Dhaka minus 6 hours) and redeploy, or set the time back to match the cron slot.",
+            hint: "The configured Dhaka send time has not been reached yet today. The app-open catch-up will send it after that time, or move the vercel.json cron slot to the UTC equivalent (Dhaka minus 6 hours).",
           });
         }
 
@@ -78,11 +84,23 @@ export const Route = createFileRoute("/api/boss-nightly")({
           return new Response("Invalid date, use YYYY-MM-DD", { status: 400 });
         }
 
+        // Claim today's marker so cron + app-open catch-up can never
+        // double-send. Pre-0088 (table missing) keeps old behaviour.
+        const { claimDelivery, finishDelivery } = await import("@/lib/nightly-catchup.server");
+        const claim = force ? "claimed" : await claimDelivery(supabaseAdmin, "boss_summary", day);
+        if (claim === "skip") {
+          return Response.json({ date: day, sent: 0, skipped: "already_sent" });
+        }
+
         let summaries;
         try {
           summaries = await fetchBranchDailySummaries(supabaseAdmin, day);
         } catch (e) {
           console.error("Boss nightly summary build failed", (e as Error).message);
+          if (claim === "claimed")
+            await finishDelivery(supabaseAdmin, "boss_summary", day, false, {
+              error: "summary build failed",
+            });
           return new Response("Could not build nightly summaries", { status: 502 });
         }
 
@@ -104,6 +122,13 @@ export const Route = createFileRoute("/api/boss-nightly")({
             }
           }
           results.push(delivery);
+        }
+        if (claim === "claimed") {
+          await finishDelivery(supabaseAdmin, "boss_summary", day, sent > 0, {
+            sent,
+            failed,
+            via: "cron",
+          });
         }
         return Response.json({ date: day, branches: summaries.length, sent, failed, results });
       },

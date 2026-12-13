@@ -17,12 +17,9 @@ describe("0087 journal", () => {
     const journal = JSON.parse(journalRaw) as {
       entries: { idx: number; tag: string }[];
     };
-    const last = journal.entries[journal.entries.length - 1];
-    expect(last).toMatchObject({ idx: 87, tag: "0087_e2e_audit_fixes" });
-    expect(journal.entries[journal.entries.length - 2]).toMatchObject({
-      idx: 86,
-      tag: "0086_nightly_reports",
-    });
+    const at = journal.entries.findIndex((e) => e.idx === 87);
+    expect(journal.entries[at]).toMatchObject({ idx: 87, tag: "0087_e2e_audit_fixes" });
+    expect(journal.entries[at - 1]).toMatchObject({ idx: 86, tag: "0086_nightly_reports" });
   });
 });
 

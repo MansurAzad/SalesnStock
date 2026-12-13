@@ -34,6 +34,7 @@ async function run(request: Request): Promise<Response> {
   const { authenticateReminderCron } =
     await import("@/integrations/supabase/reminder-cron-auth.server");
   const cronError = authenticateReminderCron(request);
+  const viaCron = !cronError;
   if (cronError) {
     // Not the cron: a Super Admin manual run is the only other way in.
     // (When CRON_SECRET is unset the cron auth returns 500 — a manual
@@ -85,8 +86,24 @@ async function run(request: Request): Promise<Response> {
         { status: failed > 0 && failed === result.branches.length ? 502 : 200 },
       );
     }
+    // Cron runs claim the delivery marker so app-open catch-up and
+    // cron never generate twice; a Super Admin manual run always
+    // regenerates (and refreshes the marker).
+    const { claimDelivery, finishDelivery } = await import("@/lib/nightly-catchup.server");
+    const claim = viaCron ? await claimDelivery(admin, "nightly_reports", date) : "claimed";
+    if (claim === "skip") {
+      return Response.json({ date, skipped: "already_generated" });
+    }
     const { runNightlyReports } = await import("@/lib/nightly-reports.server");
     const result = await runNightlyReports(admin, date);
+    if (claim === "claimed") {
+      const ok = result.branches.some((b) => !b.error) || result.combinedFiles > 0;
+      await finishDelivery(admin, "nightly_reports", date, ok, {
+        branches: result.branches.length,
+        combinedFiles: result.combinedFiles,
+        via: viaCron ? "cron" : "manual",
+      });
+    }
     const failed = result.branches.filter((b) => b.error).length;
     return Response.json(result, {
       status: failed > 0 && failed === result.branches.length ? 502 : 200,

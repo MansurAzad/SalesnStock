@@ -54,7 +54,7 @@ import { ChatBell } from "@/components/ChatBell";
 import { UserAvatar } from "@/components/UserAvatar";
 import { Messenger } from "@/components/Messenger";
 import { ChatCallProvider } from "@/components/ChatCallProvider";
-import { NightlyAutoSaveRunner } from "@/components/NightlyAutoSave";
+import { NightlyAutoSaveRunner, NightlyCatchupRunner } from "@/components/NightlyAutoSave";
 import { openMessenger } from "@/lib/messenger";
 import { cleanupPushOnSignOut } from "@/lib/push";
 import { clearChatSignedUrlCache } from "@/lib/chat";
@@ -191,6 +191,8 @@ function Layout() {
         {/* Messenger only — no FAB, no sidebar here: the boss page
             carries its own messages button in its top bar. */}
         <Messenger />
+        {/* Missed 22:00/23:00 nightly delivery catch-up on open. */}
+        <NightlyCatchupRunner />
         {/* Audio calls: always listening, even on the owner screen. */}
         <ChatCallProvider />
       </div>
@@ -366,6 +368,7 @@ function Layout() {
       <ChatFab />
       {/* Nightly report auto-save pass (no-op unless enabled). */}
       <NightlyAutoSaveRunner />
+      <NightlyCatchupRunner />
       <Messenger />
       {/* Audio calls: incoming ring + call screen on every page. */}
       <ChatCallProvider />
