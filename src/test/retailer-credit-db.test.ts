@@ -225,7 +225,10 @@ describe("0093 backup classification", () => {
     const tx = BACKUP_TABLES.indexOf("transactions");
     const rc = BACKUP_TABLES.indexOf("retailer_collections");
     expect(rc).toBeGreaterThan(tx);
-    expect(BACKUP_TABLES.slice(rc, rc + 4)).toEqual([...NEW_TABLES]);
+    expect(BACKUP_TABLES.slice(rc, rc + 3)).toEqual([...NEW_TABLES.slice(0, 3)]);
+    expect(BACKUP_TABLES.indexOf("sr_commission_payouts")).toBeLessThan(
+      BACKUP_TABLES.indexOf("sr_commission_accruals"),
+    );
     // FK order: collections after sales + assignments too
     expect(BACKUP_TABLES.indexOf("retailer_collections")).toBeGreaterThan(
       BACKUP_TABLES.indexOf("sales"),

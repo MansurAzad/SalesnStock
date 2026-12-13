@@ -666,6 +666,13 @@
       "when": 1797968089347,
       "tag": "0094_supplier_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798054489347,
+      "tag": "0095_stock_sr_final",
+      "breakpoints": true
     }
   ]
 }
