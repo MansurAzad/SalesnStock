@@ -37,6 +37,7 @@ import { dueCatchupDates, markerDecision } from "@/lib/nightly-catchup";
 import migRaw from "../../drizzle/migrations/0089_admin_backup_v2.sql?raw";
 import mig92Raw from "../../drizzle/migrations/0092_retailers_sr.sql?raw";
 import mig93Raw from "../../drizzle/migrations/0093_retailer_credit_collections.sql?raw";
+import mig94Raw from "../../drizzle/migrations/0094_supplier_accounts.sql?raw";
 import journalRaw from "../../drizzle/migrations/meta/_journal.json?raw";
 import settingsRaw from "../routes/_authenticated/settings.tsx?raw";
 import cardRaw from "../components/AdminBackupCard.tsx?raw";
@@ -63,7 +64,7 @@ describe("0089 journal + completeness", () => {
     const at = journal.entries.findIndex((e) => e.idx === 89);
     expect(journal.entries[at]).toMatchObject({ idx: 89, tag: "0089_admin_backup_v2" });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 88, tag: "0088_nightly_delivery_log" });
-    expect(BACKUP_SCHEMA_VERSION).toBe(93);
+    expect(BACKUP_SCHEMA_VERSION).toBe(94);
   });
 
   it("every public table in every migration is classified", () => {
@@ -72,9 +73,9 @@ describe("0089 journal + completeness", () => {
     for (const table of all) {
       expect(classified.has(table), `table ${table} is not classified for backup`).toBe(true);
     }
-    // 59 backed up + admin_backups + 3 staging = 63 known tables.
-    expect(BACKUP_TABLES).toHaveLength(59);
-    expect(new Set(BACKUP_TABLES).size).toBe(59);
+    // 61 backed up + admin_backups + 3 staging = 65 known tables.
+    expect(BACKUP_TABLES).toHaveLength(61);
+    expect(new Set(BACKUP_TABLES).size).toBe(61);
     for (const table of BACKUP_TABLES) expect(all.has(table)).toBe(true);
   });
 
@@ -133,8 +134,8 @@ describe("0089 journal + completeness", () => {
   });
 
   it("migration allowlist matches the TS allowlist and guard fails unclassified", () => {
-    // Allowlist lives in 0089, extended by 0092 + 0093 (retailer/SR tables).
-    const migAll = mig + mig92Raw.toLowerCase() + mig93Raw.toLowerCase();
+    // Allowlist lives in 0089, extended by 0092 + 0093 + 0094 (retailer/SR/supplier tables).
+    const migAll = mig + mig92Raw.toLowerCase() + mig93Raw.toLowerCase() + mig94Raw.toLowerCase();
     for (const table of BACKUP_TABLES) expect(migAll).toContain(`'${table}'`);
     expect(mig).toContain("unclassified public tables would be omitted from backups");
     expect(mig).toContain("admin-backups");
@@ -218,7 +219,7 @@ describe("reset scopes are explicit", () => {
     expect(factory).not.toContain("profiles");
     expect(factory).not.toContain("user_roles");
     expect(factory).not.toContain("app_settings");
-    expect(factory).toHaveLength(56);
+    expect(factory).toHaveLength(58);
     expect(mig).toContain("delete from public.admin_backups");
     expect(mig).toContain("auto_backup_telegram_enabled = false");
     expect(mig).toContain("where user_id <> _actor");
@@ -228,7 +229,7 @@ describe("reset scopes are explicit", () => {
 function validManifest(): BackupManifest {
   return {
     format: "salesnstock-full-backup-v2",
-    schemaVersion: 93,
+    schemaVersion: 94,
     createdAt: "2026-12-13T16:00:00.000Z",
     label: "test",
     backupDate: null,
@@ -269,7 +270,7 @@ describe("manifest validation", () => {
 
   it("refuses newer schema and unsafe storage paths", () => {
     const m = validManifest();
-    m.schemaVersion = 94;
+    m.schemaVersion = 95;
     expect(validateManifest(m).problems.join(" ")).toContain("newer");
     const m2 = validManifest();
     m2.storage = [
@@ -598,7 +599,7 @@ describe("stub export -> validate round-trip", () => {
       label: "stub",
       backupDate: null,
     });
-    expect(manifest.tables).toHaveLength(59);
+    expect(manifest.tables).toHaveLength(61);
     expect(manifest.totalRows).toBe(5);
     expect(manifest.totalStorageObjects).toBe(3);
     expect(manifest.buckets.map((b) => b.bucket)).toEqual([...BACKUP_BUCKETS]);

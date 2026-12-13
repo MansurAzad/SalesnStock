@@ -510,6 +510,7 @@ export type DailyProfit = {
  * four, even though the cash book still records the money out. */
 export const PROFIT_EXCLUDED_EXPENSE_CATEGORIES: ReadonlySet<string> = new Set([
   "Purchase payment",
+  "Supplier advance",
   "Sale refund",
   "Reversal",
   "HQ deposit",

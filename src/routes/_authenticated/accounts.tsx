@@ -98,6 +98,7 @@ const KNOWN_TRANSACTION_CATEGORIES = new Set<string>([
   "finance_settlement",
   "finance_settlement_reversal",
   "Purchase payment",
+  "Supplier advance",
   "Supplier refund",
   "Installment",
   "Finance partner receipt",
