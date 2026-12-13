@@ -97,16 +97,29 @@ export function DailyCash({
     data: s,
     error,
     isFetching,
+    fetchStatus,
+    refetch,
   } = useQuery({
     queryKey: ["daily-cash", branch, day],
     enabled: !!branch && branch !== "all",
+    // The day book is a single-branch money figure, not a list to serve
+    // from cache: always attempt the fetch. With the default network
+    // mode a browser that reports itself offline pauses the query
+    // (fetchStatus "paused", isFetching false, no data, no error) and
+    // the card below used to misread that as "no branch chosen" even
+    // with a branch selected (live, 2026-12-14).
+    networkMode: "always",
     queryFn: async () => {
       const { data, error } = await supabase.rpc("daily_cash_reconciliation", {
         _branch: branch,
         _day: day,
       });
       if (error) throw error;
-      return data?.[0] ?? null;
+      // The RPC always returns exactly one row for a branch; an empty
+      // result is a failure to surface (with Retry), never a silent
+      // "choose a branch".
+      if (!data?.[0]) throw new Error("The day book came back empty for this branch");
+      return data[0];
     },
   });
 
@@ -278,12 +291,18 @@ export function DailyCash({
         )}
       </div>
       {error && (
-        <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          Could not build the day book: {error.message}
-        </p>
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          <span className="mr-auto">Could not build the day book: {error.message}</span>
+          <Button variant="outline" size="sm" onClick={() => void refetch()}>
+            {t("Retry")}
+          </Button>
+        </div>
       )}
-      {!s && !error && !isFetching && (
+      {!s && !error && (!branch || branch === "all") && (
         <p className="text-sm text-muted-foreground">Choose a branch to see its day book.</p>
+      )}
+      {!s && !error && !!branch && branch !== "all" && (isFetching || fetchStatus === "paused") && (
+        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
       )}
       {s && (
         <>
