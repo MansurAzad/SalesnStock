@@ -6,6 +6,7 @@ import {
   parseNightlySettings,
 } from "@/lib/boss-nightly";
 import { deliverNightlyBranch, fetchBranchDailySummaries } from "@/lib/boss-nightly.server";
+import { nightlySendDue } from "@/lib/nightly-catchup";
 
 /**
  * Nightly boss summary — Vercel Cron target.
@@ -54,10 +55,15 @@ export const Route = createFileRoute("/api/boss-nightly")({
           Boolean(process.env["TELEGRAM_BOT_TOKEN"]),
         );
         if (!emailReady && !telegramReady) {
+          // Summary channels off must not block the 22:00 auto-backup.
+          const autoBackup = nightlySendDue(new Date(), "22:00")
+            ? await runAutoBackupLeg(supabaseAdmin, dhakaDate(new Date()))
+            : { skipped: "not_due_yet" };
           return Response.json({
             sent: 0,
             skipped: "no_channels_enabled",
             hint: "Enable email or Telegram in Settings → Nightly summary, with a recipient / chat id.",
+            autoBackup,
           });
         }
 
@@ -69,10 +75,14 @@ export const Route = createFileRoute("/api/boss-nightly")({
         // summary never went out (2026-12-12). The delivery marker
         // below prevents duplicates; app-open catch-up covers a
         // cron that never fires at all.
-        const { nightlySendDue } = await import("@/lib/nightly-catchup");
         if (!force && !nightlySendDue(new Date(), settings.time)) {
+          // Summary time moved later must not delay the 22:00 backup.
+          const autoBackup = nightlySendDue(new Date(), "22:00")
+            ? await runAutoBackupLeg(supabaseAdmin, dhakaDate(new Date()))
+            : { skipped: "not_due_yet" };
           return Response.json({
             sent: 0,
+            autoBackup,
             skipped: "not_due_yet",
             configuredTime: settings.time,
             hint: "The configured Dhaka send time has not been reached yet today. The app-open catch-up will send it after that time, or move the vercel.json cron slot to the UTC equivalent (Dhaka minus 6 hours).",
@@ -89,7 +99,8 @@ export const Route = createFileRoute("/api/boss-nightly")({
         const { claimDelivery, finishDelivery } = await import("@/lib/nightly-catchup.server");
         const claim = force ? "claimed" : await claimDelivery(supabaseAdmin, "boss_summary", day);
         if (claim === "skip") {
-          return Response.json({ date: day, sent: 0, skipped: "already_sent" });
+          const autoBackup = await runAutoBackupLeg(supabaseAdmin, day);
+          return Response.json({ date: day, sent: 0, skipped: "already_sent", autoBackup });
         }
 
         let summaries;
@@ -130,8 +141,53 @@ export const Route = createFileRoute("/api/boss-nightly")({
             via: "cron",
           });
         }
-        return Response.json({ date: day, branches: summaries.length, sent, failed, results });
+        const autoBackup = await runAutoBackupLeg(supabaseAdmin, day);
+        return Response.json({
+          date: day,
+          branches: summaries.length,
+          sent,
+          failed,
+          results,
+          autoBackup,
+        });
       },
     },
   },
 });
+
+/**
+ * 22:00 complete auto-backup leg of the same cron slot: builds the
+ * v2 backup, stores it for local-folder auto-save and sends it to
+ * Telegram (parts if >49MB). Marker-guarded per date so cron +
+ * app-open catch-up never double-send; the summary above keeps its
+ * own marker, so integrating here cannot double-send the summary.
+ * Only for today's Dhaka date — a ?date= summary re-send must not
+ * label today's data as an old backup.
+ */
+async function runAutoBackupLeg(
+  admin: Parameters<typeof import("@/lib/nightly-catchup.server").claimDelivery>[0],
+  day: string,
+): Promise<Record<string, unknown>> {
+  if (day !== dhakaDate(new Date())) return { skipped: "not_today" };
+  const { claimDelivery, finishDelivery } = await import("@/lib/nightly-catchup.server");
+  const claim = await claimDelivery(admin, "auto_backup", day);
+  if (claim === "skip") return { skipped: "already_sent" };
+  if (claim === "unavailable") return { skipped: "marker_unavailable" };
+  try {
+    const { runAutoBackup } = await import("@/lib/admin-backup.server");
+    const result = await runAutoBackup(admin, day);
+    await finishDelivery(admin, "auto_backup", day, true, { ...result, via: "cron" });
+    return { ...result };
+  } catch (e) {
+    const message = (e as Error).message;
+    if (message === "auto_backup_disabled") {
+      await finishDelivery(admin, "auto_backup", day, true, {
+        skipped: "auto_backup_disabled",
+      });
+      return { skipped: "auto_backup_disabled" };
+    }
+    await finishDelivery(admin, "auto_backup", day, false, { error: message, via: "cron" });
+    console.error("[boss-nightly] auto-backup failed", message);
+    return { error: message };
+  }
+}

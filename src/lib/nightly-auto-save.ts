@@ -279,3 +279,112 @@ export async function runAutoSavePass(me: {
     return 0;
   }
 }
+
+/* ------------------------------------------- nightly backup local save */
+
+const BACKUP_SAVED_KEY = "nightly-backup-saved";
+
+export type AutoBackupLocalStatus = {
+  date: string;
+  fileName: string;
+  sha256: string | null;
+  downloadUrl: string;
+  alreadySaved: boolean;
+};
+
+/**
+ * Latest stored nightly auto-backup (Super Admin only — the status
+ * endpoint enforces it). Returns null when there is nothing to save
+ * or local auto-backup is turned off in Settings.
+ */
+export async function fetchAutoBackupLocalStatus(): Promise<AutoBackupLocalStatus | null> {
+  const { data: session } = await supabase.auth.getSession();
+  const token = session.session?.access_token;
+  if (!token) return null;
+  const res = await fetch("/api/admin-backup/auto-status", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+  const body = (await res.json()) as {
+    settings?: { localEnabled?: boolean };
+    last?: {
+      date: string;
+      status: string;
+      detail?: { fileName?: string; sha256?: string } | null;
+    } | null;
+    downloadUrl?: string | null;
+  };
+  if (!body.settings?.localEnabled || !body.last || body.last.status !== "sent") return null;
+  if (!body.downloadUrl || !body.last.detail?.fileName) return null;
+  const marker = `${body.last.date}:${body.last.detail.sha256 ?? ""}`;
+  let alreadySaved = false;
+  try {
+    alreadySaved = localStorage.getItem(BACKUP_SAVED_KEY) === marker;
+  } catch {
+    /* marker is a convenience only */
+  }
+  return {
+    date: body.last.date,
+    fileName: body.last.detail.fileName,
+    sha256: body.last.detail.sha256 ?? null,
+    downloadUrl: body.downloadUrl,
+    alreadySaved,
+  };
+}
+
+function markBackupSaved(status: AutoBackupLocalStatus): void {
+  try {
+    localStorage.setItem(BACKUP_SAVED_KEY, `${status.date}:${status.sha256 ?? ""}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Save the latest nightly backup into the picked folder (same folder
+ * as report auto-save). Honest platform limit, stated in Settings:
+ * a PWA cannot write files while closed — this runs on app
+ * open/foreground. Returns "saved" | "pending" (needs the one-tap
+ * download in Settings) | "none".
+ */
+export async function runBackupAutoSavePass(me: {
+  roles: string[];
+}): Promise<"saved" | "pending" | "none"> {
+  try {
+    if (!me.roles.includes("super_admin")) return "none";
+    const status = await fetchAutoBackupLocalStatus();
+    if (!status || status.alreadySaved) return "none";
+    if (!supportsDirectoryPicker()) return "pending";
+    const handle = (await idbGet(DIR_HANDLE_KEY)) as DirHandle | undefined;
+    if (!handle) return "pending";
+    const permission = handle.queryPermission
+      ? await handle.queryPermission({ mode: "readwrite" })
+      : "granted";
+    if (permission !== "granted") return "pending";
+    const response = await fetch(status.downloadUrl);
+    if (!response.ok) return "pending";
+    const blob = await response.blob();
+    const fileHandle = await handle.getFileHandle(status.fileName, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    markBackupSaved(status);
+    return "saved";
+  } catch {
+    return "none";
+  }
+}
+
+/** One-tap download of the latest nightly backup (Settings button). */
+export async function downloadLatestAutoBackup(): Promise<boolean> {
+  const status = await fetchAutoBackupLocalStatus();
+  if (!status) return false;
+  const a = document.createElement("a");
+  a.href = status.downloadUrl;
+  a.download = status.fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  markBackupSaved(status);
+  return true;
+}

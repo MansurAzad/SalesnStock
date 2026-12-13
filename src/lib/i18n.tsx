@@ -1180,6 +1180,115 @@ const dict: Record<string, string> = {
   "Combined report failed": "সব শাখার সম্মিলিত রিপোর্ট তৈরি হয়নি",
   "Could not remove the group photo": "গ্রুপের ছবি সরানো যায়নি",
   "Group photo removed": "গ্রুপের ছবি সরানো হয়েছে",
+  "Complete backup downloaded": "সম্পূর্ণ ব্যাকআপ ডাউনলোড হয়েছে",
+  "This is not a valid SalesnStock backup file": "এটি বৈধ SalesnStock ব্যাকআপ ফাইল নয়",
+  "Checking files…": "ফাইল যাচাই করা হচ্ছে…",
+  "Uploading backup file": "ব্যাকআপ ফাইল আপলোড হচ্ছে",
+  "File not found": "ফাইল পাওয়া যায়নি",
+  "Validating backup (checksums, tables, files)…": "ব্যাকআপ যাচাই করা হচ্ছে (চেকসাম, টেবিল, ফাইল)…",
+  "Backup restored successfully": "ব্যাকআপ সফলভাবে রিস্টোর হয়েছে",
+  "Database restored, but some files could not be uploaded. Retry the file upload.":
+    "ডেটাবেস রিস্টোর হয়েছে, কিন্তু কিছু ফাইল আপলোড হয়নি। ফাইল আপলোড আবার চেষ্টা করুন।",
+  "Delete this backup record?": "এই ব্যাকআপ রেকর্ড মুছবেন?",
+  "Backup record deleted": "ব্যাকআপ রেকর্ড মোছা হয়েছে",
+  "Data reset completed, but some storage files could not be deleted":
+    "ডেটা রিসেট হয়েছে, কিন্তু কিছু স্টোরেজ ফাইল মোছা যায়নি",
+  "Data reset completed": "ডেটা রিসেট সম্পন্ন হয়েছে",
+  "Auto-backup settings saved": "অটো-ব্যাকআপ সেটিংস সংরক্ষিত হয়েছে",
+  "Auto-backup sent to Telegram": "অটো-ব্যাকআপ Telegram-এ পাঠানো হয়েছে",
+  "file(s)": "ফাইল",
+  "Auto-backup stored for local folder saving": "লোকাল ফোল্ডারে সেভের জন্য অটো-ব্যাকআপ রাখা হয়েছে",
+  "Complete Backup & Restore": "সম্পূর্ণ ব্যাকআপ ও রিস্টোর",
+  "One zip file with everything: all tables (settings, branches, users and roles, stock, sales, purchases, finance, payroll, chat, calls, push, nightly reports, audit history) and every stored file (voice notes, chat media, profile photos, call recordings, nightly report files), with sha256 checksums. Super Admin only.":
+    "একটি zip ফাইলে সবকিছু: সব টেবিল (সেটিংস, শোরুম, ইউজার ও রোল, স্টক, বিক্রি, ক্রয়, ফাইন্যান্স, বেতন, চ্যাট, কল, পুশ, রাতের রিপোর্ট, অডিট ইতিহাস) এবং সব সংরক্ষিত ফাইল (ভয়েস নোট, চ্যাট মিডিয়া, প্রোফাইল ছবি, কল রেকর্ডিং, রাতের রিপোর্ট ফাইল), sha256 চেকসামসহ। শুধু সুপার অ্যাডমিনের জন্য।",
+  "Not included: login passwords and server secrets (matching login accounts must already exist when restoring), and offline entries still queued on a device that has not synced. Sync every showroom device first. This file contains all business data — keep it private.":
+    "যা নেই: লগইন পাসওয়ার্ড ও সার্ভারের গোপন তথ্য (রিস্টোরের সময় মিলে যাওয়া লগইন অ্যাকাউন্ট আগে থেকে থাকতে হবে), এবং সিঙ্ক না হওয়া ডিভাইসে আটকে থাকা অফলাইন এন্ট্রি। আগে সব শোরুমের ডিভাইস সিঙ্ক করুন। এই ফাইলে সব ব্যবসায়িক তথ্য আছে — গোপন রাখুন।",
+  "Backup name": "ব্যাকআপের নাম",
+  "Creating backup…": "ব্যাকআপ তৈরি হচ্ছে…",
+  "Create & download complete backup": "সম্পূর্ণ ব্যাকআপ তৈরি ও ডাউনলোড",
+  "Restore from a backup zip, Telegram parts, or old JSON backup":
+    "ব্যাকআপ zip, Telegram পার্ট বা পুরনো JSON ব্যাকআপ থেকে রিস্টোর",
+  "For a Telegram backup larger than 49MB, select all part files together. The backup is fully checked (checksums, every table and file) and previewed before anything is replaced. Download a fresh backup first. Test restores on staging, never production.":
+    "49MB-এর বড় Telegram ব্যাকআপের সব পার্ট ফাইল একসাথে বেছে নিন। কিছু বদলানোর আগে ব্যাকআপ পুরোপুরি যাচাই (চেকসাম, সব টেবিল ও ফাইল) করে প্রিভিউ দেখানো হয়। আগে নতুন ব্যাকআপ ডাউনলোড করুন। রিস্টোর পরীক্ষা করুন স্টেজিংয়ে, কখনো প্রোডাকশনে নয়।",
+  "Restore preview": "রিস্টোর প্রিভিউ",
+  rows: "সারি",
+  files: "ফাইল",
+  "bucket did not exist": "বাকেট ছিল না",
+  "login account(s) in this backup do not exist in this project. Create those login accounts first, then restore. Restore is blocked until then.":
+    "টি লগইন অ্যাকাউন্ট এই ব্যাকআপে আছে কিন্তু এই প্রজেক্টে নেই। আগে সেই লগইন অ্যাকাউন্ট তৈরি করুন, তারপর রিস্টোর করুন। ততক্ষণ রিস্টোর বন্ধ থাকবে।",
+  "Delete stored files that are not in the backup": "ব্যাকআপে নেই এমন সংরক্ষিত ফাইল মুছুন",
+  "Delete stored files that are not in the backup (exact restore)":
+    "ব্যাকআপে নেই এমন সংরক্ষিত ফাইল মুছুন (হুবহু রিস্টোর)",
+  "Files that could not be uploaded": "যেসব ফাইল আপলোড হয়নি",
+  "Restore confirmation": "রিস্টোর নিশ্চিতকরণ",
+  "Restoring…": "রিস্টোর হচ্ছে…",
+  "Retry file upload": "ফাইল আপলোড আবার চেষ্টা করুন",
+  "Restore backup": "ব্যাকআপ রিস্টোর করুন",
+  "Type RESTORE to replace all current data with this backup. Your own Super Admin login and role are always kept.":
+    "বর্তমান সব ডেটা এই ব্যাকআপ দিয়ে বদলাতে RESTORE লিখুন। আপনার নিজের সুপার অ্যাডমিন লগইন ও রোল সবসময় থাকবে।",
+  "Restore this old JSON backup?": "এই পুরনো JSON ব্যাকআপ রিস্টোর করবেন?",
+  "Old-format backups contain tables only — no chat, calls, recordings or stored files. Type RESTORE to continue.":
+    "পুরনো ফরম্যাটের ব্যাকআপে শুধু টেবিল আছে — চ্যাট, কল, রেকর্ডিং বা সংরক্ষিত ফাইল নেই। চালিয়ে যেতে RESTORE লিখুন।",
+  "Nightly auto-backup (10pm)": "রাতের অটো-ব্যাকআপ (রাত ১০টা)",
+  "Every night at 10pm (Dhaka) the complete backup is sent to the Telegram chat below and stored for saving to your local folder. If a night is missed, it is sent when a Super Admin next opens the app — once per date, never twice. Files over 49MB are split into numbered parts; restore accepts all parts together.":
+    "প্রতিদিন রাত ১০টায় (ঢাকা) সম্পূর্ণ ব্যাকআপ নিচের Telegram চ্যাটে পাঠানো হয় এবং লোকাল ফোল্ডারে সেভের জন্য রাখা হয়। কোনো রাত মিস হলে সুপার অ্যাডমিন পরের বার অ্যাপ খুললেই পাঠানো হয় — প্রতি তারিখে একবারই, কখনো দুইবার নয়। 49MB-এর বড় ফাইল নম্বর দেওয়া পার্টে ভাগ হয়; রিস্টোরে সব পার্ট একসাথে নেওয়া হয়।",
+  "Warning: the backup contains ALL business data, chat and call recordings. Use an admin-only Telegram chat, never a staff group.":
+    "সতর্কতা: ব্যাকআপে সব ব্যবসায়িক তথ্য, চ্যাট ও কল রেকর্ডিং থাকে। শুধু অ্যাডমিনের Telegram চ্যাট ব্যবহার করুন, কখনো স্টাফ গ্রুপ নয়।",
+  "A phone app cannot write to a folder while it is closed: the local copy is saved into your chosen folder when you open the app, or with the one-tap download below.":
+    "অ্যাপ বন্ধ থাকলে ফোনের অ্যাপ ফোল্ডারে লিখতে পারে না: অ্যাপ খুললে লোকাল কপি আপনার বেছে নেওয়া ফোল্ডারে সেভ হয়, অথবা নিচের এক-ট্যাপ ডাউনলোডে পাবেন।",
+  "Send nightly backup to Telegram": "রাতের ব্যাকআপ Telegram-এ পাঠান",
+  "Save nightly backup to local folder": "রাতের ব্যাকআপ লোকাল ফোল্ডারে সেভ করুন",
+  "Telegram chat id is not set yet — set it in Nightly summary below.":
+    "Telegram চ্যাট আইডি এখনো দেওয়া হয়নি — নিচে রাতের সারাংশে দিন।",
+  "Telegram bot is not configured on the server.": "সার্ভারে Telegram বট সেট করা নেই।",
+  "Last auto-backup": "সর্বশেষ অটো-ব্যাকআপ",
+  "No auto-backup has run yet.": "এখনো কোনো অটো-ব্যাকআপ চলেনি।",
+  "Run auto-backup now": "এখনই অটো-ব্যাকআপ চালান",
+  "Nightly backup download started": "রাতের ব্যাকআপ ডাউনলোড শুরু হয়েছে",
+  "No nightly backup stored yet": "এখনো কোনো রাতের ব্যাকআপ রাখা হয়নি",
+  "Download latest nightly backup": "সর্বশেষ রাতের ব্যাকআপ ডাউনলোড করুন",
+  "Saved backup history (old format)": "সংরক্ষিত ব্যাকআপ ইতিহাস (পুরনো ফরম্যাট)",
+  "Server-side snapshots from the old JSON backup (tables only). The 50 most recent are kept. Download complete zip backups and keep them offline.":
+    "পুরনো JSON ব্যাকআপের সার্ভার-সাইড স্ন্যাপশট (শুধু টেবিল)। সর্বশেষ ৫০টি রাখা হয়। সম্পূর্ণ zip ব্যাকআপ ডাউনলোড করে অফলাইনে রাখুন।",
+  Created: "তৈরি",
+  Rows: "সারি",
+  Restore: "রিস্টোর",
+  "Delete backup": "ব্যাকআপ মুছুন",
+  "Loading backups…": "ব্যাকআপ লোড হচ্ছে…",
+  "No server-side backup history.": "সার্ভারে কোনো ব্যাকআপ ইতিহাস নেই।",
+  "Restore this saved snapshot?": "এই সংরক্ষিত স্ন্যাপশট রিস্টোর করবেন?",
+  "Application table data will be replaced by this old-format snapshot. Type RESTORE to confirm.":
+    "অ্যাপের টেবিল ডেটা এই পুরনো ফরম্যাটের স্ন্যাপশট দিয়ে বদলে যাবে। নিশ্চিত করতে RESTORE লিখুন।",
+  "Restore snapshot": "স্ন্যাপশট রিস্টোর করুন",
+  "Permanent Data Reset": "স্থায়ী ডেটা রিসেট",
+  "Choose the reset scope carefully. Reset actions are audited and cannot be undone unless a backup is restored. Create and download a complete backup first.":
+    "রিসেটের পরিধি সাবধানে বেছে নিন। রিসেট অডিট হয় এবং ব্যাকআপ রিস্টোর ছাড়া ফেরানো যায় না। আগে সম্পূর্ণ ব্যাকআপ তৈরি করে ডাউনলোড করুন।",
+  "Reset scope": "রিসেটের পরিধি",
+  "Operational reset": "অপারেশনাল রিসেট",
+  "Master + operational reset": "মাস্টার + অপারেশনাল রিসেট",
+  "Factory reset": "ফ্যাক্টরি রিসেট",
+  "Clears sales, purchases, stock, transfers, expenses, finance, payroll, transactions, service, due reminders and customer records. Keeps users, branches, products, suppliers, finance partners, employees, settings, chat, calls, recordings and nightly reports.":
+    "বিক্রি, ক্রয়, স্টক, ট্রান্সফার, খরচ, ফাইন্যান্স, বেতন, লেনদেন, সার্ভিস, বকেয়া রিমাইন্ডার ও কাস্টমার রেকর্ড মোছে। ইউজার, শোরুম, পণ্য, সরবরাহকারী, ফাইন্যান্স পার্টনার, কর্মচারী, সেটিংস, চ্যাট, কল, রেকর্ডিং ও রাতের রিপোর্ট থাকে।",
+  "Clears all operational data plus branches, products, suppliers, partners, employees and nightly reports. Keeps app settings, user accounts, chat, calls and recordings.":
+    "সব অপারেশনাল ডেটার সঙ্গে শোরুম, পণ্য, সরবরাহকারী, পার্টনার, কর্মচারী ও রাতের রিপোর্ট মোছে। অ্যাপ সেটিংস, ইউজার অ্যাকাউন্ট, চ্যাট, কল ও রেকর্ডিং থাকে।",
+  "Clears everything: all business data, chat, calls, recordings, push subscriptions, nightly reports, other users' profiles and roles, and old backup history. Settings return to defaults and nightly auto-backup turns off. Only your Super Admin login and role are kept. Login accounts themselves are not deleted.":
+    "সব মোছে: সব ব্যবসায়িক তথ্য, চ্যাট, কল, রেকর্ডিং, পুশ সাবস্ক্রিপশন, রাতের রিপোর্ট, অন্য ইউজারদের প্রোফাইল ও রোল, এবং পুরনো ব্যাকআপ ইতিহাস। সেটিংস ডিফল্টে ফিরে যায় ও রাতের অটো-ব্যাকআপ বন্ধ হয়। শুধু আপনার সুপার অ্যাডমিন লগইন ও রোল থাকে। লগইন অ্যাকাউন্ট নিজে মোছা হয় না।",
+  "Also delete all stored files": "সব সংরক্ষিত ফাইলও মুছুন",
+  "Also delete all stored files (voice notes, chat media, photos, call recordings, nightly report files)":
+    "সব সংরক্ষিত ফাইলও মুছুন (ভয়েস নোট, চ্যাট মিডিয়া, ছবি, কল রেকর্ডিং, রাতের রিপোর্ট ফাইল)",
+  Reset: "রিসেট",
+  data: "ডেটা",
+  "Permanently reset": "স্থায়ীভাবে রিসেট করবেন",
+  "data?": "ডেটা?",
+  "Create and download a backup before continuing. Type":
+    "চালিয়ে যাওয়ার আগে ব্যাকআপ তৈরি করে ডাউনলোড করুন। লিখুন",
+  "to confirm.": "নিশ্চিত করতে।",
+  "Reset confirmation": "রিসেট নিশ্চিতকরণ",
+  "Reset permanently": "স্থায়ীভাবে রিসেট করুন",
+  "Nightly backup sent to Telegram": "রাতের ব্যাকআপ Telegram-এ পাঠানো হয়েছে",
+  "Nightly backup saved to your folder": "রাতের ব্যাকআপ আপনার ফোল্ডারে সেভ হয়েছে",
+  "Auto-backup status unavailable — apply migration 0089 first.":
+    "অটো-ব্যাকআপের অবস্থা পাওয়া যাচ্ছে না — আগে মাইগ্রেশন 0089 প্রয়োগ করুন।",
 };
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (s: string) => string }>({

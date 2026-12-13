@@ -1,0 +1,621 @@
+// SalesnStock 360 backup/restore/reset v2 + nightly auto-backup.
+// Completeness is the point: every public table created by any
+// migration must be classified (backed up or documented-excluded),
+// the FK insert order must respect migration FKs, the zip must
+// round-trip and reject hostile archives, manifest validation must
+// refuse partial backups, reset scopes must be explicit, Telegram
+// part splitting/reassembly must be exact, and the 22:00 schedule /
+// catch-up / retry logic must be idempotent per date.
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import {
+  AUTO_BACKUP_TIME,
+  BACKUP_BUCKETS,
+  BACKUP_SCHEMA_VERSION,
+  BACKUP_TABLES,
+  EXCLUDED_TABLES,
+  RESET_SCOPE_TABLES,
+  TELEGRAM_PART_MAX_BYTES,
+  autoBackupRetryDue,
+  backupFileName,
+  orderRestoreParts,
+  parsePartFileName,
+  partFileName,
+  splitPlan,
+  validateManifest,
+  type BackupManifest,
+} from "@/lib/admin-backup";
+import { extractZipEntry, readZipIndex, zipToBuffer } from "@/lib/admin-backup-zip.server";
+import {
+  buildBackupZipBuffer,
+  sendBackupToTelegram,
+  validateAndStageRestore,
+} from "@/lib/admin-backup.server";
+import { dueCatchupDates, markerDecision } from "@/lib/nightly-catchup";
+import migRaw from "../../drizzle/migrations/0089_admin_backup_v2.sql?raw";
+import journalRaw from "../../drizzle/migrations/meta/_journal.json?raw";
+import settingsRaw from "../routes/_authenticated/settings.tsx?raw";
+import cardRaw from "../components/AdminBackupCard.tsx?raw";
+import i18nRaw from "../lib/i18n.tsx?raw";
+
+const mig = migRaw.toLowerCase();
+const MIGRATIONS_DIR = join(process.cwd(), "drizzle/migrations");
+
+function migrationTables(): Set<string> {
+  const tables = new Set<string>();
+  for (const file of readdirSync(MIGRATIONS_DIR)) {
+    if (!file.endsWith(".sql")) continue;
+    const sql = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
+    for (const m of sql.matchAll(/create table (?:if not exists )?public\.([a-z_0-9]+)/gi)) {
+      tables.add(m[1]!.toLowerCase());
+    }
+  }
+  return tables;
+}
+
+describe("0089 journal + completeness", () => {
+  it("is registered as idx 89 after 0088", () => {
+    const journal = JSON.parse(journalRaw) as { entries: { idx: number; tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.idx === 89);
+    expect(journal.entries[at]).toMatchObject({ idx: 89, tag: "0089_admin_backup_v2" });
+    expect(journal.entries[at - 1]).toMatchObject({ idx: 88, tag: "0088_nightly_delivery_log" });
+    expect(BACKUP_SCHEMA_VERSION).toBe(89);
+  });
+
+  it("every public table in every migration is classified", () => {
+    const all = migrationTables();
+    const classified = new Set([...BACKUP_TABLES, ...Object.keys(EXCLUDED_TABLES)]);
+    for (const table of all) {
+      expect(classified.has(table), `table ${table} is not classified for backup`).toBe(true);
+    }
+    // 51 backed up + admin_backups + 3 staging = 55 known tables.
+    expect(BACKUP_TABLES).toHaveLength(51);
+    expect(new Set(BACKUP_TABLES).size).toBe(51);
+    for (const table of BACKUP_TABLES) expect(all.has(table)).toBe(true);
+  });
+
+  it("previously-missing tables and buckets are covered", () => {
+    for (const table of [
+      "chat_conversations",
+      "chat_participants",
+      "chat_messages",
+      "chat_message_deliveries",
+      "chat_presence",
+      "chat_calls",
+      "call_recordings",
+      "push_subscriptions",
+      "nightly_reports",
+      "nightly_delivery_log",
+    ]) {
+      expect(BACKUP_TABLES).toContain(table);
+    }
+    expect([...BACKUP_BUCKETS]).toEqual([
+      "chat-voice",
+      "chat-media",
+      "avatars",
+      "call-recordings",
+      "nightly-reports",
+    ]);
+  });
+
+  it("FK insert order respects migration foreign keys", () => {
+    const position = new Map(BACKUP_TABLES.map((t, i) => [t, i]));
+    const refs = new Map<string, Set<string>>();
+    for (const file of readdirSync(MIGRATIONS_DIR)) {
+      if (!file.endsWith(".sql")) continue;
+      const sql = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
+      for (const m of sql.matchAll(
+        /create table (?:if not exists )?public\.([a-z_0-9]+)\s*\((.*?)\n\);/gis,
+      )) {
+        const table = m[1]!.toLowerCase();
+        for (const r of m[2]!.matchAll(/references\s+public\.([a-z_0-9]+)/gi)) {
+          const target = r[1]!.toLowerCase();
+          if (target === table) continue;
+          if (!refs.has(table)) refs.set(table, new Set());
+          refs.get(table)!.add(target);
+        }
+      }
+    }
+    for (const [table, targets] of refs) {
+      if (!position.has(table as never)) continue;
+      for (const target of targets) {
+        if (!position.has(target as never)) continue;
+        expect(
+          position.get(target as never)!,
+          `${target} must be inserted before ${table}`,
+        ).toBeLessThan(position.get(table as never)!);
+      }
+    }
+  });
+
+  it("migration allowlist matches the TS allowlist and guard fails unclassified", () => {
+    for (const table of BACKUP_TABLES) expect(mig).toContain(`'${table}'`);
+    expect(mig).toContain("unclassified public tables would be omitted from backups");
+    expect(mig).toContain("admin-backups");
+    expect(mig).toContain("auto_backup_telegram_enabled");
+    expect(mig).toContain("'auto_backup'");
+  });
+
+  it("RPCs are service_role only and re-check the actor", () => {
+    for (const fn of [
+      "backup_snapshot_create(uuid)",
+      "backup_snapshot_drop(uuid, uuid)",
+      "backup_missing_auth_users(uuid, uuid[])",
+      "backup_import_apply(uuid, uuid, text)",
+      "reset_admin_data_v2(uuid, text, text)",
+    ]) {
+      expect(mig).toContain(`revoke all on function public.${fn} from public, anon, authenticated`);
+    }
+    expect(mig).toContain("has_role(_actor, 'super_admin')");
+    expect(mig).toContain("grant execute on function %s to service_role");
+  });
+
+  it("restore bypasses user triggers incl. installment guard, two-pass reply_to", () => {
+    expect(mig).toContain("backup_v2_disable_user_triggers");
+    expect(mig).toContain("not t.tgisinternal");
+    expect(mig).toContain("disable trigger");
+    expect(mig).toContain(`'{"reply_to": null}'`);
+    expect(mig).toContain("set reply_to");
+    expect(mig).toContain("restore verification failed");
+    expect(mig).toContain("statement_timeout = '10min'");
+  });
+});
+
+describe("reset scopes are explicit", () => {
+  it("operational keeps master, users, chat, nightly", () => {
+    const op = RESET_SCOPE_TABLES.operational;
+    for (const kept of [
+      "branches",
+      "products",
+      "suppliers",
+      "finance_partners",
+      "employees",
+      "profiles",
+      "user_roles",
+      "app_settings",
+      "chat_messages",
+      "call_recordings",
+      "push_subscriptions",
+      "nightly_reports",
+    ]) {
+      expect(op).not.toContain(kept);
+    }
+    expect(op).toContain("customers");
+    expect(op).toContain("sales");
+    expect(op).toContain("due_reminders");
+    expect(op).toContain("service_cases");
+  });
+
+  it("master adds branches/products/employees/nightly, keeps users+chat", () => {
+    const master = RESET_SCOPE_TABLES.master;
+    for (const cleared of ["branches", "products", "employees", "nightly_reports"]) {
+      expect(master).toContain(cleared);
+    }
+    expect(master).not.toContain("chat_messages");
+    expect(master).not.toContain("profiles");
+  });
+
+  it("factory clears everything except actor-handled tables", () => {
+    const factory = RESET_SCOPE_TABLES.factory;
+    for (const cleared of [
+      "chat_conversations",
+      "chat_messages",
+      "chat_calls",
+      "call_recordings",
+      "push_subscriptions",
+      "nightly_delivery_log",
+    ]) {
+      expect(factory).toContain(cleared);
+    }
+    // profiles/user_roles/app_settings are handled specially so the
+    // actor can never be locked out.
+    expect(factory).not.toContain("profiles");
+    expect(factory).not.toContain("user_roles");
+    expect(factory).not.toContain("app_settings");
+    expect(factory).toHaveLength(48);
+    expect(mig).toContain("delete from public.admin_backups");
+    expect(mig).toContain("auto_backup_telegram_enabled = false");
+    expect(mig).toContain("where user_id <> _actor");
+  });
+});
+
+function validManifest(): BackupManifest {
+  return {
+    format: "salesnstock-full-backup-v2",
+    schemaVersion: 89,
+    createdAt: "2026-12-13T16:00:00.000Z",
+    label: "test",
+    backupDate: null,
+    tables: BACKUP_TABLES.map((name) => ({
+      name,
+      file: `tables/${name}.ndjson`,
+      rows: 0,
+      bytes: 0,
+      sha256: "0".repeat(64),
+    })),
+    buckets: BACKUP_BUCKETS.map((bucket) => ({
+      bucket,
+      status: "ok" as const,
+      objects: 0,
+      bytes: 0,
+    })),
+    storage: [],
+    totalRows: 0,
+    totalStorageObjects: 0,
+    totalStorageBytes: 0,
+    excludes: [],
+  };
+}
+
+describe("manifest validation", () => {
+  it("accepts a complete manifest", () => {
+    expect(validateManifest(validManifest()).problems).toEqual([]);
+  });
+
+  it("refuses a manifest missing a table or bucket (no partial restore)", () => {
+    const m = validManifest();
+    m.tables = m.tables.filter((t) => t.name !== "chat_messages");
+    expect(validateManifest(m).problems.join(" ")).toContain("chat_messages");
+    const m2 = validManifest();
+    m2.buckets = m2.buckets.filter((b) => b.bucket !== "call-recordings");
+    expect(validateManifest(m2).problems.join(" ")).toContain("call-recordings");
+  });
+
+  it("refuses newer schema and unsafe storage paths", () => {
+    const m = validManifest();
+    m.schemaVersion = 90;
+    expect(validateManifest(m).problems.join(" ")).toContain("newer");
+    const m2 = validManifest();
+    m2.storage = [
+      {
+        bucket: "chat-media",
+        path: "../escape.txt",
+        file: "storage/chat-media/../escape.txt",
+        bytes: 1,
+        sha256: "0".repeat(64),
+        contentType: null,
+      },
+    ];
+    expect(validateManifest(m2).problems.length).toBeGreaterThan(0);
+  });
+});
+
+describe("zip writer/reader", () => {
+  it("round-trips stored + deflated streaming entries", async () => {
+    const big = new TextEncoder().encode("x".repeat(100_000));
+    async function* chunks() {
+      yield new TextEncoder().encode("hello ");
+      yield new TextEncoder().encode("world\n");
+    }
+    const zip = await zipToBuffer([
+      { name: "tables/sales.ndjson", method: 8, data: chunks() },
+      { name: "storage/chat-media/a/b.bin", method: 0, data: big },
+      { name: "manifest.json", method: 8, data: new TextEncoder().encode("{}") },
+    ]);
+    const index = readZipIndex(zip);
+    expect(index.map((e) => e.name)).toEqual([
+      "tables/sales.ndjson",
+      "storage/chat-media/a/b.bin",
+      "manifest.json",
+    ]);
+    expect(new TextDecoder().decode(extractZipEntry(zip, index[0]!))).toBe("hello world\n");
+    expect(Buffer.from(extractZipEntry(zip, index[1]!)).equals(Buffer.from(big))).toBe(true);
+    // Deflate actually compressed the NDJSON entry.
+    expect(index[0]!.compressedBytes).toBeLessThan(index[0]!.bytes + 20);
+  });
+
+  it("rejects zip-slip, duplicates, truncation and CRC damage", async () => {
+    await expect(
+      zipToBuffer([{ name: "../evil.txt", method: 0, data: new Uint8Array([1]) }]),
+    ).rejects.toThrow(/Unsafe zip entry/);
+    const zip = await zipToBuffer([
+      { name: "a.txt", method: 0, data: new TextEncoder().encode("data") },
+    ]);
+    expect(() => readZipIndex(zip.subarray(0, zip.length - 10))).toThrow();
+    const damaged = new Uint8Array(zip);
+    const at = damaged.indexOf(0x64); // 'd' of data (stored)
+    damaged[at] = 0x65;
+    const index = readZipIndex(damaged);
+    expect(() => extractZipEntry(damaged, index[0]!)).toThrow(/CRC mismatch/);
+    // Duplicate names in a hand-built archive are refused by index.
+    const dup = await zipToBuffer([
+      { name: "a.txt", method: 0, data: new Uint8Array([1]) },
+      { name: "a.txt", method: 0, data: new Uint8Array([2]) },
+    ]);
+    expect(() => readZipIndex(dup)).toThrow(/twice/);
+  });
+
+  it("rejects zip bombs by ratio and size caps", async () => {
+    const bomb = await zipToBuffer([
+      { name: "bomb.ndjson", method: 8, data: new Uint8Array(5_000_000) },
+    ]);
+    expect(() =>
+      readZipIndex(bomb, {
+        maxEntries: 10,
+        maxEntryBytes: 10_000_000,
+        maxTotalBytes: 10_000_000,
+        maxRatio: 50,
+      }),
+    ).toThrow(/ratio/);
+    expect(() =>
+      readZipIndex(bomb, {
+        maxEntries: 10,
+        maxEntryBytes: 1000,
+        maxTotalBytes: 10_000_000,
+        maxRatio: 10000,
+      }),
+    ).toThrow(/too large/);
+  });
+});
+
+describe("Telegram parts", () => {
+  it("split plan respects the 49MB cap and covers every byte", () => {
+    const total = TELEGRAM_PART_MAX_BYTES * 2 + 123;
+    const plan = splitPlan(total);
+    expect(plan).toHaveLength(3);
+    expect(plan[0]).toMatchObject({ index: 1, total: 3, start: 0 });
+    expect(plan[2]!.end).toBe(total);
+    for (const part of plan) {
+      expect(part.end - part.start).toBeLessThanOrEqual(TELEGRAM_PART_MAX_BYTES);
+    }
+    expect(splitPlan(100)).toHaveLength(1);
+    expect(backupFileName("2026-12-13")).toBe("salesnstock-backup-2026-12-13.zip");
+    expect(partFileName("a.zip", 2, 3)).toBe("a.zip.part002-of-003");
+    expect(parsePartFileName("a.zip.part002-of-003")).toEqual({
+      base: "a.zip",
+      index: 2,
+      total: 3,
+    });
+  });
+
+  it("restore parts must be complete, unique and from one backup", () => {
+    const ordered = orderRestoreParts([
+      { name: "b.zip.part002-of-002" },
+      { name: "b.zip.part001-of-002" },
+    ]);
+    expect(ordered.map((f) => f.name)).toEqual(["b.zip.part001-of-002", "b.zip.part002-of-002"]);
+    expect(() => orderRestoreParts([{ name: "b.zip.part002-of-002" }])).toThrow(/missing/);
+    expect(() =>
+      orderRestoreParts([{ name: "b.zip.part001-of-002" }, { name: "b.zip.part001-of-002" }]),
+    ).toThrow(/twice/);
+    expect(() =>
+      orderRestoreParts([{ name: "a.zip.part001-of-002" }, { name: "b.zip.part002-of-002" }]),
+    ).toThrow(/same backup/);
+    expect(orderRestoreParts([{ name: "whole.zip" }])).toHaveLength(1);
+  });
+
+  it("sendBackupToTelegram splits, names and captions parts with sha256", async () => {
+    const zip = new Uint8Array(TELEGRAM_PART_MAX_BYTES + 10);
+    const sent: { name: string; caption: string }[] = [];
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      const form = init?.body as FormData;
+      const doc = form.get("document") as File;
+      sent.push({ name: doc.name, caption: String(form.get("caption")) });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    const result = await sendBackupToTelegram(zip, {
+      token: "test-token",
+      chatId: "123",
+      fileName: "salesnstock-backup-2026-12-13.zip",
+      date: "2026-12-13",
+      zipSha256: "a".repeat(64),
+      fetchFn: fetchFn as never,
+    });
+    expect(result.parts).toBe(2);
+    expect(sent.map((s) => s.name)).toEqual([
+      "salesnstock-backup-2026-12-13.zip.part001-of-002",
+      "salesnstock-backup-2026-12-13.zip.part002-of-002",
+    ]);
+    expect(sent[0]!.caption).toContain("part 1/2");
+    expect(sent[0]!.caption).toContain("part sha256:");
+  });
+});
+
+describe("auto-backup schedule + catch-up", () => {
+  it("22:00 Dhaka slot: due after 22:00, missed days caught up (max 3 back)", () => {
+    expect(AUTO_BACKUP_TIME).toBe("22:00");
+    // 2026-12-13 21:59 Dhaka = 15:59 UTC: today not due yet.
+    const before = dueCatchupDates(new Date("2026-12-13T15:59:00Z"), AUTO_BACKUP_TIME);
+    expect(before).not.toContain("2026-12-13");
+    expect(before).toContain("2026-12-12");
+    // 22:00 Dhaka = 16:00 UTC: today due.
+    const at = dueCatchupDates(new Date("2026-12-13T16:00:00Z"), AUTO_BACKUP_TIME);
+    expect(at).toContain("2026-12-13");
+    expect(at).toHaveLength(4); // today + 3 catch-up days
+  });
+
+  it("marker decisions prevent duplicates; failed backup retries are throttled", () => {
+    const now = new Date("2026-12-13T16:05:00Z");
+    expect(markerDecision(null, now)).toBe("claim");
+    expect(markerDecision({ status: "sent", updated_at: now.toISOString() }, now)).toBe("skip");
+    expect(autoBackupRetryDue(null, now)).toBe(true);
+    expect(autoBackupRetryDue({ status: "sent", updated_at: now.toISOString() }, now)).toBe(false);
+    expect(
+      autoBackupRetryDue(
+        { status: "failed", updated_at: new Date(now.getTime() - 5 * 60000).toISOString() },
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      autoBackupRetryDue(
+        { status: "failed", updated_at: new Date(now.getTime() - 31 * 60000).toISOString() },
+        now,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("settings UI gate + i18n", () => {
+  it("backup card is Super Admin only, not canEdit", () => {
+    expect(settingsRaw).toContain("{isSuperAdmin && <AdminBackupCard />}");
+    expect(settingsRaw).not.toContain("Application Data Backup & Restore");
+  });
+
+  it("every backup card string has a Bangla translation", () => {
+    const dictKeys = new Set([
+      ...[...i18nRaw.matchAll(/^\s{2}"((?:[^"\\]|\\.)*)":/gm)].map((m) => m[1]),
+      ...[...i18nRaw.matchAll(/^\s{2}([A-Za-z]+):/gm)].map((m) => m[1]),
+    ]);
+    const used = [...cardRaw.matchAll(/\bt\(\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!);
+    const missing = [...new Set(used)].filter((s) => !dictKeys.has(s));
+    expect(missing).toEqual([]);
+  });
+});
+
+/* -------------------------------------------------- stub round-trip */
+
+function stubAdmin() {
+  const snapshotRows = new Map<string, unknown[]>();
+  for (const table of BACKUP_TABLES) snapshotRows.set(table, []);
+  snapshotRows.set("branches", [{ id: "b1", name: "TECNO Konabari" }]);
+  snapshotRows.set("profiles", [{ id: "user-1", full_name: "Admin" }]);
+  snapshotRows.set("user_roles", [{ user_id: "user-1", role: "super_admin" }]);
+  snapshotRows.set("chat_messages", [
+    { id: "m1", body: "hello", reply_to: null },
+    { id: "m2", body: "reply", reply_to: "m1" },
+  ]);
+  const counts = Object.fromEntries(
+    [...snapshotRows.entries()].map(([t, rows]) => [t, rows.length]),
+  );
+  const storageObjects = new Map<string, Map<string, Uint8Array>>([
+    ["chat-voice", new Map([["conv1/voice.webm", new Uint8Array([1, 2, 3])]])],
+    ["chat-media", new Map()],
+    ["avatars", new Map([["user-1.jpg", new Uint8Array([9, 9])]])],
+    ["call-recordings", new Map()],
+    ["nightly-reports", new Map([["2026-12-13/report.pdf", new Uint8Array([7])]])],
+  ]);
+  const staged: { import_id: string; table_name: string; row_data: unknown }[] = [];
+
+  const admin = {
+    rpc: vi.fn(async (name: string, args: Record<string, unknown>) => {
+      if (name === "backup_snapshot_create") {
+        return {
+          data: {
+            snapshot_id: "snap-1",
+            counts,
+            total_rows: Object.values(counts).reduce((a, b) => a + b, 0),
+            created_at: "2026-12-13T16:00:00.000Z",
+          },
+          error: null,
+        };
+      }
+      if (name === "backup_snapshot_drop") return { data: true, error: null };
+      if (name === "backup_missing_auth_users") {
+        const ids = args["_ids"] as string[];
+        return { data: ids.filter((id) => id !== "user-1"), error: null };
+      }
+      throw new Error(`unexpected rpc ${name}`);
+    }),
+    from: vi.fn((table: string) => {
+      if (table === "admin_backup_snapshot_rows") {
+        let tableName = "";
+        const builder = {
+          select: () => builder,
+          eq: (col: string, value: string) => {
+            if (col === "table_name") tableName = value;
+            return builder;
+          },
+          order: () => builder,
+          range: async (from: number, to: number) => ({
+            data: (snapshotRows.get(tableName) ?? [])
+              .slice(from, to + 1)
+              .map((row_data) => ({ row_data })),
+            error: null,
+          }),
+        };
+        return builder;
+      }
+      if (table === "admin_backup_imports") {
+        return {
+          insert: async () => ({ error: null }),
+          delete: () => ({ eq: async () => ({ error: null }) }),
+        };
+      }
+      if (table === "admin_backup_import_rows") {
+        return {
+          insert: async (batch: typeof staged) => {
+            staged.push(...batch);
+            return { error: null };
+          },
+        };
+      }
+      throw new Error(`unexpected table ${table}`);
+    }),
+    storage: {
+      from: vi.fn((bucket: string) => ({
+        list: async (prefix: string) => {
+          const objects = storageObjects.get(bucket) ?? new Map();
+          const names = new Map<string, { id: string | null; metadata?: object }>();
+          for (const path of objects.keys()) {
+            if (prefix && !path.startsWith(`${prefix}/`)) continue;
+            const rest = prefix ? path.slice(prefix.length + 1) : path;
+            const [head, ...tail] = rest.split("/");
+            if (tail.length > 0) names.set(head!, { id: null });
+            else {
+              names.set(head!, {
+                id: `id-${path}`,
+                metadata: { size: objects.get(path)!.length, mimetype: "application/octet-stream" },
+              });
+            }
+          }
+          return {
+            data: [...names.entries()].map(([name, v]) => ({ name, ...v })),
+            error: null,
+          };
+        },
+        download: async (path: string) => {
+          const bytes = storageObjects.get(bucket)?.get(path);
+          if (!bytes) return { data: null, error: { message: "not found" } };
+          return { data: { arrayBuffer: async () => bytes.buffer }, error: null };
+        },
+      })),
+    },
+  };
+  return { admin: admin as never, staged };
+}
+
+describe("stub export -> validate round-trip", () => {
+  it("exports all tables + storage, then validates and stages the same zip", async () => {
+    const { admin, staged } = stubAdmin();
+    const { zip, manifest, sha256 } = await buildBackupZipBuffer(admin, "user-1", {
+      label: "stub",
+      backupDate: null,
+    });
+    expect(manifest.tables).toHaveLength(51);
+    expect(manifest.totalRows).toBe(5);
+    expect(manifest.totalStorageObjects).toBe(3);
+    expect(manifest.buckets.map((b) => b.bucket)).toEqual([...BACKUP_BUCKETS]);
+    expect(sha256).toBe(createHash("sha256").update(zip).digest("hex"));
+
+    const preview = await validateAndStageRestore(admin, "user-1", zip, {
+      expectedZipSha256: sha256,
+    });
+    expect(preview.totalRows).toBe(5);
+    expect(preview.totalStorageObjects).toBe(3);
+    expect(preview.missingAuthUsers).toEqual([]);
+    expect(staged).toHaveLength(5);
+    expect(staged.filter((r) => r.table_name === "chat_messages")).toHaveLength(2);
+  });
+
+  it("rejects a tampered zip and a wrong expected checksum", async () => {
+    const { admin } = stubAdmin();
+    const { zip } = await buildBackupZipBuffer(admin, "user-1", {
+      label: "stub",
+      backupDate: null,
+    });
+    await expect(
+      validateAndStageRestore(admin, "user-1", zip, { expectedZipSha256: "f".repeat(64) }),
+    ).rejects.toThrow(/checksum mismatch/i);
+    const tampered = new Uint8Array(zip);
+    // Flip a byte inside the stored voice object.
+    const at = tampered.findIndex(
+      (b, i) => b === 1 && tampered[i + 1] === 2 && tampered[i + 2] === 3,
+    );
+    tampered[at] = 42;
+    await expect(validateAndStageRestore(admin, "user-1", tampered, {})).rejects.toThrow(
+      /CRC mismatch|Checksum mismatch/,
+    );
+  });
+});

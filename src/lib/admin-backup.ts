@@ -1,0 +1,461 @@
+/**
+ * SalesnStock 360 backup / restore / reset — v2 pure core.
+ *
+ * Client-safe (no node imports): the table allowlist, storage buckets,
+ * reset scopes, manifest shape + validation, Telegram part splitting
+ * and the auto-backup schedule live here so the Settings UI, the
+ * server routes and the tests all share ONE definition. The server
+ * half (zip, snapshot RPC, storage transfer) is admin-backup.server.ts;
+ * the database half is migration 0089, whose allowlist must match
+ * BACKUP_TABLES below (a completeness test parses every migration's
+ * CREATE TABLE and fails if a public table is unclassified).
+ *
+ * Coverage promise: every public application table except the ones in
+ * EXCLUDED_TABLES (documented there), plus every object in the five
+ * storage buckets. NOT included, by design and stated in the UI:
+ * Supabase Auth accounts/passwords, server secrets/env, and offline
+ * operations still queued on a device that has not synced.
+ */
+
+export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
+export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
+/** Highest migration the backup format understands (0089). */
+export const BACKUP_SCHEMA_VERSION = 89;
+/** Private bucket holding restore uploads + nightly auto-backups. */
+export const ADMIN_BACKUPS_BUCKET = "admin-backups";
+
+/**
+ * All 51 application tables in FK-safe INSERT order (parents first).
+ * Restore inserts in this order; reset deletes in reverse order.
+ * chat_messages.reply_to is a self-FK handled two-pass by 0089.
+ */
+export const BACKUP_TABLES = [
+  "app_settings",
+  "branches",
+  "finance_partners",
+  "suppliers",
+  "profiles",
+  "user_roles",
+  "products",
+  "employees",
+  "customers",
+  "inventory_items",
+  "purchases",
+  "purchase_items",
+  "purchase_orders",
+  "purchase_order_items",
+  "purchase_order_receipts",
+  "purchase_order_receipt_items",
+  "purchase_payments",
+  "sales",
+  "sale_items",
+  "installment_plans",
+  "installments",
+  "finance_cases",
+  "finance_partner_ledger",
+  "stock_transfers",
+  "transfer_items",
+  "inventory_movements",
+  "expenses",
+  "transactions",
+  "attendance",
+  "employee_payroll",
+  "daily_cash_records",
+  "device_warranties",
+  "service_cases",
+  "service_case_events",
+  "due_reminder_preferences",
+  "due_reminder_consent_events",
+  "due_reminders",
+  "due_reminder_attempts",
+  "due_follow_ups",
+  "offline_ops",
+  "audit_logs",
+  "chat_conversations",
+  "chat_participants",
+  "chat_messages",
+  "chat_message_deliveries",
+  "chat_presence",
+  "chat_calls",
+  "call_recordings",
+  "push_subscriptions",
+  "nightly_reports",
+  "nightly_delivery_log",
+] as const;
+
+export type BackupTable = (typeof BACKUP_TABLES)[number];
+
+/**
+ * Public tables deliberately NOT in a backup, with the reason. The
+ * 0089 guard DO block fails the migration if a live public table is
+ * in neither BACKUP_TABLES nor this list, so a future table can never
+ * be silently omitted again.
+ */
+export const EXCLUDED_TABLES: Record<string, string> = {
+  admin_backups:
+    "v1 server-side backup history — backing up backups would nest payloads; the v2 file itself is the backup",
+  admin_backup_snapshot_rows: "0089 export staging (transient, pruned within a day)",
+  admin_backup_imports: "0089 restore staging session (transient)",
+  admin_backup_import_rows: "0089 restore staging rows (transient)",
+};
+
+/** Every storage bucket whose objects are part of a complete backup. */
+export const BACKUP_BUCKETS = [
+  "chat-voice",
+  "chat-media",
+  "avatars",
+  "call-recordings",
+  "nightly-reports",
+] as const;
+
+export type BackupBucket = (typeof BACKUP_BUCKETS)[number];
+
+/* ---------------------------------------------------------- manifest */
+
+export type ManifestTable = {
+  name: string;
+  /** Entry inside the zip, e.g. tables/sales.ndjson */
+  file: string;
+  rows: number;
+  bytes: number;
+  sha256: string;
+};
+
+export type ManifestStorageObject = {
+  bucket: string;
+  path: string;
+  /** Entry inside the zip, e.g. storage/chat-media/<path> */
+  file: string;
+  bytes: number;
+  sha256: string;
+  contentType: string | null;
+};
+
+export type ManifestBucket = {
+  bucket: string;
+  /** "ok" when listed; "missing" when the bucket does not exist yet. */
+  status: "ok" | "missing";
+  objects: number;
+  bytes: number;
+};
+
+export type BackupManifest = {
+  format: typeof BACKUP_FORMAT_V2;
+  schemaVersion: number;
+  createdAt: string;
+  label: string;
+  /** Dhaka date for nightly auto-backups, else null. */
+  backupDate: string | null;
+  tables: ManifestTable[];
+  buckets: ManifestBucket[];
+  storage: ManifestStorageObject[];
+  totalRows: number;
+  totalStorageObjects: number;
+  totalStorageBytes: number;
+  /** Plain-language list of what a backup can never contain. */
+  excludes: string[];
+};
+
+export const BACKUP_EXCLUDES = [
+  "Supabase Auth accounts and passwords (matching Auth user IDs must already exist on restore)",
+  "Server secrets and environment variables (bot token, service-role key, VAPID keys)",
+  "Offline operations still queued on a device that has not synced yet",
+  "admin_backups v1 history rows and 0089 staging tables",
+];
+
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * Validate a parsed manifest.json. Returns a list of problems (empty
+ * = valid). A v2 backup must list EVERY allowlisted table exactly
+ * once — a missing table is a damaged/foreign file, never a partial
+ * restore.
+ */
+export function validateManifest(raw: unknown): {
+  manifest: BackupManifest | null;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  if (!raw || typeof raw !== "object")
+    return { manifest: null, problems: ["manifest is not an object"] };
+  const m = raw as Record<string, unknown>;
+  if (m["format"] !== BACKUP_FORMAT_V2) problems.push(`format must be ${BACKUP_FORMAT_V2}`);
+  if (typeof m["schemaVersion"] !== "number" || !Number.isInteger(m["schemaVersion"])) {
+    problems.push("schemaVersion must be an integer");
+  } else if ((m["schemaVersion"] as number) > BACKUP_SCHEMA_VERSION) {
+    problems.push(
+      `backup schemaVersion ${m["schemaVersion"]} is newer than this app (${BACKUP_SCHEMA_VERSION}); update the app / apply migrations first`,
+    );
+  } else if ((m["schemaVersion"] as number) < 89) {
+    problems.push(`backup schemaVersion ${m["schemaVersion"]} predates the v2 format`);
+  }
+  if (typeof m["createdAt"] !== "string" || Number.isNaN(Date.parse(m["createdAt"]))) {
+    problems.push("createdAt must be an ISO timestamp");
+  }
+
+  const tables = Array.isArray(m["tables"]) ? (m["tables"] as Record<string, unknown>[]) : null;
+  if (!tables) {
+    problems.push("tables must be an array");
+  } else {
+    const names = tables.map((t) => t["name"]);
+    for (const expected of BACKUP_TABLES) {
+      if (!names.includes(expected)) problems.push(`manifest is missing table ${expected}`);
+    }
+    for (const t of tables) {
+      if (
+        typeof t["name"] !== "string" ||
+        !(BACKUP_TABLES as readonly string[]).includes(t["name"])
+      ) {
+        problems.push(`manifest lists unknown table ${String(t["name"])}`);
+        continue;
+      }
+      if (t["file"] !== `tables/${t["name"]}.ndjson`) {
+        problems.push(`table ${t["name"]} must be stored as tables/${t["name"]}.ndjson`);
+      }
+      if (
+        typeof t["rows"] !== "number" ||
+        !Number.isInteger(t["rows"]) ||
+        (t["rows"] as number) < 0
+      ) {
+        problems.push(`table ${t["name"]} rows must be a non-negative integer`);
+      }
+      if (typeof t["sha256"] !== "string" || !SHA256_RE.test(t["sha256"])) {
+        problems.push(`table ${t["name"]} sha256 is malformed`);
+      }
+    }
+    if (new Set(names).size !== names.length) problems.push("manifest lists a table twice");
+  }
+
+  const buckets = Array.isArray(m["buckets"]) ? (m["buckets"] as Record<string, unknown>[]) : null;
+  if (!buckets) {
+    problems.push("buckets must be an array");
+  } else {
+    const names = buckets.map((b) => b["bucket"]);
+    for (const expected of BACKUP_BUCKETS) {
+      if (!names.includes(expected)) problems.push(`manifest is missing bucket ${expected}`);
+    }
+    for (const b of buckets) {
+      if (b["status"] !== "ok" && b["status"] !== "missing") {
+        problems.push(`bucket ${String(b["bucket"])} status must be ok or missing`);
+      }
+    }
+  }
+
+  const storage = Array.isArray(m["storage"]) ? (m["storage"] as Record<string, unknown>[]) : null;
+  if (!storage) {
+    problems.push("storage must be an array");
+  } else {
+    const seen = new Set<string>();
+    for (const o of storage) {
+      const bucket = o["bucket"];
+      const path = o["path"];
+      if (typeof bucket !== "string" || !(BACKUP_BUCKETS as readonly string[]).includes(bucket)) {
+        problems.push(`storage entry has unknown bucket ${String(bucket)}`);
+        continue;
+      }
+      if (
+        typeof path !== "string" ||
+        path.length === 0 ||
+        path.startsWith("/") ||
+        path.includes("..")
+      ) {
+        problems.push(`storage entry in ${bucket} has an unsafe path`);
+        continue;
+      }
+      if (o["file"] !== `storage/${bucket}/${path}`) {
+        problems.push(`storage entry ${bucket}/${path} has a mismatched zip file name`);
+      }
+      if (typeof o["sha256"] !== "string" || !SHA256_RE.test(o["sha256"])) {
+        problems.push(`storage entry ${bucket}/${path} sha256 is malformed`);
+      }
+      const key = `${bucket}/${path}`;
+      if (seen.has(key)) problems.push(`storage entry ${key} is listed twice`);
+      seen.add(key);
+    }
+  }
+
+  return { manifest: problems.length === 0 ? (raw as BackupManifest) : null, problems };
+}
+
+/* ------------------------------------------------------------- reset */
+
+export type ResetScope = "operational" | "master" | "factory";
+
+/**
+ * Explicit per-scope table lists (delete order is reverse FK order,
+ * computed in 0089 from BACKUP_TABLES order).
+ *
+ * - operational: all business transactions + customers. Keeps users,
+ *   branches, products, suppliers, partners, employees, settings,
+ *   chat/calls/recordings, push subscriptions and nightly reports.
+ * - master: operational + employees, products, suppliers, finance
+ *   partners, branches and the nightly report rows that hang off
+ *   branches. Keeps settings, user profiles/roles, chat, push.
+ * - factory: master + chat, calls, recordings, push, nightly log,
+ *   other users' profiles/roles, v1 backup history; settings reset
+ *   to defaults (incl. nightly + auto-backup fields); sequences
+ *   reset. The acting Super Admin's profile, role and login always
+ *   survive — a factory reset can never lock the actor out.
+ * profiles/user_roles/app_settings are handled specially by 0089 and
+ * therefore never appear in these delete lists.
+ */
+const OPERATIONAL_TABLES: readonly string[] = BACKUP_TABLES.filter(
+  (t) =>
+    ![
+      "app_settings",
+      "branches",
+      "finance_partners",
+      "suppliers",
+      "profiles",
+      "user_roles",
+      "products",
+      "employees",
+      "chat_conversations",
+      "chat_participants",
+      "chat_messages",
+      "chat_message_deliveries",
+      "chat_presence",
+      "chat_calls",
+      "call_recordings",
+      "push_subscriptions",
+      "nightly_reports",
+      "nightly_delivery_log",
+    ].includes(t),
+);
+
+const MASTER_TABLES: readonly string[] = [
+  ...OPERATIONAL_TABLES,
+  "employees",
+  "products",
+  "suppliers",
+  "finance_partners",
+  "branches",
+  "nightly_reports",
+  "nightly_delivery_log",
+];
+
+const FACTORY_TABLES: readonly string[] = [
+  ...MASTER_TABLES,
+  "chat_conversations",
+  "chat_participants",
+  "chat_messages",
+  "chat_message_deliveries",
+  "chat_presence",
+  "chat_calls",
+  "call_recordings",
+  "push_subscriptions",
+];
+
+export const RESET_SCOPE_TABLES: Record<ResetScope, readonly string[]> = {
+  operational: OPERATIONAL_TABLES,
+  master: MASTER_TABLES,
+  factory: FACTORY_TABLES,
+};
+
+/** Typed confirmation word per scope (same words as v1). */
+export function resetConfirmationWord(scope: ResetScope): string {
+  return scope.toUpperCase();
+}
+
+/* ------------------------------------------------- files and parts */
+
+/** Telegram Bot API sendDocument limit is 50MB; stay safely under. */
+export const TELEGRAM_PART_MAX_BYTES = 49_000_000;
+
+export function backupFileName(date: string): string {
+  return `salesnstock-backup-${date}.zip`;
+}
+
+export function partFileName(fileName: string, index: number, total: number): string {
+  const pad = (n: number) => String(n).padStart(3, "0");
+  return `${fileName}.part${pad(index)}-of-${pad(total)}`;
+}
+
+const PART_RE = /^(.+\.zip)\.part(\d{3})-of-(\d{3})$/;
+
+export function parsePartFileName(
+  name: string,
+): { base: string; index: number; total: number } | null {
+  const m = PART_RE.exec(name.split("/").pop() ?? name);
+  if (!m) return null;
+  const index = Number(m[2]);
+  const total = Number(m[3]);
+  if (index < 1 || total < 1 || index > total) return null;
+  return { base: m[1]!, index, total };
+}
+
+/** Byte ranges for splitting a file into Telegram-sized parts. */
+export function splitPlan(
+  totalBytes: number,
+  maxPartBytes: number = TELEGRAM_PART_MAX_BYTES,
+): { index: number; total: number; start: number; end: number }[] {
+  if (!Number.isInteger(totalBytes) || totalBytes < 0) throw new Error("totalBytes must be >= 0");
+  if (maxPartBytes <= 0) throw new Error("maxPartBytes must be > 0");
+  const total = Math.max(1, Math.ceil(totalBytes / maxPartBytes));
+  return Array.from({ length: total }, (_, i) => ({
+    index: i + 1,
+    total,
+    start: i * maxPartBytes,
+    end: Math.min(totalBytes, (i + 1) * maxPartBytes),
+  }));
+}
+
+/**
+ * Order + completeness check for restore part uploads. Returns the
+ * files sorted by part index, or throws naming what is wrong
+ * (missing/duplicate/mismatched parts) — restore never guesses.
+ */
+export function orderRestoreParts<T extends { name: string }>(files: readonly T[]): T[] {
+  if (files.length === 1 && !parsePartFileName(files[0]!.name)) return [...files];
+  const parsed = files.map((f) => ({ file: f, part: parsePartFileName(f.name) }));
+  const bad = parsed.filter((p) => !p.part);
+  if (bad.length > 0) {
+    throw new Error(
+      `These files are not backup parts: ${bad.map((b) => b.file.name).join(", ")}. Upload either one .zip or all .partNNN-of-NNN files.`,
+    );
+  }
+  const totals = new Set(parsed.map((p) => p.part!.total));
+  const bases = new Set(parsed.map((p) => p.part!.base));
+  if (totals.size !== 1 || bases.size !== 1) {
+    throw new Error("Backup parts do not belong to the same backup file");
+  }
+  const total = parsed[0]!.part!.total;
+  const byIndex = new Map<number, T>();
+  for (const p of parsed) {
+    if (byIndex.has(p.part!.index))
+      throw new Error(`Backup part ${p.part!.index} was uploaded twice`);
+    byIndex.set(p.part!.index, p.file);
+  }
+  const missing: number[] = [];
+  for (let i = 1; i <= total; i += 1) if (!byIndex.has(i)) missing.push(i);
+  if (missing.length > 0) {
+    throw new Error(`Backup parts missing: ${missing.join(", ")} of ${total}. Upload every part.`);
+  }
+  return Array.from({ length: total }, (_, i) => byIndex.get(i + 1)!);
+}
+
+/* ----------------------------------------------------- auto-backup */
+
+/** Nightly auto-backup runs at 22:00 Dhaka (same slot as the summary). */
+export const AUTO_BACKUP_TIME = "22:00";
+export const AUTO_BACKUP_KIND = "auto_backup";
+/** Auto-backup zips kept in the admin-backups bucket (local-save source). */
+export const AUTO_BACKUP_KEEP_DAYS = 7;
+/**
+ * A failed auto-backup (e.g. Telegram not configured yet) is retried
+ * on app open, but not more often than this — building the zip is
+ * heavy and the catch-up pass runs every few minutes.
+ */
+export const AUTO_BACKUP_RETRY_MS = 30 * 60 * 1000;
+
+export function autoBackupRetryDue(
+  marker: { status: "claimed" | "sent" | "failed"; updated_at: string } | null,
+  now: Date,
+): boolean {
+  if (!marker) return true;
+  if (marker.status === "sent") return false;
+  if (marker.status === "claimed") {
+    return now.getTime() - new Date(marker.updated_at).getTime() >= AUTO_BACKUP_RETRY_MS;
+  }
+  return now.getTime() - new Date(marker.updated_at).getTime() >= AUTO_BACKUP_RETRY_MS;
+}
