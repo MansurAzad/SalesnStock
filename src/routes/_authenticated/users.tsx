@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/BranchPicker";
 import { MENU_ACCESS_OPTIONS, ROLE_MENU_DEFAULTS, roleLabel, useBranches, useMe } from "@/lib/erp";
@@ -33,7 +34,15 @@ export const Route = createFileRoute("/_authenticated/users")({
 });
 
 type Role =
-  "super_admin" | "dealer_admin" | "branch_manager" | "sales" | "accountant" | "auditor" | "owner";
+  | "super_admin"
+  | "dealer_admin"
+  | "branch_manager"
+  | "sales"
+  | "accountant"
+  | "auditor"
+  | "owner"
+  | "sr"
+  | "dealer_manager";
 
 /** A pending role change, with the server values it was based on. */
 type Edit = { role: string; branch: string; base: string };
@@ -100,6 +109,8 @@ function Users() {
       toast.error("Sales and Branch Manager need a branch");
       return;
     }
+    // SR and Dealer Manager: branch is optional — none, or the dealer
+    // house they work from. No client check; the RPC enforces its rules.
     // The owner has no branch — the owner sees all branches (migration 0060
     // refuses an owner with a branch; catch it here with a clear message).
     if (e.role === "owner" && e.branch !== "none") {
@@ -122,7 +133,10 @@ function Users() {
       )
     )
       return;
-    const { error } = await supabase.rpc("admin_set_user", {
+    // Untyped handle: the generated types predate the 'sr' /
+    // 'dealer_manager' app_role values (same cast as lib/retailers.ts);
+    // drop it after the types are regenerated post-apply.
+    const { error } = await (supabase as unknown as SupabaseClient).rpc("admin_set_user", {
       _user: id,
       _role: e.role as Role,
       _branch: (e.branch === "none" ? null : e.branch) as string | null,
@@ -197,6 +211,10 @@ function Users() {
           <br />
           {t(
             "Additional menu grants control navigation only. Available data and actions still depend on the assigned role, branch scope, and database permissions.",
+          )}
+          <br />
+          {t(
+            "SR (Sales Representative) and Dealer Manager may have no branch, or the dealer house branch. An SR sees only their own retailers.",
           )}
         </p>
         <Input

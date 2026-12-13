@@ -26,6 +26,7 @@ import { fetchAllPages } from "@/lib/paginated-query";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { calculatePartnerFinancing } from "@/lib/partner-financing";
 import { belowCostMessage, posDiscountNeedsApproval } from "@/lib/pos-discount";
+import { itemBelowCost } from "@/lib/cost";
 
 export const Route = createFileRoute("/_authenticated/pos")({
   head: () => ({ meta: [{ title: "POS — Dealer ERP" }] }),
@@ -38,7 +39,9 @@ type CartLine = {
   label: string;
   price: number;
   list_price: number;
-  cost: number;
+  // No cost field: purchase_price is not readable by the client at all
+  // (migration 0091). The below-cost check asks the item_below_cost RPC,
+  // which answers a boolean and reveals no amount.
 };
 
 function POS() {
@@ -73,13 +76,13 @@ function POS() {
     queryKey: ["inventory", branch, "in_stock", "pos"],
     enabled: !!branch,
     queryFn: async () => {
-      // purchase_price is required here: the below-cost / discount-approval
-      // check (cartCost below) mirrors the server rule before checkout.
-      // The amount itself is only shown to HQ (belowCostMessage).
+      // No purchase_price: the column is revoked from authenticated
+      // (0091), so selecting it would error for every cashier. The
+      // below-cost check below uses the item_below_cost RPC instead.
       return fetchAllPages(
         supabase
           .from("inventory_items")
-          .select("id,imei,imei2,purchase_price,products(brand,model,variant,sale_price)")
+          .select("id,imei,imei2,products(brand,model,variant,sale_price)")
           .eq("branch_id", branch)
           .eq("status", "in_stock")
           .order("created_at", { ascending: true }),
@@ -139,7 +142,6 @@ function POS() {
   };
   const subtotal = cart.reduce((a, c) => a + c.price, 0);
   const listSubtotal = cart.reduce((a, c) => a + c.list_price, 0);
-  const cartCost = cart.reduce((a, c) => a + c.cost, 0);
   const baseDownPayment =
     saleType === "installment" ? Math.min(Math.max(num(down), 0), subtotal) : 0;
   const discountAmount = Math.min(
@@ -154,9 +156,55 @@ function POS() {
   // The server measures the discount against the catalogue price, so an edited line price
   // counts as a discount too and needs a reason.
   const effectiveDiscount = Math.max(listSubtotal - total, 0);
-  // The server asks for a reason for any discount, and also when the total falls
-  // below what the shop paid for the handsets.
-  const belowCost = cart.length > 0 && total < cartCost;
+  // The server asks for a reason for any discount, and also when the total
+  // falls below what the shop paid for the handsets (create_sale compares
+  // the cart total with Σ purchase_price). The client can no longer read
+  // purchase_price (0091), so each line's share of the total — allocated
+  // in proportion to line price, the same split reports use — is checked
+  // with the item_below_cost RPC, which reveals only a boolean. That is
+  // stricter than the server's cart-level test in one case: a single line
+  // priced below its own cost asks for a reason/manager even when the
+  // cart total is above total cost. It never misses a below-cost cart:
+  // if the total is below Σ cost, at least one line's share is below its
+  // cost. The server re-checks at checkout either way.
+  const belowCostSnapshot =
+    cart.length === 0
+      ? ""
+      : JSON.stringify({
+          total,
+          lines: cart.map((c) => [c.item_id, c.price]),
+        });
+  const debouncedBelowCostSnapshot = useDebouncedValue(belowCostSnapshot, 400);
+  const belowCostQuery = useQuery({
+    queryKey: ["pos-below-cost", debouncedBelowCostSnapshot],
+    enabled: debouncedBelowCostSnapshot !== "",
+    retry: false,
+    queryFn: async () => {
+      const snap = JSON.parse(debouncedBelowCostSnapshot) as {
+        total: number;
+        lines: [string, number][];
+      };
+      const snapSubtotal = snap.lines.reduce((a, [, price]) => a + price, 0);
+      const checks = await Promise.all(
+        snap.lines.map(([itemId, price]) =>
+          itemBelowCost(itemId, snapSubtotal > 0 ? (snap.total * price) / snapSubtotal : 0),
+        ),
+      );
+      return checks.some(Boolean);
+    },
+  });
+  // Unknown (still checking, or the RPC failed offline) reads as not
+  // below cost for the warning/approval display, but checkout waits for
+  // a pending check on the current cart; on RPC error checkout proceeds
+  // and the server's own below-cost rule is the backstop (an offline
+  // sale is re-checked when it syncs).
+  const belowCost =
+    cart.length > 0 &&
+    debouncedBelowCostSnapshot === belowCostSnapshot &&
+    belowCostQuery.data === true;
+  const belowCostPending =
+    cart.length > 0 &&
+    (debouncedBelowCostSnapshot !== belowCostSnapshot || belowCostQuery.isLoading);
   const needsReason = discountAmount > 0 || effectiveDiscount > 0 || belowCost;
   // L-5: mirrors the server's own limit check (see src/lib/pos-discount.ts)
   // — effective discount vs the catalogue subtotal for cash sales, and for
@@ -202,7 +250,6 @@ function POS() {
               label: productLabel(it.products),
               price: Number(it.products?.sale_price ?? 0),
               list_price: Number(it.products?.sale_price ?? 0),
-              cost: Number(it.purchase_price ?? 0),
             },
           ],
     );
@@ -490,9 +537,10 @@ function POS() {
                 />
                 {belowCost && (
                   <p className="mt-1 text-xs text-destructive">
-                    {/* L-21: the amount the shop paid is HQ-only — non-HQ
-                        roles get the generic wording with no ৳ figure. */}
-                    {belowCostMessage(!!me?.isHq, taka(cartCost))}
+                    {/* L-21 + 0091: the client never holds the amount
+                        the shop paid, so the warning is always the
+                        generic wording with no ৳ figure. */}
+                    {belowCostMessage(false, "")}
                   </p>
                 )}
               </div>
@@ -576,6 +624,7 @@ function POS() {
             className="w-full"
             disabled={
               busy ||
+              belowCostPending ||
               cart.length === 0 ||
               !canSell ||
               !phoneValid ||

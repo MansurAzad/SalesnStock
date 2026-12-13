@@ -60,9 +60,13 @@ function AuthPage() {
   // The owner account lands on its fullscreen boss dashboard, not the
   // staff dashboard (which it cannot see anyway). Any other role, or a
   // role lookup that fails, lands on /dashboard as before.
-  async function isOwnerAccount(userId: string) {
+  async function landingPath(userId: string) {
     const { data } = await supabase.from("user_roles").select("role").eq("user_id", userId);
-    return (data ?? []).some((r) => r.role === "owner");
+    const roles = (data ?? []).map((r) => r.role as string);
+    if (roles.includes("owner")) return "/boss" as const;
+    // An SR-only account has no dashboard menu; land on Retailers.
+    if (roles.includes("sr") && roles.length === 1) return "/retailers" as const;
+    return "/dashboard" as const;
   }
 
   async function submit(e: { preventDefault(): void }) {
@@ -75,8 +79,7 @@ function AuthPage() {
           password,
         });
         if (error) throw error;
-        const to =
-          signedIn.user && (await isOwnerAccount(signedIn.user.id)) ? "/boss" : "/dashboard";
+        const to = signedIn.user ? await landingPath(signedIn.user.id) : "/dashboard";
         nav({ to });
       } else if (mode === "up") {
         const { error } = await supabase.auth.signUp({
@@ -94,7 +97,7 @@ function AuthPage() {
         const {
           data: { user },
         } = await supabase.auth.getUser();
-        const to = user && (await isOwnerAccount(user.id)) ? "/boss" : "/dashboard";
+        const to = user ? await landingPath(user.id) : "/dashboard";
         nav({ to });
       }
     } catch (err) {

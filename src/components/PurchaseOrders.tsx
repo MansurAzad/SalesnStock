@@ -21,6 +21,7 @@ import { findBlockingImeiRow, isValidImei, matchesImei } from "@/lib/imei";
 import { parsePurchaseImeiRows } from "@/lib/purchase-imei";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
+import { canSeeCost, useProductCosts } from "@/lib/cost";
 import { askDeleteReason, invalidateAfterCrud, isSuperAdmin } from "@/lib/full-crud-phase1";
 import { deletePurchaseOrder, isDeletablePurchaseOrder } from "@/lib/full-crud-phase6";
 import { useT } from "@/lib/i18n";
@@ -69,6 +70,15 @@ export function PurchaseOrders({ branch }: { branch: string }) {
     queryFn: async () => fetchAllPages(supabase.from("suppliers").select("*").order("name")),
   });
   const { data: products = [] } = useProducts();
+  // Dealer price prefill from the product_costs RPC (0091), only for
+  // can_see_cost roles. Branch managers/staff who draft orders type the
+  // quoted unit cost themselves — the dealer price is never fetched
+  // for them.
+  const seeCost = canSeeCost(me?.roles);
+  const { data: productCosts } = useProductCosts(
+    products.map((p) => p.id),
+    seeCost,
+  );
   const { data: branchInventory = [] } = useQuery({
     queryKey: ["purchase-order-products", branch],
     enabled: !!branch && branch !== "all",
@@ -494,9 +504,7 @@ export function PurchaseOrders({ branch }: { branch: string }) {
                       className="w-full rounded-md border bg-background px-2 py-2"
                       value={item.product_id}
                       onChange={(event) => {
-                        const selected = products.find(
-                          (product) => product.id === event.target.value,
-                        );
+                        const dealerPrice = productCosts?.get(event.target.value);
                         setDraftItems((current) =>
                           current.map((line) =>
                             line.key === item.key
@@ -504,8 +512,8 @@ export function PurchaseOrders({ branch }: { branch: string }) {
                                   ...line,
                                   product_id: event.target.value,
                                   unit_cost:
-                                    selected && !line.unit_cost
-                                      ? String(selected.purchase_price)
+                                    dealerPrice !== undefined && !line.unit_cost
+                                      ? String(dealerPrice)
                                       : line.unit_cost,
                                 }
                               : line,

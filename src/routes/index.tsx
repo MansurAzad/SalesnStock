@@ -30,7 +30,10 @@ export const Route = createFileRoute("/")({
     } = await supabase.auth.getUser();
     if (user) {
       const { data } = await supabase.from("user_roles").select("role").eq("user_id", user.id);
-      if ((data ?? []).some((r) => r.role === "owner")) throw redirect({ to: "/boss", search });
+      const roles = (data ?? []).map((r) => r.role as string);
+      if (roles.includes("owner")) throw redirect({ to: "/boss", search });
+      // An SR-only account has no dashboard menu; land on Retailers.
+      if (roles.includes("sr") && roles.length === 1) throw redirect({ to: "/retailers", search });
     }
     throw redirect({ to: "/dashboard", search });
   },

@@ -57,7 +57,7 @@ import {
  * Settings -> Backup, Restore & Reset (Super Admin only; the card is
  * not rendered for anyone else and every endpoint/RPC re-checks).
  *
- * v2 backup = one .zip with ALL 51 tables + every storage object
+ * v2 backup = one .zip with ALL 55 tables + every storage object
  * (chat voice/media, avatars, call recordings, nightly reports)
  * and a sha256 manifest. Nightly 22:00 auto-backup sends the same
  * file to Telegram (split into parts over 49MB) and stores it for

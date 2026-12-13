@@ -25,6 +25,7 @@ import {
 } from "@/lib/imei-detail";
 import { dhakaDate } from "@/lib/date";
 import { productLabel, taka, useBranches, useMe } from "@/lib/erp";
+import { canSeeCost } from "@/lib/cost";
 import { useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_authenticated/imei/$imei")({
@@ -78,7 +79,7 @@ function ImeiDetailPage() {
   const load = useCallback(async () => {
     setState({ status: "loading" });
     try {
-      const raw = await fetchImeiDetail(imei);
+      const raw = await fetchImeiDetail(imei, { seeCost: canSeeCost(me?.roles) });
       const checkedAt = new Date();
       if (!raw || !canViewImeiBranch(me, raw.item.branch_id, branches)) {
         // Same state for "does not exist", "was deleted" and "another
@@ -210,6 +211,7 @@ function ImeiDetailPage() {
             detail={state.detail}
             checkedAt={state.checkedAt}
             bname={bname}
+            seeCost={canSeeCost(me?.roles)}
             canOperate={canOperateImeiBranch(me, state.detail.item.branch_id)}
             onRefresh={() => void load()}
           />
@@ -225,12 +227,15 @@ function ImeiDetailBody({
   detail,
   checkedAt,
   bname,
+  seeCost,
   canOperate,
   onRefresh,
 }: {
   detail: ImeiDetail;
   checkedAt: Date;
   bname: (id: string) => string;
+  /** can_see_cost (0091): cost rows render only when true. */
+  seeCost: boolean;
   canOperate: boolean;
   onRefresh: () => void;
 }) {
@@ -281,10 +286,12 @@ function ImeiDetailBody({
             <div className="text-xs uppercase text-muted-foreground">{t("Branch")}</div>
             <div className="font-medium">{bname(item.branch_id)}</div>
           </div>
-          <div>
-            <div className="text-xs uppercase text-muted-foreground">{t("Cost")}</div>
-            <div className="font-medium tabular">{taka(item.purchase_price)}</div>
-          </div>
+          {seeCost && (
+            <div>
+              <div className="text-xs uppercase text-muted-foreground">{t("Cost")}</div>
+              <div className="font-medium tabular">{taka(item.purchase_price)}</div>
+            </div>
+          )}
           <div>
             <div className="text-xs uppercase text-muted-foreground">{t("Sale price")}</div>
             <div className="font-medium tabular">{taka(item.products?.sale_price ?? 0)}</div>
@@ -338,10 +345,12 @@ function ImeiDetailBody({
               <div className="text-xs uppercase text-muted-foreground">{t("Date")}</div>
               <div className="font-medium">{dt(purchase.purchases.created_at)}</div>
             </div>
-            <div>
-              <div className="text-xs uppercase text-muted-foreground">{t("Cost")}</div>
-              <div className="font-medium tabular">{taka(purchase.cost)}</div>
-            </div>
+            {seeCost && (
+              <div>
+                <div className="text-xs uppercase text-muted-foreground">{t("Cost")}</div>
+                <div className="font-medium tabular">{taka(purchase.cost)}</div>
+              </div>
+            )}
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">

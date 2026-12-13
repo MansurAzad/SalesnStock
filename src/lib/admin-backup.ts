@@ -19,13 +19,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0089). */
-export const BACKUP_SCHEMA_VERSION = 89;
+/** Highest migration the backup format understands (0092). */
+export const BACKUP_SCHEMA_VERSION = 92;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 51 application tables in FK-safe INSERT order (parents first).
+ * All 55 application tables in FK-safe INSERT order (parents first).
  * Restore inserts in this order; reset deletes in reverse order.
  * chat_messages.reply_to is a self-FK handled two-pass by 0089.
  */
@@ -36,6 +36,10 @@ export const BACKUP_TABLES = [
   "suppliers",
   "profiles",
   "user_roles",
+  "retailers",
+  "sr_profiles",
+  "sr_brands",
+  "retailer_sr_assignments",
   "products",
   "employees",
   "customers",
@@ -343,6 +347,8 @@ const OPERATIONAL_TABLES: readonly string[] = BACKUP_TABLES.filter(
       "user_roles",
       "products",
       "employees",
+      "sr_profiles",
+      "sr_brands",
       "chat_conversations",
       "chat_participants",
       "chat_messages",
@@ -359,6 +365,8 @@ const OPERATIONAL_TABLES: readonly string[] = BACKUP_TABLES.filter(
 const MASTER_TABLES: readonly string[] = [
   ...OPERATIONAL_TABLES,
   "employees",
+  "sr_brands",
+  "sr_profiles",
   "products",
   "suppliers",
   "finance_partners",

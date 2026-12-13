@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createOpenAI } from "@ai-sdk/openai";
 import { streamText } from "ai";
 import type { Database } from "@/integrations/supabase/types";
@@ -12,6 +12,7 @@ import {
   summariseOtherStock,
   summarisePartnerReceivables,
 } from "@/lib/insights-facts";
+import { canSeeCost, fetchItemCosts } from "@/lib/cost";
 
 const RUN = "X-Lovable-AIG-Run-ID";
 
@@ -65,6 +66,14 @@ export const Route = createFileRoute("/api/insights")({
         const roles = roleRows.map((r) => r.role);
         const menuGrants = roleRows.flatMap((r) => r.extra_menus ?? []);
         const canWriteHq = roles.some((r) => r === "super_admin" || r === "dealer_admin");
+        // Cost/profit facts follow can_see_cost (0091), which is narrower
+        // than the insights gate: a branch_manager/sales user granted the
+        // insights menu gets the report without profit or stock-at-cost.
+        // This route runs as the signed-in user (publishable key + their
+        // bearer token), not service role, so purchase_price cannot be
+        // selected directly — costs come from the inventory_item_costs
+        // RPC on this same client, which returns nothing for other roles.
+        const seeCost = canSeeCost(roles);
         if (!canAccessInsights({ roles, canWriteHq, menuGrants })) {
           return new Response("Insights access required", { status: 403 });
         }
@@ -89,7 +98,7 @@ export const Route = createFileRoute("/api/insights")({
         let salesQ = sb
           .from("sales")
           .select(
-            "created_at,total,paid,discount,sale_type,payment_method,branch_id,sale_items(price,inventory_items(purchase_price,products(brand,model,variant)))",
+            "created_at,total,paid,discount,sale_type,payment_method,branch_id,sale_items(price,inventory_items(id,products(brand,model,variant)))",
             { count: "exact" },
           )
           .neq("status", "returned")
@@ -98,10 +107,9 @@ export const Route = createFileRoute("/api/insights")({
           .limit(3000);
         let invQ = sb
           .from("inventory_items")
-          .select(
-            "status,purchase_price,created_at,branch_id,products(brand,model,variant,sale_price)",
-            { count: "exact" },
-          )
+          .select("id,status,created_at,branch_id,products(brand,model,variant,sale_price)", {
+            count: "exact",
+          })
           // M-15: damaged / in-transit rows are fetched too so their
           // cost value gets its own facts lines; only in_stock rows
           // feed the by-model stock table below. The status domain is
@@ -220,6 +228,25 @@ export const Route = createFileRoute("/api/insights")({
 
         const sales = salesResult.data ?? [];
         const inv = inventoryResult.data ?? [];
+        const itemCosts = seeCost
+          ? await fetchItemCosts(
+              [
+                ...sales.flatMap((sale) =>
+                  (sale.sale_items ?? []).map((i) => i.inventory_items?.id),
+                ),
+                ...inv.map((i) => i.id),
+              ],
+              sb as unknown as SupabaseClient,
+            ).catch((e: unknown) => {
+              console.error("Insights cost RPC failed", e);
+              return null;
+            })
+          : new Map<string, number>();
+        if (itemCosts === null) {
+          return new Response("Could not load complete data for AI insights. Please try again.", {
+            status: 502,
+          });
+        }
         const branches = branchesResult.data ?? [];
         const expenses = expensesResult.data ?? [];
         const tx = transactionsResult.data ?? [];
@@ -299,7 +326,7 @@ export const Route = createFileRoute("/api/insights")({
             // Spread the amount actually charged over the lines, so model revenue
             // adds up to the invoice total even when the invoice carried a discount.
             const share = sumPrice > 0 ? (total * Number(it.price)) / sumPrice : 0;
-            const cost = Number(it.inventory_items?.purchase_price ?? 0);
+            const cost = Number(itemCosts.get(it.inventory_items?.id ?? "") ?? 0);
             g.units++;
             g.revenue += share;
             g.profit += share - cost;
@@ -309,14 +336,19 @@ export const Route = createFileRoute("/api/insights")({
         }
         const stock: Record<string, { qty: number; value: number; oldestDays: number }> = {};
         // M-15: damaged / in-transit value at cost, separate from in-stock.
-        const otherStock = summariseOtherStock(inv ?? []);
+        const otherStock = summariseOtherStock(
+          (inv ?? []).map((i) => ({
+            status: i.status,
+            purchase_price: itemCosts.get(i.id) ?? 0,
+          })),
+        );
         for (const i of inv ?? []) {
           if (i.status !== "in_stock") continue;
           const p = i.products;
           const m = p ? `${p.brand} ${p.model}${p.variant ? " " + p.variant : ""}` : "Unknown";
           const g = (stock[m] ??= { qty: 0, value: 0, oldestDays: 0 });
           g.qty++;
-          g.value += Number(i.purchase_price);
+          g.value += Number(itemCosts.get(i.id) ?? 0);
           g.oldestDays = Math.max(
             g.oldestDays,
             Math.floor((Date.now() - new Date(i.created_at).getTime()) / 86400000),
@@ -421,23 +453,34 @@ export const Route = createFileRoute("/api/insights")({
           },
           sale_mix: mix,
           daily_revenue: Object.fromEntries(Object.entries(byDay).sort()),
-          by_branch: byBranch,
+          // Profit and stock-at-cost are can_see_cost facts (0091); a
+          // menu-grant-only user gets units/revenue/qty without them.
+          by_branch: seeCost
+            ? byBranch
+            : Object.fromEntries(
+                Object.entries(byBranch).map(([k, v]) => [
+                  k,
+                  { units: v.units, revenue: v.revenue, sales: v.sales },
+                ]),
+              ),
           by_model: Object.entries(byModel)
             .sort((a, b) => b[1].revenue - a[1].revenue)
-            .slice(0, 40),
+            .slice(0, 40)
+            .map(([k, v]) => (seeCost ? [k, v] : [k, { units: v.units, revenue: v.revenue }])),
           stock_on_hand: Object.entries(stock)
             .sort((a, b) => b[1].value - a[1].value)
-            .slice(0, 60),
+            .slice(0, 60)
+            .map(([k, v]) => (seeCost ? [k, v] : [k, { qty: v.qty, oldestDays: v.oldestDays }])),
           // M-15: owned stock that is not in-stock value — damaged and
           // in-transit phones at cost.
           stock_other_values: {
             damaged: {
               units: otherStock.damaged.units,
-              value_cost: r(otherStock.damaged.value_cost),
+              ...(seeCost ? { value_cost: r(otherStock.damaged.value_cost) } : {}),
             },
             in_transit: {
               units: otherStock.in_transit.units,
-              value_cost: r(otherStock.in_transit.value_cost),
+              ...(seeCost ? { value_cost: r(otherStock.in_transit.value_cost) } : {}),
             },
           },
           partner_receivables: {

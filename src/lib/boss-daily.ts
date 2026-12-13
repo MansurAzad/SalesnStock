@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { netSalesBreakdown } from "@/lib/sales-breakdown";
+import { fetchItemCosts } from "@/lib/cost";
 
 /**
  * Boss dashboard — Phase 1 data layer (daily screens only).
@@ -123,10 +124,37 @@ export function bossToday(): string {
 export type DailySaleItemRow = {
   price: number | string;
   inventory_items?: {
+    id?: string;
+    /** Merged from the inventory_item_costs RPC (0091), never selected. */
     purchase_price?: number | string | null;
     products?: { brand?: string | null; model?: string | null; variant?: string | null } | null;
   } | null;
 };
+
+/**
+ * Merge item costs into sale rows fetched without purchase_price (the
+ * column is revoked from authenticated, 0091). Boss roles are all
+ * can_see_cost, so the RPC returns every row; a caller without the role
+ * gets an empty map and COGS of 0 rather than an error. Shared by the
+ * daily and monthly boss fetches so COGS is computed identically.
+ */
+export async function mergeSaleItemCosts<T extends DailySaleRow>(sales: T[]): Promise<T[]> {
+  const costs = await fetchItemCosts(
+    sales.flatMap((sale) => (sale.sale_items ?? []).map((i) => i.inventory_items?.id)),
+  );
+  return sales.map((sale) => ({
+    ...sale,
+    sale_items: (sale.sale_items ?? []).map((i) => ({
+      ...i,
+      inventory_items: i.inventory_items
+        ? {
+            ...i.inventory_items,
+            purchase_price: i.inventory_items.id ? costs.get(i.inventory_items.id) : undefined,
+          }
+        : i.inventory_items,
+    })),
+  }));
+}
 
 export type DailySaleRow = {
   total: number | string;
@@ -591,14 +619,14 @@ async function fetchSalesToday(branchId: string, date: string) {
     supabase
       .from("sales")
       .select(
-        "id,total,paid,status,sale_items(price, inventory_items(purchase_price, products(brand,model,variant)))",
+        "id,total,paid,status,sale_items(price, inventory_items(id, products(brand,model,variant)))",
       )
       .eq("branch_id", branchId)
       .gte("created_at", dhakaDayStartIso(date))
       .lte("created_at", dhakaDayEndIso(date))
       .order("created_at", { ascending: false }),
   );
-  return rows as unknown as DailySaleRow[];
+  return mergeSaleItemCosts(rows as unknown as DailySaleRow[]);
 }
 
 /**

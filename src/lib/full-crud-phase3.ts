@@ -7,6 +7,7 @@ import {
   validatePaymentMethod,
 } from "@/lib/full-crud-phase1";
 import { productLabel } from "@/lib/erp";
+import { fetchItemCosts } from "@/lib/cost";
 
 // Full-CRUD Phase 3 (migration 0076): cash-sale edits — discount /
 // method / date (update_cash_sale) and one-IMEI swaps
@@ -132,7 +133,8 @@ export type SwapCandidate = {
   imei: string;
   branch_id: string;
   status: string;
-  purchase_price: number;
+  /** From the inventory_item_costs RPC (0091); undefined when not visible. */
+  purchase_price: number | undefined;
   product_id: string;
   label: string;
   listPrice: number;
@@ -151,14 +153,15 @@ export async function lookupSwapCandidate(
   if (!code) return null;
   const { data, error } = await supabase
     .from("inventory_items")
-    .select(
-      "id,imei,branch_id,status,purchase_price,product_id,products(brand,model,variant,sale_price)",
-    )
+    .select("id,imei,branch_id,status,product_id,products(brand,model,variant,sale_price)")
     .eq("imei", code)
     .eq("branch_id", branchId)
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
+  // Cost via the gated RPC (0091) — these dialogs are Super Admin only,
+  // so it resolves; anyone else would get undefined, never the amount.
+  const costs = await fetchItemCosts([data.id]);
   const product = (
     data as {
       products?: {
@@ -174,7 +177,7 @@ export async function lookupSwapCandidate(
     imei: data.imei,
     branch_id: data.branch_id,
     status: data.status,
-    purchase_price: Number(data.purchase_price ?? 0),
+    purchase_price: costs.get(data.id),
     product_id: data.product_id,
     label: productLabel(
       product
