@@ -1088,6 +1088,8 @@ const dict: Record<string, string> = {
   "Automatic every night at 11pm": "প্রতিদিন রাত ১১টায় অটোমেটিক তৈরি হয়",
   "Reports created and managers notified": "রিপোর্ট তৈরি হয়েছে, ম্যানেজারদের জানানো হয়েছে",
   "Report generation failed": "রিপোর্ট তৈরি হয়নি",
+  "Last nightly summary:": "সর্বশেষ রাতের সারাংশ:",
+  "Last branch reports:": "সর্বশেষ শাখা রিপোর্ট:",
   "branches failed — see server log": "টি শাখা ব্যর্থ — সার্ভার লগ দেখুন",
   "Sign in required": "লগইন দরকার",
   "Auto-save reports to phone": "রিপোর্ট ফোনে অটো-সেভ",

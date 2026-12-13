@@ -62,7 +62,41 @@ export const Route = createFileRoute("/api/boss-nightly-status")({
         const emailReady = isEmailChannelReady(settings) && emailServerConfigured;
         const telegramReady =
           isTelegramChannelReady(settings, telegramServerConfigured) && telegramServerConfigured;
+        let markers: unknown = null;
+        try {
+          markers = (
+            await supabaseAdmin
+              .from("nightly_delivery_log" as never)
+              .select("kind,report_date,status,detail,updated_at")
+              .in("kind", ["boss_summary", "nightly_reports"])
+              .order("report_date", { ascending: false })
+              .limit(10)
+          ).data;
+        } catch {
+          /* 0088 not applied yet: status still shows */
+        }
+        const lastOf = (kind: string) =>
+          (
+            (markers ?? []) as {
+              kind: string;
+              report_date: string;
+              status: string;
+              detail: { error?: string; progress?: string } | null;
+            }[]
+          ).find((m) => m.kind === kind) ?? null;
+        const lastSummary = lastOf("boss_summary");
+        const lastReports = lastOf("nightly_reports");
         return Response.json({
+          lastSummary: lastSummary && {
+            date: lastSummary.report_date,
+            status: lastSummary.status,
+            error: lastSummary.detail?.error ?? null,
+          },
+          lastReports: lastReports && {
+            date: lastReports.report_date,
+            status: lastReports.status,
+            error: lastReports.detail?.error ?? lastReports.detail?.progress ?? null,
+          },
           configuredTime: settings.time,
           cronSchedule: NIGHTLY_CRON_SCHEDULE,
           scheduleMatches: cronScheduleMatchesDhakaTime(NIGHTLY_CRON_SCHEDULE, settings.time),
