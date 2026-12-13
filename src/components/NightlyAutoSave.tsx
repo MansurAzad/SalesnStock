@@ -190,6 +190,7 @@ export function NightlyCatchupRunner() {
         type CatchupReply = {
           done: { kind: string; date: string }[];
           pending: { kind: string; date: string }[];
+          progress?: { kind: string; date: string }[];
           markerUnavailable?: boolean;
           errors?: string[];
         };
@@ -210,7 +211,8 @@ export function NightlyCatchupRunner() {
                 : `${t("Nightly catch-up problem")}: ${result.errors![0]}`,
             );
           }
-          if (result.pending.length === 0 || result.done.length === 0) break;
+          if (result.pending.length === 0 && !result.progress?.length) break;
+          if (result.done.length === 0 && !result.progress?.length) break;
         }
         const result = { done: doneAll };
         if (cancelled) return;

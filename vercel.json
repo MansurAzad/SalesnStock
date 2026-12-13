@@ -2,10 +2,25 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "bun install",
   "buildCommand": "bun run build",
-  "redirects": [{ "source": "/favicon.ico", "destination": "/favicon.png", "permanent": false }],
+  "redirects": [
+    {
+      "source": "/favicon.ico",
+      "destination": "/favicon.png",
+      "permanent": false
+    }
+  ],
   "crons": [
-    { "path": "/api/due-reminders", "schedule": "0 3 * * *" },
-    { "path": "/api/boss-nightly", "schedule": "0 16 * * *" },
-    { "path": "/api/nightly-reports/run", "schedule": "0 17 * * *" }
+    {
+      "path": "/api/due-reminders",
+      "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/boss-nightly",
+      "schedule": "0 16 * * *"
+    },
+    {
+      "path": "/api/nightly-reports/run",
+      "schedule": "0 17 * * *"
+    }
   ]
 }

@@ -54,6 +54,8 @@ type NightlyStatus = {
   email: NightlyChannelStatus;
   telegram: NightlyChannelStatus;
   anyChannelReady: boolean;
+  lastSummary?: { date: string; status: string; error: string | null } | null;
+  lastReports?: { date: string; status: string; error: string | null } | null;
 };
 
 type NightlyChannelResult =
@@ -678,6 +680,20 @@ function SettingsPage() {
                 ? `${t("Last test:")} ${new Date(nightlyLastTest.at).toLocaleString()} — ${t("Sent")}: ${nightlyLastTest.sent}, ${t("Failed")}: ${nightlyLastTest.failed}`
                 : t("No test sent yet")}
             </p>
+            {nightlyStatus?.lastSummary && (
+              <p className="text-sm text-muted-foreground">
+                {t("Last nightly summary:")} {nightlyStatus.lastSummary.date} —{" "}
+                {nightlyStatus.lastSummary.status}
+                {nightlyStatus.lastSummary.error ? ` (${nightlyStatus.lastSummary.error})` : ""}
+              </p>
+            )}
+            {nightlyStatus?.lastReports && (
+              <p className="text-sm text-muted-foreground">
+                {t("Last branch reports:")} {nightlyStatus.lastReports.date} —{" "}
+                {nightlyStatus.lastReports.status}
+                {nightlyStatus.lastReports.error ? ` (${nightlyStatus.lastReports.error})` : ""}
+              </p>
+            )}
           </Card>
         )}
       </div>

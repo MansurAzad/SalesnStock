@@ -50,6 +50,8 @@ export type CatchupKind = "boss_summary" | "auto_backup" | "nightly_reports" | "
 export type CatchupResult = {
   /** Dates sent/generated in this pass. */
   done: { kind: CatchupKind; date: string }[];
+  /** Chunk progress (reports partly generated) — client keeps draining. */
+  progress: { kind: CatchupKind; date: string; detail: string }[];
   /** Overdue dates still waiting (next pass / another phone). */
   pending: { kind: CatchupKind; date: string }[];
   /** True when 0088 is not applied — nothing was sent. */
@@ -170,17 +172,6 @@ export async function sendBossSummaryForDate(
   return { sent, failed };
 }
 
-async function reportsExist(admin: Admin, periodType: string, date: string): Promise<boolean> {
-  const { data, error } = await admin
-    .from("nightly_reports" as never)
-    .select("id")
-    .eq("period_type", periodType)
-    .eq("report_date", date)
-    .limit(1);
-  if (error) throw new Error(`nightly_reports: ${error.message}`);
-  return (data ?? []).length > 0;
-}
-
 function isMonthEnd(date: string): boolean {
   const [y, m, d] = date.split("-").map(Number);
   return new Date(Date.UTC(y!, m!, 0)).getUTCDate() === d;
@@ -191,7 +182,13 @@ export async function runNightlyCatchup(
   opts: { canTriggerSummary: boolean; canTriggerBackup?: boolean; now?: Date },
 ): Promise<CatchupResult> {
   const now = opts.now ?? new Date();
-  const result: CatchupResult = { done: [], pending: [], markerUnavailable: false, errors: [] };
+  const result: CatchupResult = {
+    done: [],
+    progress: [],
+    pending: [],
+    markerUnavailable: false,
+    errors: [],
+  };
 
   // Configured summary time (default 22:00).
   let summaryTime = "22:00";
@@ -242,19 +239,6 @@ export async function runNightlyCatchup(
         continue;
       }
     }
-    if (job.kind !== "boss_summary" && job.kind !== "auto_backup") {
-      try {
-        const exists = await reportsExist(
-          admin,
-          job.kind === "monthly_reports" ? "monthly" : "daily",
-          job.date,
-        );
-        if (exists) continue;
-      } catch (e) {
-        result.errors.push((e as Error).message);
-        continue;
-      }
-    }
 
     const claim = await claimDelivery(admin, job.kind, job.date);
     if (claim === "unavailable") {
@@ -299,25 +283,39 @@ export async function runNightlyCatchup(
           }
         }
       } else if (job.kind === "nightly_reports") {
-        const { runNightlyReports } = await import("@/lib/nightly-reports.server");
-        const r = await runNightlyReports(admin, job.date);
-        const ok = r.branches.some((b) => !b.error) || r.combinedFiles > 0;
-        await finishDelivery(admin, job.kind, job.date, ok, {
-          branches: r.branches.length,
-          combinedFiles: r.combinedFiles,
-        });
-        if (ok) result.done.push(job);
-        else result.errors.push(`nightly_reports ${job.date}: generation failed`);
+        const { runNightlyReportsChunk } = await import("@/lib/nightly-reports.server");
+        const r = await runNightlyReportsChunk(admin, job.date);
+        if (r.complete) {
+          await finishDelivery(admin, job.kind, job.date, true, {
+            branches: r.doneBranches,
+            combinedFiles: r.combinedFiles,
+            ...(r.errors.length ? { warnings: r.errors } : {}),
+          });
+          result.done.push(job);
+        } else {
+          // Partly generated: failed marker = reclaimable next pass,
+          // real reason kept in detail + surfaced, never generic.
+          const detail = `${r.doneBranches}/${r.totalBranches} branches`;
+          await finishDelivery(admin, job.kind, job.date, false, {
+            progress: detail,
+            ...(r.errors.length ? { error: r.errors[0], errors: r.errors } : {}),
+          });
+          result.progress.push({ ...job, detail });
+          if (r.errors.length) result.errors.push(`nightly_reports ${job.date}: ${r.errors[0]}`);
+        }
       } else {
         const { runMonthlyReports } = await import("@/lib/nightly-reports.server");
         const r = await runMonthlyReports(admin, job.date.slice(0, 7));
         const ok = r.branches.some((b) => !b.error) || r.combinedFiles > 0;
+        const firstError = r.branches.find((b) => b.error)?.error ?? r.combinedError;
         await finishDelivery(admin, job.kind, job.date, ok, {
           branches: r.branches.length,
           combinedFiles: r.combinedFiles,
+          ...(firstError ? { error: firstError } : {}),
         });
         if (ok) result.done.push(job);
-        else result.errors.push(`monthly_reports ${job.date}: generation failed`);
+        else
+          result.errors.push(`monthly_reports ${job.date}: ${firstError ?? "generation failed"}`);
       }
     } catch (e) {
       await finishDelivery(admin, job.kind, job.date, false, { error: (e as Error).message });
