@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { dailyCashRow } from "@/lib/daily-cash-row";
 import { describe, expect, it } from "vitest";
 
 // Regression (live, 2026-12-14): Accounts with a single branch selected
@@ -39,5 +40,52 @@ describe("DailyCash branch state", () => {
     expect(dailyCash).toContain("s.closing_cash");
     expect(dailyCash).toContain("s.counted_cash");
     expect(dailyCash).toContain("s.opening_cash");
+  });
+});
+
+// Live again 2026-12-14 after the empty-state fix: the card now showed
+// "The day book came back empty for this branch" — the RPC result had
+// no [0]. Every repo version of the function returns exactly one row
+// or raises, so the live DB holds a different overload/shape; 0096
+// repairs that and the client reads either shape.
+describe("dailyCashRow shape normalization", () => {
+  const row = { opening_cash: 100, closing_cash: 100 };
+  it("array result (canonical RETURNS TABLE)", () => {
+    expect(dailyCashRow([row])).toBe(row);
+  });
+  it("single-object result (non-setof variant)", () => {
+    expect(dailyCashRow(row)).toBe(row);
+  });
+  it("truly empty stays null so the caller errors with Retry", () => {
+    expect(dailyCashRow([])).toBeNull();
+    expect(dailyCashRow(null)).toBeNull();
+    expect(dailyCashRow(undefined)).toBeNull();
+  });
+});
+
+describe("0096 migration contract", () => {
+  const mig = readFileSync("drizzle/migrations/0096_daily_cash_reconciliation_repair.sql", "utf8");
+  const journal = JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8")) as {
+    entries: { idx: number; tag: string }[];
+  };
+  it("journal idx 96 after 95", () => {
+    const at = journal.entries.findIndex((e) => e.idx === 96);
+    expect(journal.entries[at]).toMatchObject({
+      idx: 96,
+      tag: "0096_daily_cash_reconciliation_repair",
+    });
+    expect(journal.entries[at - 1]).toMatchObject({ idx: 95 });
+  });
+  it("drops non-canonical overloads and recreates (uuid, date)", () => {
+    expect(mig).toContain("DROP FUNCTION");
+    expect(mig).toContain(
+      "CREATE OR REPLACE FUNCTION public.daily_cash_reconciliation(_branch uuid, _day date)",
+    );
+    expect(mig).toContain("RETURN QUERY SELECT");
+    expect(mig).toContain("0096 guard");
+  });
+  it("closing identity preserved verbatim", () => {
+    expect(mig).toContain("v_close := v_open + v_cash_sales + v_coll_cash + v_other_cash");
+    expect(mig).toContain("- v_exp_cash - v_dep_cash;");
   });
 });

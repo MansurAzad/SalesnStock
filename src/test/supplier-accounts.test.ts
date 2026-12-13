@@ -141,7 +141,10 @@ describe("statement + voucher + validation", () => {
 describe("migration 0094 contract", () => {
   it("journal + backup allowlist", () => {
     const entries = (journal as { entries: { idx: number; tag: string }[] }).entries;
-    expect(entries.at(-2)).toMatchObject({ idx: 94, tag: "0094_supplier_accounts" });
+    expect(entries.find((e) => e.idx === 94)).toMatchObject({
+      idx: 94,
+      tag: "0094_supplier_accounts",
+    });
     expect(BACKUP_SCHEMA_VERSION).toBe(95);
     expect(BACKUP_TABLES).toHaveLength(67);
     expect(BACKUP_TABLES).toContain("supplier_account_entries");

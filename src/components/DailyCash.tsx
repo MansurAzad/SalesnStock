@@ -18,6 +18,7 @@ import {
   invalidateAfterCrud,
 } from "@/lib/full-crud-phase1";
 import { EditHqDepositDialog, type HqDepositEntry } from "@/components/FullCrudDialogs";
+import { dailyCashRow } from "@/lib/daily-cash-row";
 
 /**
  * The showroom day book (requirement B): the opening till, every bucket of
@@ -117,9 +118,11 @@ export function DailyCash({
       if (error) throw error;
       // The RPC always returns exactly one row for a branch; an empty
       // result is a failure to surface (with Retry), never a silent
-      // "choose a branch".
-      if (!data?.[0]) throw new Error("The day book came back empty for this branch");
-      return data[0];
+      // "choose a branch". dailyCashRow also reads a single-object
+      // result (live 2026-12-14: no [0] on the result) as that row.
+      const row = dailyCashRow(data);
+      if (!row) throw new Error("The day book came back empty for this branch");
+      return row;
     },
   });
 
