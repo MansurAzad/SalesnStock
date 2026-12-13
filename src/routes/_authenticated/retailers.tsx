@@ -33,6 +33,7 @@ import {
   type RetailerSrAssignment,
   type SrUser,
 } from "@/lib/retailers";
+import { RetailerCreditSection } from "@/components/RetailerCreditSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -558,6 +559,18 @@ function RetailersPage() {
             );
           })}
         </div>
+      )}
+
+      {/* Phase 2+3: credit sales, collections, statement, ageing, commission */}
+      {(reader || isSrOnly) && (
+        <RetailerCreditSection
+          retailers={retailers}
+          assignments={assignments}
+          me={me ? { id: me.id, roles: me.roles } : null}
+          srName={srName}
+          approver={approver}
+          reader={reader}
+        />
       )}
 
       {/* Create / edit retailer */}
