@@ -385,15 +385,22 @@ export function AdminBackupCard() {
   async function runAutoNow() {
     setRunningAuto(true);
     try {
-      const result = await apiJson<{ telegram: string; telegramParts: number; bytes: number }>(
-        "/api/admin-backup/auto-run",
-        {},
-      );
+      const result = await apiJson<{
+        telegram: string;
+        telegramParts: number;
+        bytes: number;
+        warningCount?: number;
+      }>("/api/admin-backup/auto-run", {});
       toast.success(
         result.telegram === "sent"
           ? `${t("Auto-backup sent to Telegram")} (${mb(result.bytes)}, ${result.telegramParts} ${t("file(s)")})`
           : t("Auto-backup stored for local folder saving"),
       );
+      if ((result.warningCount ?? 0) > 0) {
+        toast.error(
+          `${result.warningCount} ${t("missing file(s) were skipped — see backup warnings in Settings")}`,
+        );
+      }
       await refetchAuto();
     } catch (e) {
       toast.error((e as Error).message);
@@ -631,7 +638,9 @@ export function AdminBackupCard() {
                     ? t("sent")
                     : autoStatus.last.status === "failed"
                       ? `${t("failed")}: ${String(lastDetail?.["error"] ?? "")}`
-                      : autoStatus.last.status
+                      : autoStatus.last.status === "stuck"
+                        ? t("stuck — will retry automatically on next app open")
+                        : t("running…")
                 }${
                   typeof lastDetail?.["bytes"] === "number"
                     ? ` (${mb(lastDetail["bytes"] as number)})`
@@ -639,6 +648,15 @@ export function AdminBackupCard() {
                 }`
               : t("No auto-backup has run yet.")}
           </p>
+          {typeof lastDetail?.["warningCount"] === "number" &&
+            (lastDetail["warningCount"] as number) > 0 && (
+              <p className="text-sm font-medium text-destructive">
+                {lastDetail["warningCount"] as number}{" "}
+                {t(
+                  "file(s) listed in storage were missing and skipped (orphan reference, e.g. a deleted avatar). Everything else is in the backup; re-upload or clear the stale reference.",
+                )}
+              </p>
+            )}
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => void runAutoNow()} disabled={runningAuto}>
               {runningAuto ? t("Creating backup…") : t("Run auto-backup now")}

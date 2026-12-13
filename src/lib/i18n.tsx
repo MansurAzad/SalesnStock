@@ -1242,6 +1242,16 @@ const dict: Record<string, string> = {
     "Telegram চ্যাট আইডি এখনো দেওয়া হয়নি — নিচে রাতের সারাংশে দিন।",
   "Telegram bot is not configured on the server.": "সার্ভারে Telegram বট সেট করা নেই।",
   "Last auto-backup": "সর্বশেষ অটো-ব্যাকআপ",
+  "stuck — will retry automatically on next app open":
+    "আটকে গেছে — পরেরবার অ্যাপ খুললেই আবার চেষ্টা হবে",
+  "running…": "চলছে…",
+  "missing file(s) were skipped — see backup warnings in Settings":
+    "টি ফাইল পাওয়া যায়নি বলে বাদ গেছে — Settings-এ ব্যাকআপ সতর্কতা দেখুন",
+  "file(s) listed in storage were missing and skipped (orphan reference, e.g. a deleted avatar). Everything else is in the backup; re-upload or clear the stale reference.":
+    "টি ফাইল স্টোরেজ তালিকায় ছিল কিন্তু পাওয়া যায়নি, বাদ গেছে (যেমন মুছে যাওয়া avatar)। বাকি সব ব্যাকআপে আছে; ফাইলটি আবার আপলোড করুন বা পুরনো রেফারেন্স মুছুন।",
+  "Nightly catch-up is waiting for migration 0088":
+    "রাতের catch-up migration 0088-এর অপেক্ষায় আছে",
+  "Nightly catch-up problem": "রাতের catch-up-এ সমস্যা",
   "No auto-backup has run yet.": "এখনো কোনো অটো-ব্যাকআপ চলেনি।",
   "Run auto-backup now": "এখনই অটো-ব্যাকআপ চালান",
   "Nightly backup download started": "রাতের ব্যাকআপ ডাউনলোড শুরু হয়েছে",

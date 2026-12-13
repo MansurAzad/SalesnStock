@@ -10,9 +10,12 @@
  * Export: one-transaction DB snapshot into staging (0089), then a
  * streamed zip — tables/<table>.ndjson (deflated), every object of
  * the five storage buckets (stored), manifest.json last with
- * per-table/per-object sha256. Any storage object that cannot be
- * read aborts the export: an incomplete backup must fail loudly,
- * never silently omit data.
+ * per-table/per-object sha256. An object listed in metadata but
+ * missing in the bucket (orphan row, e.g. deleted avatar) is
+ * recorded in manifest.warnings and skipped — it must not kill the
+ * whole backup (live failure 2026-12-13). Any other read error
+ * still aborts: a transient failure must fail loudly, never
+ * silently omit data.
  *
  * Restore: zip (or Telegram parts) uploaded by the browser straight
  * to the private admin-backups bucket via signed URLs, downloaded
@@ -47,7 +50,9 @@ import {
   type BackupManifest,
   type ManifestBucket,
   type ManifestStorageObject,
+  isMissingStorageObject,
   type ManifestTable,
+  type ManifestWarning,
   type ResetScope,
 } from "@/lib/admin-backup";
 import {
@@ -136,10 +141,18 @@ export async function listBucketObjects(
   return { status, objects: status === "ok" ? objects : [] };
 }
 
-async function downloadObject(admin: Admin, bucket: string, path: string): Promise<Uint8Array> {
+async function downloadObject(
+  admin: Admin,
+  bucket: string,
+  path: string,
+): Promise<Uint8Array | null> {
   const { data, error } = await admin.storage.from(bucket).download(path);
   if (error || !data) {
-    throw new Error(`storage download ${bucket}/${path}: ${error?.message ?? "no data"}`);
+    const message = error?.message ?? "no data";
+    // Orphan metadata: listed but the object is gone. Caller records
+    // a manifest warning and continues with everything that exists.
+    if (isMissingStorageObject(message)) return null;
+    throw new Error(`storage download ${bucket}/${path}: ${message}`);
   }
   return new Uint8Array(await data.arrayBuffer());
 }
@@ -178,6 +191,7 @@ export async function buildBackupZip(
 
   const manifestTables: ManifestTable[] = [];
   const manifestStorage: ManifestStorageObject[] = [];
+  const manifestWarnings: ManifestWarning[] = [];
   let finalManifest: BackupManifest | null = null;
 
   async function* entries(): AsyncGenerator<ZipWriteEntry> {
@@ -245,6 +259,15 @@ export async function buildBackupZip(
     for (const listing of bucketListings) {
       for (const object of listing.objects) {
         const bytes = await downloadObject(admin, object.bucket, object.path);
+        if (bytes === null) {
+          manifestWarnings.push({
+            bucket: object.bucket,
+            path: object.path,
+            error:
+              "Object listed in storage metadata but missing in the bucket (orphan reference — e.g. a deleted avatar file; re-upload or clear the stale reference). Not included in this backup.",
+          });
+          continue;
+        }
         manifestStorage.push({
           bucket: object.bucket,
           path: object.path,
@@ -264,7 +287,7 @@ export async function buildBackupZip(
     const buckets: ManifestBucket[] = bucketListings.map((listing) => ({
       bucket: listing.bucket,
       status: listing.status,
-      objects: listing.objects.length,
+      objects: manifestStorage.filter((o) => o.bucket === listing.bucket).length,
       bytes: manifestStorage
         .filter((o) => o.bucket === listing.bucket)
         .reduce((a, o) => a + o.bytes, 0),
@@ -281,6 +304,7 @@ export async function buildBackupZip(
       totalRows: manifestTables.reduce((a, t) => a + t.rows, 0),
       totalStorageObjects: manifestStorage.length,
       totalStorageBytes: manifestStorage.reduce((a, o) => a + o.bytes, 0),
+      warnings: manifestWarnings,
       excludes: BACKUP_EXCLUDES,
     };
     yield {
@@ -728,6 +752,9 @@ export type AutoBackupResult = {
   telegramParts: number;
   storedPath: string;
   pruned: number;
+  /** Orphan storage objects skipped (see manifest.warnings). */
+  warningCount: number;
+  warnings: ManifestWarning[];
 };
 
 /**
@@ -820,6 +847,8 @@ export async function runAutoBackup(
     telegramParts,
     storedPath,
     pruned,
+    warningCount: manifest.warnings?.length ?? 0,
+    warnings: (manifest.warnings ?? []).slice(0, 20),
   };
 }
 
@@ -837,16 +866,25 @@ export async function latestAutoBackupStatus(admin: Admin): Promise<{
     .from("nightly_delivery_log" as never)
     .select("report_date,status,detail,updated_at")
     .eq("kind", "auto_backup")
-    .order("report_date", { ascending: false })
+    // Most recent activity, not highest date: a manual run today
+    // must not be hidden behind an older claimed catch-up row.
+    .order("updated_at", { ascending: false })
     .limit(1);
   if (error) throw new Error(`auto-backup status: ${error.message}`);
   const row = ((data ?? []) as unknown as Record<string, unknown>[])[0];
+  const { effectiveMarkerStatus } = await import("@/lib/nightly-catchup");
   return {
     settings,
     last: row
       ? {
           date: row["report_date"] as string,
-          status: row["status"] as string,
+          status: effectiveMarkerStatus(
+            {
+              status: row["status"] as "claimed" | "sent" | "failed",
+              updated_at: row["updated_at"] as string,
+            },
+            new Date(),
+          ),
           detail: (row["detail"] as Record<string, unknown> | null) ?? null,
           updatedAt: row["updated_at"] as string,
         }

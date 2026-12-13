@@ -178,20 +178,41 @@ export function NightlyCatchupRunner() {
   useEffect(() => {
     if (!me) return;
     let cancelled = false;
+    let errorShown = false;
     const pass = async () => {
       try {
         const { data: session } = await supabase.auth.getSession();
         const token = session.session?.access_token;
         if (!token) return;
-        const res = await fetch("/api/nightly-catchup", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok || cancelled) return;
-        const result = (await res.json()) as {
+        // Server does one heavy job per call; drain the backlog in
+        // this same app-open instead of one job per 5 minutes
+        // (live failure 2026-12-13: 9 jobs = 45 min, nothing seen).
+        type CatchupReply = {
           done: { kind: string; date: string }[];
           pending: { kind: string; date: string }[];
+          markerUnavailable?: boolean;
+          errors?: string[];
         };
+        const doneAll: CatchupReply["done"] = [];
+        for (let attempt = 0; attempt < 12 && !cancelled; attempt += 1) {
+          const res = await fetch("/api/nightly-catchup", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!res.ok || cancelled) return;
+          const result = (await res.json()) as CatchupReply;
+          doneAll.push(...result.done);
+          if (!errorShown && (result.markerUnavailable || (result.errors?.length ?? 0) > 0)) {
+            errorShown = true;
+            toast.error(
+              result.markerUnavailable
+                ? t("Nightly catch-up is waiting for migration 0088")
+                : `${t("Nightly catch-up problem")}: ${result.errors![0]}`,
+            );
+          }
+          if (result.pending.length === 0 || result.done.length === 0) break;
+        }
+        const result = { done: doneAll };
         if (cancelled) return;
         if (result.done.some((d) => d.kind === "boss_summary")) {
           toast.success(t("Missed nightly report sent to Telegram"));

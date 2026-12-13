@@ -466,7 +466,7 @@ describe("settings UI gate + i18n", () => {
 
 /* -------------------------------------------------- stub round-trip */
 
-function stubAdmin() {
+function stubAdmin(orphanAvatar = false) {
   const snapshotRows = new Map<string, unknown[]>();
   for (const table of BACKUP_TABLES) snapshotRows.set(table, []);
   snapshotRows.set("branches", [{ id: "b1", name: "TECNO Konabari" }]);
@@ -482,7 +482,15 @@ function stubAdmin() {
   const storageObjects = new Map<string, Map<string, Uint8Array>>([
     ["chat-voice", new Map([["conv1/voice.webm", new Uint8Array([1, 2, 3])]])],
     ["chat-media", new Map()],
-    ["avatars", new Map([["user-1.jpg", new Uint8Array([9, 9])]])],
+    [
+      "avatars",
+      new Map([
+        ["user-1.jpg", new Uint8Array([9, 9])],
+        ...(orphanAvatar
+          ? [["user-1/avatar/ghost.jpg", new Uint8Array([1])] as [string, Uint8Array]]
+          : []),
+      ]),
+    ],
     ["call-recordings", new Map()],
     ["nightly-reports", new Map([["2026-12-13/report.pdf", new Uint8Array([7])]])],
   ]);
@@ -566,6 +574,9 @@ function stubAdmin() {
           };
         },
         download: async (path: string) => {
+          if (path.includes("ghost")) {
+            return { data: null, error: { message: "Object not found" } };
+          }
           const bytes = storageObjects.get(bucket)?.get(path);
           if (!bytes) return { data: null, error: { message: "not found" } };
           return { data: { arrayBuffer: async () => bytes.buffer }, error: null };
@@ -617,5 +628,21 @@ describe("stub export -> validate round-trip", () => {
     await expect(validateAndStageRestore(admin, "user-1", tampered, {})).rejects.toThrow(
       /CRC mismatch|Checksum mismatch/,
     );
+  });
+  it("orphan storage object warns and continues, never hard-fails (2026-12-13)", async () => {
+    const { admin } = stubAdmin(true);
+    const { zip, manifest } = await buildBackupZipBuffer(admin, "user-1", {
+      label: "stub",
+      backupDate: null,
+    });
+    expect(manifest.warnings).toHaveLength(1);
+    expect(manifest.warnings![0]).toMatchObject({
+      bucket: "avatars",
+      path: "user-1/avatar/ghost.jpg",
+    });
+    expect(manifest.totalStorageObjects).toBe(3);
+    expect(validateManifest(manifest).problems).toEqual([]);
+    const preview = await validateAndStageRestore(admin, "user-1", zip, {});
+    expect(preview.totalStorageObjects).toBe(3);
   });
 });

@@ -85,6 +85,42 @@ export type DeliveryMarker = {
 /** A claim older than this is assumed crashed and may be reclaimed. */
 export const CLAIM_STALE_MS = 30 * 60 * 1000;
 
+export type CatchupJobKind = "boss_summary" | "nightly_reports" | "monthly_reports" | "auto_backup";
+
+/**
+ * Job priority: newest date first, and within a date the Telegram
+ * summary + branch reports BEFORE the heavy auto-backup. Live
+ * failure 2026-12-13: oldest-first + backup second meant a 3-day
+ * backlog took ~9 passes (45 min) and a failing backup sat in front
+ * of yesterday's summary/reports. A backup failure must never delay
+ * the accounts delivery.
+ */
+export function sortCatchupJobs<T extends { kind: CatchupJobKind; date: string }>(
+  jobs: readonly T[],
+): T[] {
+  const order: Record<CatchupJobKind, number> = {
+    boss_summary: 0,
+    nightly_reports: 1,
+    monthly_reports: 2,
+    auto_backup: 3,
+  };
+  return [...jobs].sort((a, b) => b.date.localeCompare(a.date) || order[a.kind] - order[b.kind]);
+}
+
+/** Display status: a claim older than the stale window is stuck. */
+export function effectiveMarkerStatus(
+  row: DeliveryMarker,
+  now: Date,
+): "claimed" | "sent" | "failed" | "stuck" {
+  if (
+    row.status === "claimed" &&
+    now.getTime() - new Date(row.updated_at).getTime() >= CLAIM_STALE_MS
+  ) {
+    return "stuck";
+  }
+  return row.status;
+}
+
 /** Decide what to do with an existing marker row. */
 export function markerDecision(
   row: DeliveryMarker | null,
