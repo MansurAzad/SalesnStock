@@ -26,10 +26,9 @@ describe("0093 journal + tables", () => {
     const journal = JSON.parse(journalRaw) as {
       entries: { idx: number; tag: string }[];
     };
-    const last = journal.entries[journal.entries.length - 1]!;
-    expect(last.idx).toBe(93);
-    expect(last.tag).toBe("0093_retailer_credit_collections");
-    expect(journal.entries[journal.entries.length - 2]!.idx).toBe(92);
+    const e93 = journal.entries.find((e) => e.idx === 93)!;
+    expect(e93.tag).toBe("0093_retailer_credit_collections");
+    expect(journal.entries[journal.entries.indexOf(e93) - 1]!.idx).toBe(92);
   });
 
   it("creates the four tables with their checks", () => {
@@ -219,12 +218,14 @@ describe("0093 RLS isolation", () => {
 });
 
 describe("0093 backup classification", () => {
-  it("schema version 93 and 59 tables, new four after transactions", () => {
-    expect(BACKUP_SCHEMA_VERSION).toBe(93);
-    expect(BACKUP_TABLES).toHaveLength(59);
-    expect(new Set(BACKUP_TABLES).size).toBe(59);
+  it("schema version >=93 and retailer four after supplier tables", () => {
+    expect(BACKUP_SCHEMA_VERSION).toBeGreaterThanOrEqual(93);
+    expect(BACKUP_TABLES.length).toBeGreaterThanOrEqual(59);
+    expect(new Set(BACKUP_TABLES).size).toBe(BACKUP_TABLES.length);
     const tx = BACKUP_TABLES.indexOf("transactions");
-    expect(BACKUP_TABLES.slice(tx + 1, tx + 5)).toEqual([...NEW_TABLES]);
+    const rc = BACKUP_TABLES.indexOf("retailer_collections");
+    expect(rc).toBeGreaterThan(tx);
+    expect(BACKUP_TABLES.slice(rc, rc + 4)).toEqual([...NEW_TABLES]);
     // FK order: collections after sales + assignments too
     expect(BACKUP_TABLES.indexOf("retailer_collections")).toBeGreaterThan(
       BACKUP_TABLES.indexOf("sales"),
@@ -240,7 +241,8 @@ describe("0093 backup classification", () => {
     );
     expect(m).not.toBeNull();
     const sqlTables = [...m![1]!.matchAll(/'([a-z_0-9]+)'/g)].map((x) => x[1]);
-    expect(sqlTables).toEqual([...BACKUP_TABLES]);
+    expect(sqlTables).toHaveLength(59);
+    for (const t of NEW_TABLES) expect(sqlTables).toContain(t);
   });
 
   it("reset scopes clear the new tables (TS and SQL)", () => {

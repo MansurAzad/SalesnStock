@@ -77,6 +77,8 @@ import {
 } from "@/lib/saved-filters";
 import { useSearchShortcuts } from "@/lib/search-shortcuts";
 import { downloadCsv } from "@/lib/csv";
+import { SupplierAccountsSection } from "@/components/SupplierAccountsSection";
+import { deleteSupplierRpc, upsertSupplier, type Supplier } from "@/lib/supplier-accounts";
 import { localDayEndIso, localDayStartIso } from "@/lib/date";
 import {
   MONEY_CACHE_TTL_MS,
@@ -1427,11 +1429,14 @@ function Suppliers({ branch }: { branch: string }) {
     }
     if (!acquireSupplier("add")) return;
     try {
-      const { error } = await supabase
-        .from("suppliers")
-        .insert({ name: f.name.trim(), phone: f.phone || null, address: f.address || null });
-      if (error) {
-        toast.error(error.message);
+      try {
+        await upsertSupplier({
+          name: f.name.trim(),
+          phone: f.phone || null,
+          address: f.address || null,
+        });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : String(error));
         return;
       }
       setF({ name: "", phone: "", address: "" });
@@ -1444,16 +1449,17 @@ function Suppliers({ branch }: { branch: string }) {
     if (!editing) return;
     if (!acquireSupplier(`save:${editing.id}`)) return;
     try {
-      const { error } = await supabase
-        .from("suppliers")
-        .update({
+      const current = data.find((x) => x.id === editing.id) as unknown as Supplier | undefined;
+      try {
+        await upsertSupplier({
+          ...(current ?? {}),
+          id: editing.id,
           name: editing.name.trim(),
           phone: editing.phone || null,
           address: editing.address || null,
-        })
-        .eq("id", editing.id);
-      if (error) {
-        toast.error(error.message);
+        });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : String(error));
         return;
       }
       toast.success("Supplier updated");
@@ -1470,13 +1476,12 @@ function Suppliers({ branch }: { branch: string }) {
       return;
     if (!acquireSupplier(`delete:${supplier.id}`)) return;
     try {
-      const { error } = await supabase.from("suppliers").delete().eq("id", supplier.id);
-      if (error) {
-        toast.error(
-          error.code === "23503"
-            ? "This supplier has purchase history and cannot be deleted."
-            : error.message,
-        );
+      const reason = window.prompt("Reason");
+      if (!reason) return;
+      try {
+        await deleteSupplierRpc(supplier.id, reason);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : String(error));
         return;
       }
       toast.success("Supplier deleted");
@@ -1491,132 +1496,139 @@ function Suppliers({ branch }: { branch: string }) {
       .filter((d) => d.supplier_id === id)
       .reduce((s, d) => s + Number(d.total) - Number(d.returned) - Number(d.paid), 0);
   return (
-    <Card>
-      {(suppliersError || duesError) && (
-        <p className="m-4 mb-0 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          Could not load the suppliers: {(suppliersError ?? duesError)?.message}
-        </p>
-      )}
-      {me?.canWriteHq && (
-        <div className="flex flex-wrap gap-2 p-4">
-          <Input
-            className="w-48"
-            placeholder="Name"
-            value={f.name}
-            onChange={(e) => setF({ ...f, name: e.target.value })}
-          />
-          <Input
-            className="w-40"
-            placeholder="Phone"
-            value={f.phone}
-            onChange={(e) => setF({ ...f, phone: e.target.value })}
-          />
-          <Input
-            className="w-64"
-            placeholder="Address"
-            value={f.address}
-            onChange={(e) => setF({ ...f, address: e.target.value })}
-          />
-          <Button onClick={() => void add()} disabled={!f.name.trim() || supplierBusy.has("add")}>
-            Add supplier
-          </Button>
-        </div>
-      )}
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Phone</TableHead>
-            <TableHead>Address</TableHead>
-            <TableHead className="text-right">Due</TableHead>
-            {me?.canWriteHq && <TableHead />}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {data.map((s) => (
-            <TableRow key={s.id}>
-              <TableCell>{s.name}</TableCell>
-              <TableCell>{s.phone}</TableCell>
-              <TableCell>{s.address}</TableCell>
-              <TableCell className="text-right">{taka(dueOf(s.id))}</TableCell>
-              {me?.canWriteHq && (
-                <TableCell className="text-right">
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        setEditing({
-                          id: s.id,
-                          name: s.name,
-                          phone: s.phone ?? "",
-                          address: s.address ?? "",
-                        })
-                      }
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="text-destructive"
-                      disabled={supplierBusy.has(`delete:${s.id}`)}
-                      onClick={() => void deleteSupplier(s)}
-                    >
-                      Delete
-                    </Button>
-                  </div>
-                </TableCell>
-              )}
-            </TableRow>
-          ))}
-          {data.length === 0 && (
-            <TableRow>
-              <TableCell
-                colSpan={me?.canWriteHq ? 5 : 4}
-                className="py-8 text-center text-muted-foreground"
-              >
-                No suppliers yet.
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-      <Dialog
-        open={!!editing}
-        onOpenChange={(open) => {
-          if (!open) setEditing(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit supplier</DialogTitle>
-            <DialogDescription>Update this supplier's contact details.</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            {(["name", "phone", "address"] as const).map((field) => (
-              <div key={field} className="space-y-1">
-                <Label className="capitalize">{field}</Label>
-                <Input
-                  value={editing?.[field] ?? ""}
-                  onChange={(e) =>
-                    setEditing((current) =>
-                      current ? { ...current, [field]: e.target.value } : current,
-                    )
-                  }
-                />
-              </div>
-            ))}
-            <Button
-              className="w-full"
-              disabled={!editing?.name.trim() || supplierBusy.has(`save:${editing?.id}`)}
-              onClick={() => void saveSupplier()}
-            >
-              Save changes
+    <>
+      <Card>
+        {(suppliersError || duesError) && (
+          <p className="m-4 mb-0 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+            Could not load the suppliers: {(suppliersError ?? duesError)?.message}
+          </p>
+        )}
+        {me?.canWriteHq && (
+          <div className="flex flex-wrap gap-2 p-4">
+            <Input
+              className="w-48"
+              placeholder="Name"
+              value={f.name}
+              onChange={(e) => setF({ ...f, name: e.target.value })}
+            />
+            <Input
+              className="w-40"
+              placeholder="Phone"
+              value={f.phone}
+              onChange={(e) => setF({ ...f, phone: e.target.value })}
+            />
+            <Input
+              className="w-64"
+              placeholder="Address"
+              value={f.address}
+              onChange={(e) => setF({ ...f, address: e.target.value })}
+            />
+            <Button onClick={() => void add()} disabled={!f.name.trim() || supplierBusy.has("add")}>
+              Add supplier
             </Button>
           </div>
-        </DialogContent>
-      </Dialog>
-    </Card>
+        )}
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Phone</TableHead>
+              <TableHead>Address</TableHead>
+              <TableHead className="text-right">Due</TableHead>
+              {me?.canWriteHq && <TableHead />}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data.map((s) => (
+              <TableRow key={s.id}>
+                <TableCell>{s.name}</TableCell>
+                <TableCell>{s.phone}</TableCell>
+                <TableCell>{s.address}</TableCell>
+                <TableCell className="text-right">{taka(dueOf(s.id))}</TableCell>
+                {me?.canWriteHq && (
+                  <TableCell className="text-right">
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setEditing({
+                            id: s.id,
+                            name: s.name,
+                            phone: s.phone ?? "",
+                            address: s.address ?? "",
+                          })
+                        }
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive"
+                        disabled={supplierBusy.has(`delete:${s.id}`)}
+                        onClick={() => void deleteSupplier(s)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </TableCell>
+                )}
+              </TableRow>
+            ))}
+            {data.length === 0 && (
+              <TableRow>
+                <TableCell
+                  colSpan={me?.canWriteHq ? 5 : 4}
+                  className="py-8 text-center text-muted-foreground"
+                >
+                  No suppliers yet.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+        <Dialog
+          open={!!editing}
+          onOpenChange={(open) => {
+            if (!open) setEditing(null);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Edit supplier</DialogTitle>
+              <DialogDescription>Update this supplier's contact details.</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              {(["name", "phone", "address"] as const).map((field) => (
+                <div key={field} className="space-y-1">
+                  <Label className="capitalize">{field}</Label>
+                  <Input
+                    value={editing?.[field] ?? ""}
+                    onChange={(e) =>
+                      setEditing((current) =>
+                        current ? { ...current, [field]: e.target.value } : current,
+                      )
+                    }
+                  />
+                </div>
+              ))}
+              <Button
+                className="w-full"
+                disabled={!editing?.name.trim() || supplierBusy.has(`save:${editing?.id}`)}
+                onClick={() => void saveSupplier()}
+              >
+                Save changes
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </Card>
+      <SupplierAccountsSection
+        suppliers={data as unknown as Supplier[]}
+        branch={branch}
+        roles={me?.roles ?? []}
+      />
+    </>
   );
 }
