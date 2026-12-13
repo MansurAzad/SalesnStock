@@ -48,7 +48,6 @@ import {
   salePaidTotal,
   searchStock,
   setRetailerChequeStatus,
-  statementRows,
   stockForBrand,
   stockItemLabel,
   unpaidInvoices,
@@ -64,6 +63,9 @@ import {
   type RetailerCreditSale,
   type RetailerCreditSaleItem,
 } from "@/lib/retailer-credit";
+import { statementInRange, tableSheet } from "@/lib/retailer-reports";
+import { downloadXlsx } from "@/lib/xlsx";
+import { RetailerReportsSection } from "@/components/RetailerReportsSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -167,6 +169,8 @@ export function RetailerCreditSection({
   const [editSale, setEditSale] = useState<RetailerCreditSale | null>(null);
   const [reasonAction, setReasonAction] = useState<ReasonAction | null>(null);
   const [lastResult, setLastResult] = useState<LastResult | null>(null);
+  const [statementFrom, setStatementFrom] = useState("");
+  const [statementTo, setStatementTo] = useState("");
 
   const salesQuery = useQuery({
     queryKey: ["retailer-credit-sales"],
@@ -277,7 +281,11 @@ export function RetailerCreditSection({
   const shownCollections = collections.filter(
     (c) => selected === ALL || c.assignment_id === selected,
   );
-  const statement = selected === ALL ? [] : statementRows(ledger, selected);
+  const statementRange =
+    selected === ALL
+      ? { openingBalance: 0, rows: [], closingBalance: 0 }
+      : statementInRange(ledger, selected, statementFrom, statementTo);
+  const statement = statementRange.rows;
   const selectedAssignment = selected === ALL ? null : assignmentById.get(selected);
 
   const loadError =
@@ -423,11 +431,13 @@ export function RetailerCreditSection({
       .join("");
     return (
       `<h1>${escapeHtml(t("Retailer statement"))}</h1>` +
+      `<p class="muted">${escapeHtml(t("Opening balance"))}: ${taka(statementRange.openingBalance)}</p>` +
       `<p class="muted">${escapeHtml(assignmentLabel(selectedAssignment))} · ${today}</p>` +
       `<table><thead><tr><th>${escapeHtml(t("Date"))}</th><th>${escapeHtml(t("Type"))}</th>` +
       `<th>${escapeHtml(t("Note"))}</th><th class="n">${escapeHtml(t("Debit"))}</th>` +
       `<th class="n">${escapeHtml(t("Credit"))}</th><th class="n">${escapeHtml(t("Balance"))}</th></tr></thead>` +
       `<tbody>${rows}</tbody></table>` +
+      `<p class="total">${escapeHtml(t("Closing balance"))}: ${taka(statementRange.closingBalance)}</p>` +
       `<p class="total">${escapeHtml(t("Balance due"))}: ${taka(Math.max(0, balances.get(selectedAssignment.id) ?? 0))}</p>`
     );
   }
@@ -566,6 +576,24 @@ export function RetailerCreditSection({
         <p className="py-10 text-center text-sm text-muted-foreground">{t("Loading…")}</p>
       ) : (
         <div className="space-y-6">
+          <RetailerReportsSection
+            retailers={retailers}
+            assignments={assignments}
+            sales={sales}
+            collections={collections}
+            allocations={allocations}
+            ledger={ledger}
+            srName={srName}
+            today={today}
+            print={print}
+            onSelectAssignment={(id) => {
+              setSelected(id);
+              document
+                .getElementById("retailer-statement")
+                ?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+          />
+
           {/* Credit sales */}
           <div>
             <h3 className="mb-2 font-semibold">{t("Credit sales")}</h3>
@@ -807,20 +835,88 @@ export function RetailerCreditSection({
           </div>
 
           {/* Statement */}
-          <Card className="p-4">
+          <Card className="p-4" id="retailer-statement">
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <h3 className="font-semibold">{t("Statement")}</h3>
-              {selectedAssignment && statement.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="ml-auto"
-                  onClick={() => print(t("Retailer statement"), statementHtml())}
-                >
-                  <Printer className="mr-1 h-3.5 w-3.5" /> {t("Print statement")}
-                </Button>
+              {selectedAssignment && (
+                <span className="ml-auto flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      downloadXlsx(
+                        [
+                          tableSheet(
+                            "Statement",
+                            ["Date", "Type", "Note", "Debit", "Credit", "Balance"],
+                            statement.map((row) => [
+                              fmtDate(row.entry_date),
+                              entryTypeLabel(row.entry_type),
+                              row.note ?? "",
+                              num(row.debit),
+                              num(row.credit),
+                              row.running_balance,
+                            ]),
+                            ["Closing balance", "", "", "", "", statementRange.closingBalance],
+                          ),
+                        ],
+                        `retailer-statement-${today}.xlsx`,
+                      )
+                    }
+                  >
+                    {t("Excel download")}
+                  </Button>
+                  <Button size="sm" variant="outline" asChild>
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(
+                        `${t("Retailer statement")}: ${assignmentLabel(selectedAssignment)}\n${t("Opening balance")}: ${taka(statementRange.openingBalance)}\n${t("Closing balance")}: ${taka(statementRange.closingBalance)}`,
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <MessageCircle className="mr-1 h-3.5 w-3.5" /> {t("WhatsApp summary")}
+                    </a>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => print(t("Retailer statement"), statementHtml())}
+                  >
+                    <Printer className="mr-1 h-3.5 w-3.5" /> {t("Print statement")}
+                  </Button>
+                </span>
               )}
             </div>
+            {selectedAssignment && (
+              <div className="mb-3 flex flex-wrap items-end gap-2">
+                <div>
+                  <Label className="text-xs">{t("From")}</Label>
+                  <Input
+                    type="date"
+                    value={statementFrom}
+                    onChange={(e) => setStatementFrom(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">{t("To")}</Label>
+                  <Input
+                    type="date"
+                    value={statementTo}
+                    onChange={(e) => setStatementTo(e.target.value)}
+                  />
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  {t("Opening balance")}{" "}
+                  <span className="font-semibold text-foreground">
+                    {taka(statementRange.openingBalance)}
+                  </span>{" "}
+                  · {t("Closing balance")}{" "}
+                  <span className="font-semibold text-foreground">
+                    {taka(statementRange.closingBalance)}
+                  </span>
+                </p>
+              </div>
+            )}
             {!selectedAssignment ? (
               <p className="text-sm text-muted-foreground">
                 {t("Select one retailer assignment above to see its statement.")}
