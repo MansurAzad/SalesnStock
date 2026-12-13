@@ -3,6 +3,7 @@ import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { netSalesBreakdown } from "@/lib/sales-breakdown";
 import { fetchItemCosts } from "@/lib/cost";
+import { dailyCashRow } from "@/lib/daily-cash-row";
 
 /**
  * Boss dashboard — Phase 1 data layer (daily screens only).
@@ -676,7 +677,9 @@ export async function fetchDailyBranch(branchId: string, date: string): Promise<
   }
 
   const sales = aggregateDailySales(salesRows);
-  const cash = aggregateCashPosition((cashRows.data as DailyCashRow[] | null)?.[0] ?? null);
+  const cash = aggregateCashPosition(
+    dailyCashRow(cashRows.data as DailyCashRow[] | DailyCashRow | null),
+  );
   const stockMovement = aggregateStockMovement(
     (reconRows.data ?? []) as unknown as StockReconRow[],
   );
@@ -731,7 +734,7 @@ export async function fetchDailyTotals(branchId: string, date: string): Promise<
   if (cashRows.error) throw cashRows.error;
   return aggregateDailyTotals(
     salesRows as unknown as DailySaleRow[],
-    (cashRows.data as DailyCashRow[] | null)?.[0] ?? null,
+    dailyCashRow(cashRows.data as DailyCashRow[] | DailyCashRow | null),
   );
 }
 
@@ -851,7 +854,9 @@ export async function fetchManagerDailyBranch(
   }
 
   const sales = aggregateManagerDailySales(salesRows);
-  const cash = aggregateCashPosition((cashRows.data as DailyCashRow[] | null)?.[0] ?? null);
+  const cash = aggregateCashPosition(
+    dailyCashRow(cashRows.data as DailyCashRow[] | DailyCashRow | null),
+  );
   const dues = aggregateCustomerDues((dueRows.data ?? []) as CustomerDueRow[]);
   const partnerPending = aggregatePartnerPending(caseRows as unknown as FinanceCaseRow[]);
 
