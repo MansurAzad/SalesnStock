@@ -52,6 +52,13 @@ import { Route as AuthenticatedImeiImeiRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedKistiReceiptInstallmentIdRouteImport } from './routes/_authenticated/kisti-receipt.$installmentId'
 import { Route as AuthenticatedPurchasePrintPurchaseIdRouteImport } from './routes/_authenticated/purchase-print.$purchaseId'
 import { Route as AuthenticatedReceiptSaleIdRouteImport } from './routes/_authenticated/receipt.$saleId'
+import { Route as ApiAdminBackupAutoRunRouteImport } from './routes/api/admin-backup/auto-run'
+import { Route as ApiAdminBackupAutoStatusRouteImport } from './routes/api/admin-backup/auto-status'
+import { Route as ApiAdminBackupExportRouteImport } from './routes/api/admin-backup/export'
+import { Route as ApiAdminBackupResetRouteImport } from './routes/api/admin-backup/reset'
+import { Route as ApiAdminBackupRestoreApplyRouteImport } from './routes/api/admin-backup/restore-apply'
+import { Route as ApiAdminBackupRestorePrepareRouteImport } from './routes/api/admin-backup/restore-prepare'
+import { Route as ApiAdminBackupRestoreValidateRouteImport } from './routes/api/admin-backup/restore-validate'
 import { Route as ApiNightlyReportsRunRouteImport } from './routes/api/nightly-reports/run'
 
 const IndexRoute = IndexRouteImport.update({
@@ -276,6 +283,45 @@ const AuthenticatedReceiptSaleIdRoute =
     path: '/receipt/$saleId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const ApiAdminBackupAutoRunRoute = ApiAdminBackupAutoRunRouteImport.update({
+  id: '/api/admin-backup/auto-run',
+  path: '/api/admin-backup/auto-run',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdminBackupAutoStatusRoute =
+  ApiAdminBackupAutoStatusRouteImport.update({
+    id: '/api/admin-backup/auto-status',
+    path: '/api/admin-backup/auto-status',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiAdminBackupExportRoute = ApiAdminBackupExportRouteImport.update({
+  id: '/api/admin-backup/export',
+  path: '/api/admin-backup/export',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdminBackupResetRoute = ApiAdminBackupResetRouteImport.update({
+  id: '/api/admin-backup/reset',
+  path: '/api/admin-backup/reset',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdminBackupRestoreApplyRoute =
+  ApiAdminBackupRestoreApplyRouteImport.update({
+    id: '/api/admin-backup/restore-apply',
+    path: '/api/admin-backup/restore-apply',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiAdminBackupRestorePrepareRoute =
+  ApiAdminBackupRestorePrepareRouteImport.update({
+    id: '/api/admin-backup/restore-prepare',
+    path: '/api/admin-backup/restore-prepare',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiAdminBackupRestoreValidateRoute =
+  ApiAdminBackupRestoreValidateRouteImport.update({
+    id: '/api/admin-backup/restore-validate',
+    path: '/api/admin-backup/restore-validate',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiNightlyReportsRunRoute = ApiNightlyReportsRunRouteImport.update({
   id: '/api/nightly-reports/run',
   path: '/api/nightly-reports/run',
@@ -325,6 +371,13 @@ export interface FileRoutesByFullPath {
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
   '/purchase-print/$purchaseId': typeof AuthenticatedPurchasePrintPurchaseIdRoute
   '/receipt/$saleId': typeof AuthenticatedReceiptSaleIdRoute
+  '/api/admin-backup/auto-run': typeof ApiAdminBackupAutoRunRoute
+  '/api/admin-backup/auto-status': typeof ApiAdminBackupAutoStatusRoute
+  '/api/admin-backup/export': typeof ApiAdminBackupExportRoute
+  '/api/admin-backup/reset': typeof ApiAdminBackupResetRoute
+  '/api/admin-backup/restore-apply': typeof ApiAdminBackupRestoreApplyRoute
+  '/api/admin-backup/restore-prepare': typeof ApiAdminBackupRestorePrepareRoute
+  '/api/admin-backup/restore-validate': typeof ApiAdminBackupRestoreValidateRoute
   '/api/nightly-reports/run': typeof ApiNightlyReportsRunRoute
 }
 export interface FileRoutesByTo {
@@ -370,6 +423,13 @@ export interface FileRoutesByTo {
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
   '/purchase-print/$purchaseId': typeof AuthenticatedPurchasePrintPurchaseIdRoute
   '/receipt/$saleId': typeof AuthenticatedReceiptSaleIdRoute
+  '/api/admin-backup/auto-run': typeof ApiAdminBackupAutoRunRoute
+  '/api/admin-backup/auto-status': typeof ApiAdminBackupAutoStatusRoute
+  '/api/admin-backup/export': typeof ApiAdminBackupExportRoute
+  '/api/admin-backup/reset': typeof ApiAdminBackupResetRoute
+  '/api/admin-backup/restore-apply': typeof ApiAdminBackupRestoreApplyRoute
+  '/api/admin-backup/restore-prepare': typeof ApiAdminBackupRestorePrepareRoute
+  '/api/admin-backup/restore-validate': typeof ApiAdminBackupRestoreValidateRoute
   '/api/nightly-reports/run': typeof ApiNightlyReportsRunRoute
 }
 export interface FileRoutesById {
@@ -417,6 +477,13 @@ export interface FileRoutesById {
   '/_authenticated/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
   '/_authenticated/purchase-print/$purchaseId': typeof AuthenticatedPurchasePrintPurchaseIdRoute
   '/_authenticated/receipt/$saleId': typeof AuthenticatedReceiptSaleIdRoute
+  '/api/admin-backup/auto-run': typeof ApiAdminBackupAutoRunRoute
+  '/api/admin-backup/auto-status': typeof ApiAdminBackupAutoStatusRoute
+  '/api/admin-backup/export': typeof ApiAdminBackupExportRoute
+  '/api/admin-backup/reset': typeof ApiAdminBackupResetRoute
+  '/api/admin-backup/restore-apply': typeof ApiAdminBackupRestoreApplyRoute
+  '/api/admin-backup/restore-prepare': typeof ApiAdminBackupRestorePrepareRoute
+  '/api/admin-backup/restore-validate': typeof ApiAdminBackupRestoreValidateRoute
   '/api/nightly-reports/run': typeof ApiNightlyReportsRunRoute
 }
 export interface FileRouteTypes {
@@ -464,6 +531,13 @@ export interface FileRouteTypes {
     | '/kisti-receipt/$installmentId'
     | '/purchase-print/$purchaseId'
     | '/receipt/$saleId'
+    | '/api/admin-backup/auto-run'
+    | '/api/admin-backup/auto-status'
+    | '/api/admin-backup/export'
+    | '/api/admin-backup/reset'
+    | '/api/admin-backup/restore-apply'
+    | '/api/admin-backup/restore-prepare'
+    | '/api/admin-backup/restore-validate'
     | '/api/nightly-reports/run'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -509,6 +583,13 @@ export interface FileRouteTypes {
     | '/kisti-receipt/$installmentId'
     | '/purchase-print/$purchaseId'
     | '/receipt/$saleId'
+    | '/api/admin-backup/auto-run'
+    | '/api/admin-backup/auto-status'
+    | '/api/admin-backup/export'
+    | '/api/admin-backup/reset'
+    | '/api/admin-backup/restore-apply'
+    | '/api/admin-backup/restore-prepare'
+    | '/api/admin-backup/restore-validate'
     | '/api/nightly-reports/run'
   id:
     | '__root__'
@@ -555,6 +636,13 @@ export interface FileRouteTypes {
     | '/_authenticated/kisti-receipt/$installmentId'
     | '/_authenticated/purchase-print/$purchaseId'
     | '/_authenticated/receipt/$saleId'
+    | '/api/admin-backup/auto-run'
+    | '/api/admin-backup/auto-status'
+    | '/api/admin-backup/export'
+    | '/api/admin-backup/reset'
+    | '/api/admin-backup/restore-apply'
+    | '/api/admin-backup/restore-prepare'
+    | '/api/admin-backup/restore-validate'
     | '/api/nightly-reports/run'
   fileRoutesById: FileRoutesById
 }
@@ -572,6 +660,13 @@ export interface RootRouteChildren {
   ApiIceServersRoute: typeof ApiIceServersRoute
   ApiInsightsRoute: typeof ApiInsightsRoute
   ApiNightlyCatchupRoute: typeof ApiNightlyCatchupRoute
+  ApiAdminBackupAutoRunRoute: typeof ApiAdminBackupAutoRunRoute
+  ApiAdminBackupAutoStatusRoute: typeof ApiAdminBackupAutoStatusRoute
+  ApiAdminBackupExportRoute: typeof ApiAdminBackupExportRoute
+  ApiAdminBackupResetRoute: typeof ApiAdminBackupResetRoute
+  ApiAdminBackupRestoreApplyRoute: typeof ApiAdminBackupRestoreApplyRoute
+  ApiAdminBackupRestorePrepareRoute: typeof ApiAdminBackupRestorePrepareRoute
+  ApiAdminBackupRestoreValidateRoute: typeof ApiAdminBackupRestoreValidateRoute
   ApiNightlyReportsRunRoute: typeof ApiNightlyReportsRunRoute
 }
 
@@ -878,6 +973,55 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedReceiptSaleIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/admin-backup/auto-run': {
+      id: '/api/admin-backup/auto-run'
+      path: '/api/admin-backup/auto-run'
+      fullPath: '/api/admin-backup/auto-run'
+      preLoaderRoute: typeof ApiAdminBackupAutoRunRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/admin-backup/auto-status': {
+      id: '/api/admin-backup/auto-status'
+      path: '/api/admin-backup/auto-status'
+      fullPath: '/api/admin-backup/auto-status'
+      preLoaderRoute: typeof ApiAdminBackupAutoStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/admin-backup/export': {
+      id: '/api/admin-backup/export'
+      path: '/api/admin-backup/export'
+      fullPath: '/api/admin-backup/export'
+      preLoaderRoute: typeof ApiAdminBackupExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/admin-backup/reset': {
+      id: '/api/admin-backup/reset'
+      path: '/api/admin-backup/reset'
+      fullPath: '/api/admin-backup/reset'
+      preLoaderRoute: typeof ApiAdminBackupResetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/admin-backup/restore-apply': {
+      id: '/api/admin-backup/restore-apply'
+      path: '/api/admin-backup/restore-apply'
+      fullPath: '/api/admin-backup/restore-apply'
+      preLoaderRoute: typeof ApiAdminBackupRestoreApplyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/admin-backup/restore-prepare': {
+      id: '/api/admin-backup/restore-prepare'
+      path: '/api/admin-backup/restore-prepare'
+      fullPath: '/api/admin-backup/restore-prepare'
+      preLoaderRoute: typeof ApiAdminBackupRestorePrepareRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/admin-backup/restore-validate': {
+      id: '/api/admin-backup/restore-validate'
+      path: '/api/admin-backup/restore-validate'
+      fullPath: '/api/admin-backup/restore-validate'
+      preLoaderRoute: typeof ApiAdminBackupRestoreValidateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/nightly-reports/run': {
       id: '/api/nightly-reports/run'
       path: '/api/nightly-reports/run'
@@ -973,6 +1117,13 @@ const rootRouteChildren: RootRouteChildren = {
   ApiIceServersRoute: ApiIceServersRoute,
   ApiInsightsRoute: ApiInsightsRoute,
   ApiNightlyCatchupRoute: ApiNightlyCatchupRoute,
+  ApiAdminBackupAutoRunRoute: ApiAdminBackupAutoRunRoute,
+  ApiAdminBackupAutoStatusRoute: ApiAdminBackupAutoStatusRoute,
+  ApiAdminBackupExportRoute: ApiAdminBackupExportRoute,
+  ApiAdminBackupResetRoute: ApiAdminBackupResetRoute,
+  ApiAdminBackupRestoreApplyRoute: ApiAdminBackupRestoreApplyRoute,
+  ApiAdminBackupRestorePrepareRoute: ApiAdminBackupRestorePrepareRoute,
+  ApiAdminBackupRestoreValidateRoute: ApiAdminBackupRestoreValidateRoute,
   ApiNightlyReportsRunRoute: ApiNightlyReportsRunRoute,
 }
 export const routeTree = rootRouteImport

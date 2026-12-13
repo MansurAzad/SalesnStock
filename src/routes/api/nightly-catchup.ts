@@ -32,7 +32,12 @@ export const Route = createFileRoute("/api/nightly-catchup")({
         );
         try {
           const { runNightlyCatchup } = await import("@/lib/nightly-catchup.server");
-          const result = await runNightlyCatchup(admin, { canTriggerSummary });
+          const result = await runNightlyCatchup(admin, {
+            canTriggerSummary,
+            // The auto-backup file contains ALL business data: only a
+            // Super Admin opening the app may trigger a missed backup.
+            canTriggerBackup: auth.roles.includes("super_admin"),
+          });
           if (result.errors.length > 0) {
             console.error("[nightly-catchup] errors", result.errors);
           }

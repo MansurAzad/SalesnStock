@@ -14,6 +14,7 @@ import {
   isAutoSaveEnabled,
   pickAutoSaveFolder,
   runAutoSavePass,
+  runBackupAutoSavePass,
   savedFolderName,
   setAutoSaveEnabled,
   supportsDirectoryPicker,
@@ -195,8 +196,15 @@ export function NightlyCatchupRunner() {
         if (result.done.some((d) => d.kind === "boss_summary")) {
           toast.success(t("Missed nightly report sent to Telegram"));
         }
-        if (result.done.some((d) => d.kind !== "boss_summary")) {
+        if (result.done.some((d) => d.kind === "auto_backup")) {
+          toast.success(t("Nightly backup sent to Telegram"));
+        }
+        if (result.done.some((d) => d.kind !== "boss_summary" && d.kind !== "auto_backup")) {
           toast.success(t("Missed nightly reports are ready"));
+        }
+        // Latest nightly backup -> local folder (Super Admin only).
+        if ((await runBackupAutoSavePass(me)) === "saved" && !cancelled) {
+          toast.success(t("Nightly backup saved to your folder"));
         }
         // Save freshly generated (or previously pending) files to
         // the local folder right away.

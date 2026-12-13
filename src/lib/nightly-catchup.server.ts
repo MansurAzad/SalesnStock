@@ -40,10 +40,11 @@ import {
   NIGHTLY_REPORTS_TIME,
   type DeliveryMarker,
 } from "@/lib/nightly-catchup";
+import { AUTO_BACKUP_TIME, autoBackupRetryDue } from "@/lib/admin-backup";
 
 type Admin = SupabaseClient;
 
-export type CatchupKind = "boss_summary" | "nightly_reports" | "monthly_reports";
+export type CatchupKind = "boss_summary" | "auto_backup" | "nightly_reports" | "monthly_reports";
 
 export type CatchupResult = {
   /** Dates sent/generated in this pass. */
@@ -186,7 +187,7 @@ function isMonthEnd(date: string): boolean {
 
 export async function runNightlyCatchup(
   admin: Admin,
-  opts: { canTriggerSummary: boolean; now?: Date },
+  opts: { canTriggerSummary: boolean; canTriggerBackup?: boolean; now?: Date },
 ): Promise<CatchupResult> {
   const now = opts.now ?? new Date();
   const result: CatchupResult = { done: [], pending: [], markerUnavailable: false, errors: [] };
@@ -206,17 +207,43 @@ export async function runNightlyCatchup(
   if (opts.canTriggerSummary) {
     for (const date of dueCatchupDates(now, summaryTime)) jobs.push({ kind: "boss_summary", date });
   }
+  // 22:00 complete auto-backup (Telegram + local-folder store).
+  // Super Admin trigger only: the file contains ALL business data.
+  if (opts.canTriggerBackup) {
+    for (const date of dueCatchupDates(now, AUTO_BACKUP_TIME)) {
+      jobs.push({ kind: "auto_backup", date });
+    }
+  }
   for (const date of dueCatchupDates(now, NIGHTLY_REPORTS_TIME)) {
     jobs.push({ kind: "nightly_reports", date });
     if (isMonthEnd(date)) jobs.push({ kind: "monthly_reports", date });
   }
-  jobs.sort((a, b) => a.date.localeCompare(b.date));
+  const kindOrder: Record<CatchupKind, number> = {
+    boss_summary: 0,
+    auto_backup: 1,
+    nightly_reports: 2,
+    monthly_reports: 3,
+  };
+  jobs.sort((a, b) => a.date.localeCompare(b.date) || kindOrder[a.kind] - kindOrder[b.kind]);
 
   for (const job of jobs) {
     // Cheap existence pre-check for reports: files already there
     // means done, whatever the marker says (e.g. manual generation
     // before 0088 existed). Mark it so future passes skip fast.
-    if (job.kind !== "boss_summary") {
+    if (job.kind === "auto_backup") {
+      // A failed backup retries on app open, but building the zip is
+      // heavy: at most once per AUTO_BACKUP_RETRY_MS per date.
+      const { data: marker } = await admin
+        .from(TABLE as never)
+        .select("status,updated_at")
+        .eq("kind", job.kind)
+        .eq("report_date", job.date)
+        .maybeSingle();
+      if (marker && !autoBackupRetryDue(marker as unknown as DeliveryMarker, now)) {
+        continue;
+      }
+    }
+    if (job.kind !== "boss_summary" && job.kind !== "auto_backup") {
       try {
         const exists = await reportsExist(
           admin,
@@ -254,6 +281,24 @@ export async function runNightlyCatchup(
         await finishDelivery(admin, job.kind, job.date, ok, { sent: r.sent, failed: r.failed });
         if (ok) result.done.push(job);
         else result.errors.push(`boss_summary ${job.date}: all deliveries failed`);
+      } else if (job.kind === "auto_backup") {
+        const { runAutoBackup } = await import("@/lib/admin-backup.server");
+        try {
+          const r = await runAutoBackup(admin, job.date);
+          await finishDelivery(admin, job.kind, job.date, true, { ...r, via: "catchup" });
+          result.done.push(job);
+        } catch (e) {
+          if ((e as Error).message === "auto_backup_disabled") {
+            // Both toggles off: not a failure, do not retry every
+            // open. Turning a toggle on resumes from the next date;
+            // Settings has a manual run for today.
+            await finishDelivery(admin, job.kind, job.date, true, {
+              skipped: "auto_backup_disabled",
+            });
+          } else {
+            throw e;
+          }
+        }
       } else if (job.kind === "nightly_reports") {
         const { runNightlyReports } = await import("@/lib/nightly-reports.server");
         const r = await runNightlyReports(admin, job.date);
