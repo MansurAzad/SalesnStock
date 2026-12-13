@@ -8,7 +8,6 @@ import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ScanButton } from "@/components/BarcodeScanner";
 import {
   canAddProduct,
-  canDeleteBranchRecord,
   isDealerHouseManager,
   isDealerHouseUser,
   productLabel,
@@ -20,6 +19,7 @@ import {
   type Me,
 } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
+import { canSeeCost, fetchItemCosts, mergeCosts, useProductCosts } from "@/lib/cost";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -231,28 +231,32 @@ function Inventory() {
     }
   }, [searchOutJson, urlJson, navigate, searchOut]);
   const isHq = !!me?.isHq;
+  // Cost column/filter/CSV follow the server's can_see_cost roles
+  // (migration 0091), not isHq: an accountant/auditor with a branch and a
+  // dealer_manager may see cost, branch staff never do.
+  const seeCost = canSeeCost(me?.roles);
   const { data: items = [] } = useQuery({
-    queryKey: ["inventory", branch, status, isHq ? "hq" : "staff"],
+    queryKey: ["inventory", branch, status, seeCost ? "cost" : "nocost"],
     // H-1: money lists live at most a day in cache (see query-invalidation.ts).
     gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
-      // Explicit columns; purchase_price (cost) is only fetched for HQ —
-      // the Cost column/filter/CSV are HQ-only, so staff devices never
-      // receive it. The cast keeps one row type; staff rows simply have
-      // purchase_price undefined at runtime and never render it.
-      const columns = (
-        isHq
-          ? "id,imei,imei2,branch_id,product_id,status,purchase_price,products(brand,model,variant,sale_price)"
-          : "id,imei,imei2,branch_id,product_id,status,products(brand,model,variant,sale_price)"
-      ) as "id,imei,imei2,branch_id,product_id,status,purchase_price,products(brand,model,variant,sale_price)";
+      // purchase_price is never selected directly (0091 revokes the
+      // column); cost is merged from the inventory_item_costs RPC, and
+      // only requested at all for can_see_cost roles.
       let qq = supabase
         .from("inventory_items")
-        .select(columns)
+        .select(
+          "id,imei,imei2,branch_id,product_id,status,products(brand,model,variant,sale_price)",
+        )
         .order("created_at", { ascending: false });
       if (branch !== "all") qq = qq.eq("branch_id", branch);
       if (status !== "any") qq = qq.eq("status", status);
-      return fetchAllPages(qq, 1000, { tiebreaker: "id" });
+      const rows = await fetchAllPages(qq, 1000, { tiebreaker: "id" });
+      const costs = seeCost
+        ? await fetchItemCosts(rows.map((r) => r.id))
+        : new Map<string, number>();
+      return mergeCosts(rows, costs);
     },
   });
   // In-stock counts per product for the "low stock only" filter. A product
@@ -291,8 +295,14 @@ function Inventory() {
       (brandFilter === "any" || i.products?.brand === brandFilter) &&
       (minP === null || !Number.isFinite(minP) || Number(i.products?.sale_price ?? 0) >= minP) &&
       (maxP === null || !Number.isFinite(maxP) || Number(i.products?.sale_price ?? 0) <= maxP) &&
-      (!isHq || minC === null || !Number.isFinite(minC) || Number(i.purchase_price ?? 0) >= minC) &&
-      (!isHq || maxC === null || !Number.isFinite(maxC) || Number(i.purchase_price ?? 0) <= maxC) &&
+      (!seeCost ||
+        minC === null ||
+        !Number.isFinite(minC) ||
+        Number(i.purchase_price ?? 0) >= minC) &&
+      (!seeCost ||
+        maxC === null ||
+        !Number.isFinite(maxC) ||
+        Number(i.purchase_price ?? 0) <= maxC) &&
       (!lowStockOnly || isLowStock(i.product_id)),
   );
   const filtersActive = [
@@ -351,7 +361,7 @@ function Inventory() {
         Brand: i.products?.brand ?? "",
         Branch: bname(i.branch_id),
         Status: i.status,
-        Cost: isHq ? Number(i.purchase_price ?? 0) : "",
+        Cost: seeCost ? Number(i.purchase_price ?? 0) : "",
         Price: Number(i.products?.sale_price ?? 0),
       })),
       `inventory-${branch || "all"}-${status}.csv`,
@@ -361,6 +371,12 @@ function Inventory() {
   const canManageStock = (itemBranch: string) =>
     !!me && (me.canWriteHq || (me.roles.includes("branch_manager") && me.branch_id === itemBranch));
   const canManageAny = !!me && (me.canWriteHq || me.roles.includes("branch_manager"));
+  // Write off / Add back / Delete item call adjust_inventory /
+  // delete_inventory_item, which migration 0087 restricts to Super Admin
+  // only — showing them to dealer_admin or branch managers only produced
+  // a server refusal. Mark damaged / Restore keep canManageStock, which
+  // mirrors the server's can_approve_branch gate for those two RPCs.
+  const isSuperAdmin = !!me?.roles.includes("super_admin");
 
   const busyRef = useRef(new Set<string>());
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
@@ -534,7 +550,7 @@ function Inventory() {
           onChange={(e) => setMaxPrice(e.target.value)}
         />
       </div>
-      {isHq && (
+      {seeCost && (
         <>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Min cost ৳</Label>
@@ -631,7 +647,7 @@ function Inventory() {
                 ))}
               </SelectContent>
             </Select>
-            {status === "damaged" && filtered.length > 0 && canManageAny && (
+            {status === "damaged" && filtered.length > 0 && isSuperAdmin && (
               <Button
                 size="sm"
                 variant="outline"
@@ -702,7 +718,7 @@ function Inventory() {
                   <TableHead>{t("Product")}</TableHead>
                   <TableHead>{t("Branch")}</TableHead>
                   <TableHead>{t("Status")}</TableHead>
-                  {me?.isHq && <TableHead className="text-right">Cost</TableHead>}
+                  {seeCost && <TableHead className="text-right">Cost</TableHead>}
                   <TableHead className="text-right">{t("Price")}</TableHead>
                   {canManageAny && <TableHead />}
                 </TableRow>
@@ -740,7 +756,7 @@ function Inventory() {
                         {i.status.replace("_", " ")}
                       </Badge>
                     </TableCell>
-                    {me?.isHq && (
+                    {seeCost && (
                       <TableCell className="text-right tabular">{taka(i.purchase_price)}</TableCell>
                     )}
                     <TableCell className="text-right tabular">
@@ -759,14 +775,16 @@ function Inventory() {
                               >
                                 Mark damaged
                               </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={busyKeys.has(`adjust:${i.id}`)}
-                                onClick={() => void adjustStock(i.id, "remove")}
-                              >
-                                Write off
-                              </Button>
+                              {isSuperAdmin && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busyKeys.has(`adjust:${i.id}`)}
+                                  onClick={() => void adjustStock(i.id, "remove")}
+                                >
+                                  Write off
+                                </Button>
+                              )}
                             </>
                           )}
                           {i.status === "damaged" && (
@@ -779,7 +797,7 @@ function Inventory() {
                               Restore
                             </Button>
                           )}
-                          {i.status === "returned" && (
+                          {i.status === "returned" && isSuperAdmin && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -789,7 +807,7 @@ function Inventory() {
                               Add back to stock
                             </Button>
                           )}
-                          {(i.status === "in_stock" || i.status === "damaged") && (
+                          {(i.status === "in_stock" || i.status === "damaged") && isSuperAdmin && (
                             <Button
                               size="sm"
                               variant="ghost"
@@ -878,6 +896,14 @@ function ProductsTab({
   const qc = useQueryClient();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const shownProducts = products.filter((p) => brandFilter === "any" || p.brand === brandFilter);
+  // Dealer price comes from the product_costs RPC (0091), only for
+  // can_see_cost roles; useProducts no longer carries purchase_price.
+  const seeCost = canSeeCost(me?.roles);
+  const { data: productCosts } = useProductCosts(
+    shownProducts.map((p) => p.id),
+    seeCost,
+  );
+  const costOf = (id: string) => productCosts?.get(id);
   function exportProductsCsv() {
     downloadCsv(
       shownProducts.map((p) => ({
@@ -886,7 +912,7 @@ function ProductsTab({
         Variant: p.variant ?? "",
         Type: p.kind,
         Branch: branches.find((b) => b.id === p.branch_id)?.name ?? "",
-        Cost: Number(p.purchase_price),
+        Cost: seeCost ? Number(costOf(p.id) ?? 0) : "",
         MRP: Number(p.sale_price),
         Warranty: p.warranty_months,
         "Reorder at": p.min_stock ?? 0,
@@ -1012,6 +1038,7 @@ function ProductsTab({
       });
       setVariantOther(false);
       qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["product-costs"] });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1067,6 +1094,7 @@ function ProductsTab({
     toast.success("Product updated");
     setEditing(null);
     qc.invalidateQueries({ queryKey: ["products"] });
+    qc.invalidateQueries({ queryKey: ["product-costs"] });
     qc.invalidateQueries({ queryKey: ["inventory"] });
   }
   async function deleteProduct(product: (typeof products)[number]) {
@@ -1091,10 +1119,10 @@ function ProductsTab({
     // so every money list goes stale — not just products/inventory.
     void invalidateMoneyQueries(qc);
   }
-  // The actions column shows whenever any listed product can be deleted
-  // by this user (HQ can delete any product; a branch manager only their
-  // own branch's; auditors never).
-  const canDeleteAny = products.some((p) => canDeleteBranchRecord(me, p.branch_id));
+  // delete_product is Super Admin only (migration 0087), so the Delete
+  // button and its column follow that gate, not canDeleteBranchRecord.
+  const isSuperAdmin = !!me?.roles.includes("super_admin");
+  const canDeleteAny = isSuperAdmin && products.length > 0;
   return (
     <div className="space-y-3">
       {canRequestStaffProductCreation && staffProductCreationEnabled === false && (
@@ -1291,7 +1319,7 @@ function ProductsTab({
               <TableHead>Model</TableHead>
               <TableHead>Type</TableHead>
               {canManage && <TableHead>Branch</TableHead>}
-              <TableHead className="text-right">Cost</TableHead>
+              {seeCost && <TableHead className="text-right">Cost</TableHead>}
               <TableHead className="text-right">MRP</TableHead>
               <TableHead className="text-right">{t("Warranty")}</TableHead>
               <TableHead className="text-right">Reorder at</TableHead>
@@ -1332,13 +1360,15 @@ function ProductsTab({
                         (p.branch_id ? "Unknown branch" : "Unassigned")}
                     </TableCell>
                   )}
-                  <TableCell className="text-right tabular">{taka(p.purchase_price)}</TableCell>
+                  {seeCost && (
+                    <TableCell className="text-right tabular">{taka(costOf(p.id))}</TableCell>
+                  )}
                   <TableCell className="text-right tabular">{taka(p.sale_price)}</TableCell>
                   <TableCell className="text-right tabular">
                     {p.warranty_months > 0 ? `${p.warranty_months} ${t("months")}` : t("Not set")}
                   </TableCell>
                   <TableCell className="text-right tabular">{p.min_stock || "—"}</TableCell>
-                  {(canManage || canDeleteBranchRecord(me, p.branch_id)) && (
+                  {(canManage || isSuperAdmin) && (
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2">
                         {canManage && (
@@ -1352,7 +1382,7 @@ function ProductsTab({
                                 model: p.model,
                                 variant: p.variant ?? "",
                                 kind: p.kind,
-                                purchase_price: String(p.purchase_price),
+                                purchase_price: String(costOf(p.id) ?? ""),
                                 sale_price: String(p.sale_price),
                                 min_stock: String(p.min_stock ?? 0),
                                 warranty_months: String(p.warranty_months ?? 0),
@@ -1362,7 +1392,7 @@ function ProductsTab({
                             Edit
                           </Button>
                         )}
-                        {canDeleteBranchRecord(me, p.branch_id) && (
+                        {isSuperAdmin && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1380,7 +1410,7 @@ function ProductsTab({
                   <TableRow className="bg-muted/40">
                     <TableCell />
                     <TableCell
-                      colSpan={7 + (canManage ? 1 : 0) + (canDeleteAny ? 1 : 0)}
+                      colSpan={6 + (seeCost ? 1 : 0) + (canManage ? 1 : 0) + (canDeleteAny ? 1 : 0)}
                       className="py-3"
                     >
                       <ProductImeis productId={p.id} branchId={branchId} />
@@ -1392,7 +1422,7 @@ function ProductsTab({
             {shownProducts.length === 0 && (
               <TableRow>
                 <TableCell
-                  colSpan={8 + (canManage ? 1 : 0) + (canDeleteAny ? 1 : 0)}
+                  colSpan={7 + (seeCost ? 1 : 0) + (canManage ? 1 : 0) + (canDeleteAny ? 1 : 0)}
                   className="py-8 text-center text-muted-foreground"
                 >
                   {products.length

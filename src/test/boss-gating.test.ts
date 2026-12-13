@@ -12,14 +12,21 @@ const user = (roles: string[], canWriteHq: boolean) => ({
 });
 
 describe("boss dashboard role gate", () => {
-  it("BOSS_ROLES is exactly the five boss roles", () => {
+  it("BOSS_ROLES is exactly the six boss roles", () => {
     expect([...BOSS_ROLES].sort()).toEqual(
-      ["accountant", "auditor", "dealer_admin", "owner", "super_admin"].sort(),
+      ["accountant", "auditor", "dealer_admin", "dealer_manager", "owner", "super_admin"].sort(),
     );
   });
 
-  it("allows exactly super_admin, dealer_admin, auditor, accountant, owner", () => {
-    for (const role of ["super_admin", "dealer_admin", "auditor", "accountant", "owner"]) {
+  it("allows exactly super_admin, dealer_admin, dealer_manager, auditor, accountant, owner", () => {
+    for (const role of [
+      "super_admin",
+      "dealer_admin",
+      "dealer_manager",
+      "auditor",
+      "accountant",
+      "owner",
+    ]) {
       expect(canAccessBoss([role])).toBe(true);
     }
   });
@@ -27,14 +34,16 @@ describe("boss dashboard role gate", () => {
   it("denies branch_manager, sales, no role and unknown roles", () => {
     expect(canAccessBoss(["branch_manager"])).toBe(false);
     expect(canAccessBoss(["sales"])).toBe(false);
+    expect(canAccessBoss(["sr"])).toBe(false);
     expect(canAccessBoss([])).toBe(false);
     expect(canAccessBoss(["dealer_house_admin"])).toBe(false);
   });
 
-  it("canAccessMenu('boss') allows the five roles and no others", () => {
+  it("canAccessMenu('boss') allows the six roles and no others", () => {
     // HQ writers get it through canWriteHq; auditor/accountant/owner through the role list.
     expect(canAccessMenu("boss", user(["super_admin"], true))).toBe(true);
     expect(canAccessMenu("boss", user(["dealer_admin"], true))).toBe(true);
+    expect(canAccessMenu("boss", user(["dealer_manager"], false))).toBe(true);
     expect(canAccessMenu("boss", user(["auditor"], false))).toBe(true);
     expect(canAccessMenu("boss", user(["accountant"], false))).toBe(true);
     expect(canAccessMenu("boss", user(["owner"], false))).toBe(true);

@@ -27,6 +27,11 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: async (name: string, args: unknown) => {
       state.rpcCalls.push({ name, args });
+      // 0091: the swap candidate's cost comes from inventory_item_costs,
+      // not the inventory_items select.
+      if (name === "inventory_item_costs") {
+        return { data: [{ id: "item-new", purchase_price: 15000 }], error: null };
+      }
       return { data: null, error: state.rpcError };
     },
     from: () => ({ select: () => chain }),
@@ -176,7 +181,6 @@ describe("replacement-phone lookup by IMEI", () => {
         imei: "999999999999999",
         branch_id: "b1",
         status: "in_stock",
-        purchase_price: 15000,
         product_id: "p1",
         products: { brand: "Tecno", model: "Spark 20", variant: null, sale_price: 18000 },
       },

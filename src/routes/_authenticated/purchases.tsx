@@ -17,6 +17,7 @@ import {
   useSettings,
 } from "@/lib/erp";
 import { findBlockingImeiRow, matchesImei } from "@/lib/imei";
+import { canSeeCost, useProductCosts } from "@/lib/cost";
 import { parsePurchaseImeiRows, validatePurchaseImeiRows } from "@/lib/purchase-imei";
 import { isPaidDeleteRefusal, paidAmountFromRefusal } from "@/lib/force-delete";
 import { useT } from "@/lib/i18n";
@@ -224,6 +225,14 @@ function Receive({ branch }: { branch: string }) {
   const problems = validatePurchaseImeiRows(lines);
   const total = lines.reduce((s, l) => s + l.cost, 0);
   const sel = products.find((p) => p.id === product);
+  // Dealer price from the product_costs RPC (0091), can_see_cost only.
+  // Direct receipt is HQ-only (canReceive), so this normally resolves;
+  // for anyone else the prefill and the price line simply do not appear.
+  const seeCost = canSeeCost(me?.roles);
+  const { data: productCosts } = useProductCosts(
+    products.map((p) => p.id),
+    seeCost,
+  );
 
   async function save() {
     if (!canReceive) {
@@ -358,8 +367,8 @@ function Receive({ branch }: { branch: string }) {
           value={product}
           onChange={(e) => {
             setProduct(e.target.value);
-            const p = products.find((x) => x.id === e.target.value);
-            if (p) setCost(String(p.purchase_price));
+            const dealerPrice = productCosts?.get(e.target.value);
+            if (dealerPrice !== undefined) setCost(String(dealerPrice));
           }}
         >
           <option value="">Choose…</option>
@@ -371,7 +380,10 @@ function Receive({ branch }: { branch: string }) {
         </select>
         {sel && (
           <p className="text-xs text-muted-foreground">
-            Dealer/purchase price {taka(sel.purchase_price)} · Retail price {taka(sel.sale_price)}
+            {seeCost && productCosts?.get(sel.id) !== undefined
+              ? `Dealer/purchase price ${taka(productCosts.get(sel.id))} · `
+              : ""}
+            Retail price {taka(sel.sale_price)}
           </p>
         )}
         <div className="grid grid-cols-2 gap-2">

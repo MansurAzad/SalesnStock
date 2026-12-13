@@ -14,17 +14,18 @@ export const HQ_WRITE = ["super_admin", "dealer_admin"];
 
 /**
  * Boss dashboard roles (verified against the app_role enum in
- * drizzle/migrations/0000_migration.sql, extended by 0059 with 'owner':
- * 'super_admin','dealer_admin','branch_manager','sales','accountant',
- * 'auditor','owner'). There is no 'dealer_house_admin' role — the Dealer
- * House Admin is 'dealer_admin' (see roleLabel below). Exactly these five
- * roles may see the boss dashboard; branch_manager and sales never do.
- * The owner is read-only by construction (see canAccessMenu below and
- * migration 0060: the owner is in no write-side role list).
+ * drizzle/migrations/0000_migration.sql, extended by 0059 with 'owner'
+ * and by the Dealer House 360° Phase 1 migration with 'sr' and
+ * 'dealer_manager'). There is no 'dealer_house_admin' role — the Dealer
+ * House Admin is 'dealer_admin' (see roleLabel below). Exactly these six
+ * roles may see the boss dashboard; branch_manager, sales and sr never
+ * do. The owner is read-only by construction (see canAccessMenu below
+ * and migration 0060: the owner is in no write-side role list).
  */
 export const BOSS_ROLES = [
   "super_admin",
   "dealer_admin",
+  "dealer_manager",
   "auditor",
   "accountant",
   "owner",
@@ -73,6 +74,7 @@ export const MENU_ACCESS_OPTIONS = [
   { key: "transfers", label: "Transfers" },
   { key: "sales", label: "Sales" },
   { key: "customers", label: "Customers" },
+  { key: "retailers", label: "Retailers" },
   { key: "installments", label: "Installments" },
   { key: "accounts", label: "Accounts" },
   { key: "expenses", label: "Expenses" },
@@ -119,6 +121,7 @@ export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
     "purchases",
     "sales",
     "customers",
+    "retailers",
     "installments",
     "accounts",
     "expenses",
@@ -135,6 +138,7 @@ export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
     "transfers",
     "sales",
     "customers",
+    "retailers",
     "installments",
     "accounts",
     "expenses",
@@ -144,6 +148,31 @@ export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
     "insights",
     "sync",
   ],
+  // Dealer Manager: broad dealer-house access including retailers and
+  // the boss dashboard (BOSS_ROLES) — but no admin-only menus (branches,
+  // users, audit, settings stay HQ-only via ADMIN_ONLY_MENUS below).
+  dealer_manager: [
+    "dashboard",
+    "pos",
+    "inventory",
+    "purchases",
+    "transfers",
+    "sales",
+    "customers",
+    "retailers",
+    "installments",
+    "accounts",
+    "expenses",
+    "finance",
+    "employees",
+    "labels",
+    "reports",
+    "insights",
+    "sync",
+  ],
+  // An SR sees only their own retailers (RLS scopes the rows to their
+  // assignments) — nothing else.
+  sr: ["retailers"],
   // The owner sees the boss dashboard and nothing else — no clutter.
   // (The nightly settings page is reached from the boss dashboard, not
   // from a menu entry; see canAccessMenu below.)
@@ -156,7 +185,7 @@ export function canAccessMenu(
   menu: MenuKey,
   user: Pick<Me, "roles" | "canWriteHq" | "menuGrants">,
 ) {
-  // The boss dashboard is role-gated to exactly the five boss roles —
+  // The boss dashboard is role-gated to exactly the six boss roles —
   // it is not an HQ-only menu (auditor and accountant are not HQ
   // writers) and it is never granted through extra_menus.
   if (menu === "boss") return canAccessBoss(user.roles);
@@ -386,17 +415,46 @@ export function useBranches() {
   });
 }
 
+/**
+ * A product row as the client may read it. purchase_price is NOT selected
+ * (migration 0091 revokes column SELECT on it; `select *` would error) —
+ * it is present in the shape only so existing code keeps compiling, always
+ * undefined here. Components that may show dealer price merge it in via
+ * useProductCosts / fetchProductCosts from src/lib/cost.ts, gated on
+ * canSeeCost(roles).
+ */
+export type Product = {
+  id: string;
+  brand: string;
+  model: string;
+  variant: string | null;
+  kind: string;
+  branch_id: string | null;
+  sale_price: number;
+  min_stock: number;
+  warranty_months: number;
+  created_at: string;
+  purchase_price?: number | undefined;
+};
+
 export function useProducts() {
   return useQuery({
     queryKey: ["products"],
-    queryFn: async () => {
-      return fetchAllPages(
-        supabase.from("products").select("*").order("brand").order("model"),
+    queryFn: async (): Promise<Product[]> => {
+      const rows = await fetchAllPages(
+        supabase
+          .from("products")
+          .select(
+            "id,brand,model,variant,kind,branch_id,sale_price,min_stock,warranty_months,created_at",
+          )
+          .order("brand")
+          .order("model"),
         1000,
         {
           tiebreaker: "id",
         },
       );
+      return rows.map((row) => ({ ...row, purchase_price: undefined }));
     },
   });
 }
@@ -413,6 +471,8 @@ export const roleLabel: Record<string, string> = {
   accountant: "Accountant",
   auditor: "Auditor",
   owner: "Owner",
+  sr: "SR (Sales Representative)",
+  dealer_manager: "Dealer Manager",
 };
 
 export function useSettings() {

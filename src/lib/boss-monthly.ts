@@ -7,12 +7,14 @@ import {
   aggregatePurchases,
   aggregateStockMovement,
   computeDailyProfit,
+  mergeSaleItemCosts,
   PROFIT_EXCLUDED_EXPENSE_CATEGORIES,
   type DailyProfit,
   type DailySaleRow,
   type StockReconRow,
 } from "@/lib/boss-daily";
 import { partnerReceivable } from "@/lib/customer-outstanding";
+import { fetchProductCosts } from "@/lib/cost";
 
 /**
  * Boss dashboard — monthly deck data (Worker 2).
@@ -782,7 +784,7 @@ export async function fetchPeriodBranchData(
         supabase
           .from("sales")
           .select(
-            "id,total,paid,status,sale_type,created_at,sale_items(price, inventory_items(purchase_price, products(brand,model,variant)))",
+            "id,total,paid,status,sale_type,created_at,sale_items(price, inventory_items(id, products(brand,model,variant)))",
           )
           .eq("branch_id", branchId)
           .gte("created_at", range.startIso)
@@ -830,7 +832,9 @@ export async function fetchPeriodBranchData(
   if (openingRows.error) throw openingRows.error;
   if (reconRows.error) throw reconRows.error;
 
-  const sales = salesRows as unknown as MonthSaleRow[];
+  // COGS costs merged from the inventory_item_costs RPC (0091); boss
+  // roles are all can_see_cost.
+  const sales = await mergeSaleItemCosts(salesRows as unknown as MonthSaleRow[]);
   const saleIds = sales.map((s) => s.id);
 
   // Finance cases for the month's sales (partner split) + all cases up to
@@ -887,21 +891,17 @@ export async function fetchPeriodBranchData(
         ];
         return productIds.length > 0
           ? fetchAllPages(
-              supabase
-                .from("products")
-                .select("id,brand,model,variant,purchase_price")
-                .in("id", productIds),
+              supabase.from("products").select("id,brand,model,variant").in("id", productIds),
             )
           : Promise.resolve([] as unknown[]);
       })(),
     ]);
 
   const recon = (reconRows.data ?? []) as unknown as StockReconRow[];
-  const productCosts = new Map<string, number>(
-    (reconProducts as { id: string; purchase_price: number | string }[]).map((p) => [
-      p.id,
-      Number(p.purchase_price),
-    ]),
+  // Current product costs from the product_costs RPC (0091) — the
+  // products.purchase_price column itself is no longer selectable.
+  const productCosts = await fetchProductCosts(
+    (reconProducts as { id: string }[]).map((p) => p.id),
   );
   const productLabels = new Map<string, string>(
     (reconProducts as { id: string; brand: string; model: string; variant: string | null }[]).map(

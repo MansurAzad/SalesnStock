@@ -5,7 +5,7 @@ import { backupFileName } from "@/lib/admin-backup";
 /**
  * Complete backup download — Super Admin only.
  * POST /api/admin-backup/export { label? } -> streamed .zip (v2:
- * all 51 tables as NDJSON + every storage object + sha256 manifest).
+ * all 55 tables as NDJSON + every storage object + sha256 manifest).
  * Streamed so large call recordings never sit in server memory;
  * the DB snapshot staging is dropped when the stream ends/aborts.
  */

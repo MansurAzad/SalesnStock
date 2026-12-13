@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { isDealerHouseManager } from "@/lib/erp";
+import { fetchItemCosts } from "@/lib/cost";
 
 /**
  * IMEI detail tracking — data assembly for src/routes/_authenticated/imei.$imei.tsx.
@@ -36,7 +37,9 @@ export interface ImeiItem {
   imei2: string | null;
   status: string;
   branch_id: string;
-  purchase_price: number;
+  /** Merged from the inventory_item_costs RPC (0091) for can_see_cost
+   * roles only; undefined for branch staff — never selected directly. */
+  purchase_price?: number | undefined;
   supplier: string | null;
   created_at: string;
   /**
@@ -53,7 +56,8 @@ export interface ImeiItem {
 
 export interface ImeiPurchase {
   id: string;
-  cost: number;
+  /** Purchase-line cost; fetched only for can_see_cost roles (0091). */
+  cost?: number | undefined;
   returned: boolean;
   purchases: {
     id: string;
@@ -296,7 +300,9 @@ export function assembleImeiDetail(raw: ImeiDetailRaw, ctx: ImeiDetailContext): 
       detail: [
         p.suppliers?.name ? `Supplier: ${p.suppliers.name}` : null,
         p.supplier_invoice ? `Supplier invoice: ${p.supplier_invoice}` : null,
-        `Cost: ৳${Number(purchase.cost).toLocaleString("en-IN")}`,
+        purchase.cost !== undefined
+          ? `Cost: ৳${Number(purchase.cost).toLocaleString("en-IN")}`
+          : null,
       ]
         .filter(Boolean)
         .join(" · "),
@@ -451,24 +457,42 @@ export function assembleImeiDetail(raw: ImeiDetailRaw, ctx: ImeiDetailContext): 
  * The IMEI is digit-sanitised first so the PostgREST .or() filter cannot be
  * broken by user input from the URL.
  */
-export async function fetchImeiDetail(imei: string): Promise<ImeiDetailRaw | null> {
+export async function fetchImeiDetail(
+  imei: string,
+  opts?: { seeCost?: boolean },
+): Promise<ImeiDetailRaw | null> {
   const q = imei.trim().replace(/[^0-9]/g, "");
   if (!q) return null;
+  const seeCost = opts?.seeCost === true;
 
+  // Explicit columns: `select *` would include purchase_price, whose
+  // column SELECT is revoked (0091) and would error for everyone. Cost
+  // is merged below from the inventory_item_costs RPC, and only
+  // requested for can_see_cost roles.
   const { data: items, error: itemError } = await supabase
     .from("inventory_items")
-    .select("*, products(brand,model,variant,sale_price,warranty_months)")
+    .select(
+      "id,imei,imei2,status,branch_id,supplier,created_at,products(brand,model,variant,sale_price,warranty_months)",
+    )
     .or(`imei.eq.${q},imei2.eq.${q}`)
     .limit(1);
   if (itemError) throw itemError;
   const itemRow = items?.[0];
   if (!itemRow) return null;
   const item = itemRow as unknown as ImeiItem;
+  if (seeCost) {
+    const costs = await fetchItemCosts([item.id]);
+    item.purchase_price = costs.get(item.id);
+  }
 
   const [purchaseRes, saleRes, transferRes, warrantyRes, caseRes] = await Promise.all([
     supabase
       .from("purchase_items")
-      .select("*, purchases(*, suppliers(name))")
+      .select(
+        (seeCost
+          ? "id,cost,returned,purchases(id,created_at,supplier_invoice,seq_no,suppliers(name))"
+          : "id,returned,purchases(id,created_at,supplier_invoice,seq_no,suppliers(name))") as "id,cost,returned,purchases(id,created_at,supplier_invoice,seq_no,suppliers(name))",
+      )
       .eq("item_id", item.id),
     supabase.from("sale_items").select("*, sales(*, customers(name,phone))").eq("item_id", item.id),
     supabase.from("transfer_items").select("*, stock_transfers(*)").eq("item_id", item.id),

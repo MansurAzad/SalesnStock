@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, Download, Printer } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
-import { productLabel, taka, useBranches, useProducts, useSettings } from "@/lib/erp";
+import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
+import { canSeeCost, fetchItemCosts } from "@/lib/cost";
 import { downloadCsv } from "@/lib/csv";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
@@ -184,12 +185,17 @@ function Reports() {
   const { data: branches = [] } = useBranches();
   const { data: settings } = useSettings();
   const { data: products = [] } = useProducts();
+  const { data: me } = useMe();
+  // Cost/profit columns, summaries and CSV fields exist only for the
+  // server's can_see_cost roles (0091); branch staff get the same report
+  // without them — the values are never fetched for them.
+  const seeCost = canSeeCost(me?.roles);
   const brandOptions = useMemo(
     () => [...new Set(products.map((p) => p.brand))].sort((a, b) => a.localeCompare(b)),
     [products],
   );
   const bname = (id: string | null) => branches.find((b) => b.id === id)?.name ?? "";
-  const f = { branch, from, to, brand };
+  const f = { branch, from, to, brand, seeCost };
   // L-12 + C-M3: reversed, invalid and future ranges never run.
   const periodError = reportRangeError(from, to, todayStr);
 
@@ -354,6 +360,8 @@ type P = {
   from: string;
   to: string;
   brand: string;
+  /** can_see_cost (0091): cost/profit shown only when true. */
+  seeCost: boolean;
   bname: (id: string | null) => string;
 };
 
@@ -461,23 +469,43 @@ function DataTable({ rows, name, money = [] }: { rows: Row[]; name: string; mone
   );
 }
 
-function SalesReport({ branch, from, to, brand, bname }: P) {
+function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
   const { t } = useT();
   const [imeiFilter, setImeiFilter] = useState("");
   const { data = [] } = useQuery({
-    queryKey: ["rep-sales", branch, from, to],
+    queryKey: ["rep-sales", branch, from, to, seeCost ? "cost" : "nocost"],
     enabled: !!branch,
     queryFn: async () => {
+      // No purchase_price in the embed (0091 revokes the column); item
+      // costs are merged from the inventory_item_costs RPC, and only
+      // requested for can_see_cost roles.
       let q = supabase
         .from("sales")
         .select(
-          "*, customers(name,phone), sale_items(price, inventory_items(imei, imei2, purchase_price, products(brand,model,variant,sale_price)))",
+          "*, customers(name,phone), sale_items(price, inventory_items(id, imei, imei2, products(brand,model,variant,sale_price)))",
         )
         .gte("created_at", fromTs(from))
         .lte("created_at", toTs(to))
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      const sales = await fetchAllPages(q);
+      const costs = seeCost
+        ? await fetchItemCosts(
+            sales.flatMap((sale) => sale.sale_items.map((i) => i.inventory_items?.id)),
+          )
+        : new Map<string, number>();
+      return sales.map((sale) => ({
+        ...sale,
+        sale_items: sale.sale_items.map((i) => ({
+          ...i,
+          inventory_items: i.inventory_items
+            ? {
+                ...i.inventory_items,
+                purchase_price: i.inventory_items.id ? costs.get(i.inventory_items.id) : undefined,
+              }
+            : i.inventory_items,
+        })),
+      }));
     },
   });
   const matchingSales = data.filter(
@@ -549,10 +577,14 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
         Discount: Math.max(list - price, 0),
         "Invoice discount share": discountShare,
         "Sale price": price,
-        Cost: Number(i.inventory_items?.purchase_price ?? 0),
-        // Net of the allocated invoice discount — item profits now
-        // sum to the invoice gross profit.
-        Profit: price - discountShare - Number(i.inventory_items?.purchase_price ?? 0),
+        ...(seeCost
+          ? {
+              Cost: Number(i.inventory_items?.purchase_price ?? 0),
+              // Net of the allocated invoice discount — item profits now
+              // sum to the invoice gross profit.
+              Profit: price - discountShare - Number(i.inventory_items?.purchase_price ?? 0),
+            }
+          : {}),
         // L-14a: a partner-financed sale is not a kisti sale — the balance
         // is the partner's, not the customer's — so it gets its own type.
         Type: saleKind(s, partnerSaleIds),
@@ -593,7 +625,7 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
           ["Invoices", activeSales.length],
           ["Units sold", rows.length],
           [t("Net sales (incl. partner receivables)"), taka(total)],
-          ["Gross profit", taka(profit)],
+          ...(seeCost ? [["Gross profit", taka(profit)] as [string, string]] : []),
           [t("Cash / down payments collected"), taka(paid)],
           [t("Partner receivables"), taka(partnerReceivableFromCases(activeSales, partnerCases))],
           ["Discounts", taka(activeSales.reduce((a, s) => a + Number(s.discount), 0))],
@@ -621,19 +653,28 @@ function SalesReport({ branch, from, to, brand, bname }: P) {
   );
 }
 
-function InventoryReport({ branch, from, to, brand, bname }: P) {
+function InventoryReport({ branch, from, to, brand, seeCost, bname }: P) {
   const { data = [] } = useQuery({
-    queryKey: ["rep-inv", branch, from, to],
+    queryKey: ["rep-inv", branch, from, to, seeCost ? "cost" : "nocost"],
     enabled: !!branch,
     queryFn: async () => {
+      // Explicit columns — `select *` would include purchase_price,
+      // whose column SELECT is revoked (0091) and would error. Cost is
+      // merged from the inventory_item_costs RPC for can_see_cost roles.
       let q = supabase
         .from("inventory_items")
-        .select("*, products(brand,model,variant,sale_price)")
+        .select(
+          "id,imei,imei2,branch_id,product_id,status,supplier,created_at,products(brand,model,variant,sale_price)",
+        )
         .gte("created_at", fromTs(from))
         .lte("created_at", toTs(to))
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      const rows = await fetchAllPages(q);
+      const costs = seeCost
+        ? await fetchItemCosts(rows.map((r) => r.id))
+        : new Map<string, number>();
+      return rows.map((r) => ({ ...r, purchase_price: costs.get(r.id) }));
     },
   });
   // What is on the shelf right now is a different question from "what came in
@@ -670,15 +711,19 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
   // M-15: damaged and in-transit phones are owned stock too, but no stock
   // value counts them — they are listed separately, right now (no dates).
   const { data: nonSellable = [] } = useQuery({
-    queryKey: ["rep-stock-nonsellable", branch],
+    queryKey: ["rep-stock-nonsellable", branch, seeCost ? "cost" : "nocost"],
     enabled: !!branch,
     queryFn: async () => {
       let q = supabase
         .from("inventory_items")
-        .select("status, purchase_price, products(brand)")
+        .select("id,status,products(brand)")
         .in("status", ["damaged", "in_transit"]);
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      const rows = await fetchAllPages(q);
+      const costs = seeCost
+        ? await fetchItemCosts(rows.map((r) => r.id))
+        : new Map<string, number>();
+      return rows.map((r) => ({ ...r, purchase_price: costs.get(r.id) }));
     },
   });
   // Model-wise summary
@@ -692,8 +737,8 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
   );
   const damagedNow = nonSellableScoped.filter((i) => i.status === "damaged");
   const inTransitNow = nonSellableScoped.filter((i) => i.status === "in_transit");
-  const damagedValueNow = damagedNow.reduce((a, i) => a + Number(i.purchase_price), 0);
-  const inTransitValueNow = inTransitNow.reduce((a, i) => a + Number(i.purchase_price), 0);
+  const damagedValueNow = damagedNow.reduce((a, i) => a + Number(i.purchase_price ?? 0), 0);
+  const inTransitValueNow = inTransitNow.reduce((a, i) => a + Number(i.purchase_price ?? 0), 0);
   const map = new Map<string, Row>();
   for (const i of items) {
     const key = `${i.branch_id}|${i.product_id}`;
@@ -705,22 +750,30 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
       "Sold since receipt": 0,
       Damaged: 0,
       Other: 0,
-      "Still-in-stock value (cost)": 0,
-      "Damaged value (cost)": 0,
-      "In-transit value (cost)": 0,
+      ...(seeCost
+        ? {
+            "Still-in-stock value (cost)": 0,
+            "Damaged value (cost)": 0,
+            "In-transit value (cost)": 0,
+          }
+        : {}),
     };
     if (i.status === "in_stock") {
       r["In stock"] = Number(r["In stock"]) + 1;
-      r["Still-in-stock value (cost)"] =
-        Number(r["Still-in-stock value (cost)"]) + Number(i.purchase_price);
+      if (seeCost)
+        r["Still-in-stock value (cost)"] =
+          Number(r["Still-in-stock value (cost)"]) + Number(i.purchase_price ?? 0);
     } else if (i.status === "in_transit") {
       r["In transit"] = Number(r["In transit"]) + 1;
-      r["In-transit value (cost)"] =
-        Number(r["In-transit value (cost)"]) + Number(i.purchase_price);
+      if (seeCost)
+        r["In-transit value (cost)"] =
+          Number(r["In-transit value (cost)"]) + Number(i.purchase_price ?? 0);
     } else if (i.status === "sold") r["Sold since receipt"] = Number(r["Sold since receipt"]) + 1;
     else if (i.status === "damaged") {
       r["Damaged"] = Number(r["Damaged"]) + 1;
-      r["Damaged value (cost)"] = Number(r["Damaged value (cost)"]) + Number(i.purchase_price);
+      if (seeCost)
+        r["Damaged value (cost)"] =
+          Number(r["Damaged value (cost)"]) + Number(i.purchase_price ?? 0);
     } else r["Other"] = Number(r["Other"]) + 1;
     map.set(key, r);
   }
@@ -733,7 +786,7 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
     IMEI2: i.imei2 ?? "",
     Status: i.status,
     Supplier: i.supplier ?? "",
-    Cost: Number(i.purchase_price),
+    ...(seeCost ? { Cost: Number(i.purchase_price ?? 0) } : {}),
     MRP: Number(i.products?.sale_price ?? 0),
   }));
   const inStock = items.filter((i) => i.status === "in_stock");
@@ -741,10 +794,10 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
     Branch: bname(s.branch_id),
     Product: `${s.brand} ${s.model}${s.variant ? " " + s.variant : ""}`,
     "In stock": Number(s.qty),
-    "Cost value": Number(s.cost_value),
+    ...(seeCost ? { "Cost value": Number(s.cost_value) } : {}),
     "Retail value": Number(s.retail_value),
   }));
-  const onHandCost = onHandRows.reduce((a, r) => a + Number(r["Cost value"]), 0);
+  const onHandCost = onHandRows.reduce((a, r) => a + Number(r["Cost value"] ?? 0), 0);
   const onHandRetail = onHandRows.reduce((a, r) => a + Number(r["Retail value"]), 0);
   return (
     <>
@@ -778,12 +831,23 @@ function InventoryReport({ branch, from, to, brand, bname }: P) {
           items={[
             ["Models in stock", onHandRows.length],
             ["Units on hand", onHandRows.reduce((a, r) => a + Number(r["In stock"]), 0)],
-            ["Stock value (cost)", taka(onHandCost)],
+            ...(seeCost ? [["Stock value (cost)", taka(onHandCost)] as [string, string]] : []),
             ["Stock value (retail)", taka(onHandRetail)],
             // M-15: damaged and in-transit phones are owned stock, valued
-            // at cost — count × Σ purchase_price.
-            ["Damaged value (cost)", `${damagedNow.length} pcs — ${taka(damagedValueNow)}`],
-            ["In-transit value (cost)", `${inTransitNow.length} pcs — ${taka(inTransitValueNow)}`],
+            // at cost — count × Σ purchase_price. Branch staff see the
+            // counts only, never the cost values.
+            ...(seeCost
+              ? ([
+                  ["Damaged value (cost)", `${damagedNow.length} pcs — ${taka(damagedValueNow)}`],
+                  [
+                    "In-transit value (cost)",
+                    `${inTransitNow.length} pcs — ${taka(inTransitValueNow)}`,
+                  ],
+                ] as [string, string][])
+              : ([
+                  ["Damaged", `${damagedNow.length} pcs`],
+                  ["In transit", `${inTransitNow.length} pcs`],
+                ] as [string, string][])),
           ]}
         />
         <DataTable

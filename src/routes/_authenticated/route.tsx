@@ -46,6 +46,7 @@ import {
   Wrench,
   MessageSquare,
   MoonStar,
+  Handshake,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -89,6 +90,8 @@ const nav = [
   { key: "transfers", to: "/transfers", label: "Transfers", icon: ArrowLeftRight },
   { key: "sales", to: "/sales", label: "Sales", icon: Receipt },
   { key: "customers", to: "/customers", label: "Customers", icon: Users },
+  // Retailers: approvers/readers see all, an SR only their own (RLS).
+  { key: "retailers", to: "/retailers", label: "Retailers", icon: Handshake },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },
@@ -333,9 +336,15 @@ function Layout() {
             <Button
               variant="outline"
               className="mt-4"
-              onClick={() => navigate({ to: "/dashboard" })}
+              onClick={() =>
+                navigate({
+                  to: (me && canAccessMenu("dashboard", me)
+                    ? "/dashboard"
+                    : (visibleNav[0]?.to ?? "/dashboard")) as "/dashboard",
+                })
+              }
             >
-              {t("Go to dashboard")}
+              {me && canAccessMenu("dashboard", me) ? t("Go to dashboard") : t("Go to my page")}
             </Button>
           </div>
         ) : (
