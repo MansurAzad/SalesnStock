@@ -1,5 +1,5 @@
 /**
- * 1-to-1 audio calls — pure logic shared by the call UI, the server
+ * 1-to-1 audio + video calls — pure logic shared by the call UI, the server
  * routes and unit tests. No Supabase, no browser APIs here; the data
  * layer is src/lib/call-api.ts and the WebRTC engine is
  * src/lib/call-engine.ts.
@@ -13,12 +13,31 @@
 export type ChatCallStatus =
   "ringing" | "accepted" | "declined" | "ended" | "missed" | "cancelled" | "busy";
 
+/** Audio or video (migration 0098 chat_calls.kind; old rows = audio). */
+export type ChatCallKind = "audio" | "video";
+
+/** Anything unrecognised (pre-0098 row, junk) is an audio call. */
+export function normalizeCallKind(raw: unknown): ChatCallKind {
+  return raw === "video" ? "video" : "audio";
+}
+
+/** Plain Bangla name of a call kind, for screens and push. */
+export function callKindLabelBn(kind: ChatCallKind): string {
+  return kind === "video" ? "ভিডিও কল" : "অডিও কল";
+}
+
+/** Incoming-ring line: "ভিডিও কল আসছে…" / "অডিও কল আসছে…". */
+export function incomingCallLabelBn(kind: ChatCallKind): string {
+  return `${callKindLabelBn(kind)} আসছে…`;
+}
+
 export interface ChatCall {
   id: string;
   conversation_id: string;
   caller_id: string;
   callee_id: string;
   status: ChatCallStatus;
+  kind: ChatCallKind;
   started_at: string;
   answered_at: string | null;
   ended_at: string | null;
@@ -93,7 +112,8 @@ export function callScreenFor(
  * Staff read these on the call screen and in the chat call-log.
  */
 export function callResultLabel(
-  call: Pick<ChatCall, "caller_id" | "callee_id" | "status" | "answered_at" | "ended_at">,
+  call: Pick<ChatCall, "caller_id" | "callee_id" | "status" | "answered_at" | "ended_at"> &
+    Partial<Pick<ChatCall, "kind">>,
   myId: string,
 ): string {
   const iCalled = call.caller_id === myId;
@@ -103,7 +123,8 @@ export function callResultLabel(
       return seconds !== null ? `কল শেষ • ${formatCallDuration(seconds)}` : "কল শেষ";
     }
     case "missed":
-      return iCalled ? "কল ধরা হয়নি" : "মিসড কল";
+      if (iCalled) return "কল ধরা হয়নি";
+      return call.kind === "video" ? "মিসড ভিডিও কল" : "মিসড কল";
     case "declined":
       return iCalled ? "কল কেটে দেওয়া হয়েছে" : "কল বাতিল করেছেন";
     case "cancelled":
@@ -247,9 +268,25 @@ export interface IceServerConfig {
   credential?: string;
 }
 
-/** Free Google STUN — enough on most home/shop Wi-Fi and mobile data. */
+/**
+ * Free public STUN (Google + Cloudflare) — enough on most home/shop
+ * Wi-Fi and mobile data. Several servers so one unreachable STUN
+ * host does not sink candidate gathering. STUN alone cannot cross
+ * symmetric NAT / strict carrier NAT: that needs a TURN relay from
+ * server env (TURN_URLS/TURN_USERNAME/TURN_CREDENTIAL, see
+ * iceServersFromEnv) — credentials are never hardcoded here.
+ */
 export const DEFAULT_ICE_SERVERS: IceServerConfig[] = [
-  { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+  {
+    urls: [
+      "stun:stun.l.google.com:19302",
+      "stun:stun1.l.google.com:19302",
+      "stun:stun2.l.google.com:19302",
+      "stun:stun3.l.google.com:19302",
+      "stun:stun4.l.google.com:19302",
+      "stun:stun.cloudflare.com:3478",
+    ],
+  },
 ];
 
 /**

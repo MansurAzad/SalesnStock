@@ -853,6 +853,7 @@ const dict: Record<string, string> = {
   "unread messages": "অপঠিত মেসেজ",
   "Voice message": "ভয়েস মেসেজ",
   "Audio call": "অডিও কল",
+  "Video call": "ভিডিও কল",
   "Record voice message": "ভয়েস মেসেজ রেকর্ড করুন",
   "Stop recording": "রেকর্ড বন্ধ করুন",
   "Cancel recording": "রেকর্ড বাতিল করুন",

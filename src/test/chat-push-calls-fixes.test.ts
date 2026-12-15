@@ -23,6 +23,7 @@ const call = (over: Partial<ChatCall> = {}): ChatCall => ({
   caller_id: "other",
   callee_id: "me",
   status: "accepted",
+  kind: "audio",
   started_at: new Date(T0).toISOString(),
   answered_at: new Date(T0).toISOString(),
   ended_at: null,

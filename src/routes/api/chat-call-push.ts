@@ -16,7 +16,7 @@ import {
  * Called by the caller's client right after create_chat_call returns a
  * ringing call (src/lib/call-api.ts notifyIncomingCallPush). Sends a
  * high-urgency, short-TTL Web Push to the callee's devices so a closed
- * PWA wakes with "অডিও কল আসছে…" and উত্তর দিন / বাতিল actions.
+ * PWA wakes with "অডিও কল আসছে…" / "ভিডিও কল আসছে…" and উত্তর দিন / বাতিল actions.
  *
  * Trust model (same as /api/chat-push): valid Supabase JWT, caller must
  * be the call's caller, the call must still be ringing and fresh
@@ -64,11 +64,24 @@ export const Route = createFileRoute("/api/chat-call-push")({
           return Response.json({ ok: false, skipped: "server key not configured", problem });
         }
 
-        const { data: call, error: callError } = await admin
+        // kind is migration 0098: if that column is not there yet
+        // (code deployed a breath before the migration), retry the
+        // select without it and ring as an audio call — the push
+        // must never break over a missing optional column.
+        let { data: call, error: callError } = await admin
           .from("chat_calls")
-          .select("id, conversation_id, caller_id, callee_id, status, started_at")
+          .select("id, conversation_id, caller_id, callee_id, status, started_at, kind")
           .eq("id", callId)
           .maybeSingle();
+        if (callError && /kind/.test(callError.message)) {
+          const retry = await admin
+            .from("chat_calls")
+            .select("id, conversation_id, caller_id, callee_id, status, started_at")
+            .eq("id", callId)
+            .maybeSingle();
+          call = retry.data ? { ...retry.data, kind: "audio" } : null;
+          callError = retry.error;
+        }
         if (callError) {
           console.error("[chat-call-push] call lookup failed:", callError.message);
           return Response.json({ ok: false, error: callError.message }, { status: 500 });
@@ -110,12 +123,16 @@ export const Route = createFileRoute("/api/chat-call-push")({
         }
 
         // No email fallback in the push title (lock-screen privacy).
-        const callerName = (callerProfile?.full_name as string | null) || "অডিও কল";
+        const callKind = (call as { kind?: string | null }).kind ?? "audio";
+        const callerName =
+          (callerProfile?.full_name as string | null) ||
+          (callKind === "video" ? "ভিডিও কল" : "অডিও কল");
         const payload = JSON.stringify(
           buildCallPushPayload({
             callId: call.id as string,
             conversationId: call.conversation_id as string,
             callerName,
+            kind: callKind,
           }),
         );
         if (!claimPushSend(`call:${callId}`, 60 * 1000)) {

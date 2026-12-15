@@ -82,7 +82,7 @@ export function buildChatPushPayload(input: {
   };
 }
 
-/** Incoming audio-call push payload (Phase 2). */
+/** Incoming audio/video-call push payload (Phase 2 + 0098). */
 export interface CallPushPayload {
   /** Discriminator the service worker branches on. */
   type: "call";
@@ -100,11 +100,14 @@ export function buildCallPushPayload(input: {
   callId: string;
   conversationId: string;
   callerName: string;
+  /** Migration 0098; omitted/unknown = audio (old callers unchanged). */
+  kind?: string | null;
 }): CallPushPayload {
+  const video = input.kind === "video";
   return {
     type: "call",
-    title: truncate(input.callerName || "অডিও কল", 60),
-    body: "অডিও কল আসছে…",
+    title: truncate(input.callerName || (video ? "ভিডিও কল" : "অডিও কল"), 60),
+    body: video ? "ভিডিও কল আসছে…" : "অডিও কল আসছে…",
     tag: `call-${input.callId}`,
     url: `/?call=${encodeURIComponent(input.callId)}`,
     callId: input.callId,

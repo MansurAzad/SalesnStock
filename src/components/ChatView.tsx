@@ -10,6 +10,7 @@ import {
   Phone,
   Reply,
   Trash2,
+  Video,
   Volume2,
   VolumeX,
   X,
@@ -523,21 +524,40 @@ export function ChatView({
           <div className="truncate text-xs text-muted-foreground">{headerStatus}</div>
         </div>
         {!isGroup && otherId && (
-          <button
-            type="button"
-            onClick={() =>
-              startChatCall(
-                conversation.id,
-                title,
-                otherId ? usersById.get(otherId)?.avatarUrl : null,
-              )
-            }
-            aria-label={t("Audio call")}
-            title={t("Audio call")}
-            className="rounded-full bg-emerald-600 p-2.5 text-white shadow-sm transition-transform hover:bg-emerald-500 active:scale-95"
-          >
-            <Phone className="h-5 w-5" />
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                startChatCall(
+                  conversation.id,
+                  title,
+                  otherId ? usersById.get(otherId)?.avatarUrl : null,
+                  "video",
+                )
+              }
+              aria-label={t("Video call")}
+              title={t("Video call")}
+              className="rounded-full bg-emerald-600 p-2.5 text-white shadow-sm transition-transform hover:bg-emerald-500 active:scale-95"
+            >
+              <Video className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                startChatCall(
+                  conversation.id,
+                  title,
+                  otherId ? usersById.get(otherId)?.avatarUrl : null,
+                  "audio",
+                )
+              }
+              aria-label={t("Audio call")}
+              title={t("Audio call")}
+              className="rounded-full bg-emerald-600 p-2.5 text-white shadow-sm transition-transform hover:bg-emerald-500 active:scale-95"
+            >
+              <Phone className="h-5 w-5" />
+            </button>
+          </>
         )}
         {!isGroup && (
           <span className="relative">
