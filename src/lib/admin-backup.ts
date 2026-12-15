@@ -6,7 +6,7 @@
  * and the auto-backup schedule live here so the Settings UI, the
  * server routes and the tests all share ONE definition. The server
  * half (zip, snapshot RPC, storage transfer) is admin-backup.server.ts;
- * the database half is migration 0089 (extended by 0092-0095), whose allowlist must match
+ * the database half is migration 0089 (extended by 0092-0097), whose allowlist must match
  * BACKUP_TABLES below (a completeness test parses every migration's
  * CREATE TABLE and fails if a public table is unclassified).
  *
@@ -19,13 +19,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0095). */
-export const BACKUP_SCHEMA_VERSION = 95;
+/** Highest migration the backup format understands (0097). */
+export const BACKUP_SCHEMA_VERSION = 97;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 67 application tables in FK-safe INSERT order (parents first).
+ * All 76 application tables in FK-safe INSERT order (parents first).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
  * chat_messages.reply_to is a self-FK handled two-pass by 0089.
@@ -98,6 +98,15 @@ export const BACKUP_TABLES = [
   "push_subscriptions",
   "nightly_reports",
   "nightly_delivery_log",
+  "chart_of_accounts",
+  "capital_entries",
+  "fixed_assets",
+  "loans",
+  "loan_payments",
+  "bank_accounts",
+  "bank_reconciliations",
+  "journal_entries",
+  "journal_lines",
 ] as const;
 
 export type BackupTable = (typeof BACKUP_TABLES)[number];
