@@ -128,6 +128,18 @@ describe("call engine reliability + video wiring", () => {
     expect(engineRaw).toContain("track.onunmute");
   });
 
+  it("video negotiates like audio; camera joins after connect (2026-12-15 fix)", () => {
+    // Live symptom: audio connected, video never did. The only
+    // negotiation difference was a live camera track attached at
+    // offer/answer time, so prepare always negotiates mic-only and
+    // pendingVideo turns the camera on in onConnected.
+    expect(engineRaw).toContain("pendingVideo");
+    expect(engineRaw).toContain("this.prepareMediaOnce(false)");
+    expect(engineRaw).toContain("Never attach a camera track before negotiation connects");
+    expect(engineRaw).not.toContain("addTransceiver(this.cameraTrack");
+    expect(engineRaw).toContain("preferVp8");
+  });
+
   it("camera denied falls back to audio-only and reports the error", () => {
     expect(engineRaw).toContain("onCameraError");
     expect(engineRaw).toContain("cameraErrorLabel");

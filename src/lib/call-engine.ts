@@ -164,6 +164,15 @@ export class CallEngine {
   private offerPromise: Promise<void> | null = null;
   private terminalFailureSent = false;
   private lastReadyRestartAt = 0;
+  /** Video call: camera wanted, but opened only AFTER media
+   * connects. Negotiating offer/answer with a live camera track
+   * attached never connected on the user's phones (audio calls,
+   * which negotiate the same video m-line with a null track,
+   * connect fine) — so a video call now negotiates exactly like
+   * an audio call and the camera joins via replaceTrack on
+   * connect, which needs no renegotiation. */
+  private pendingVideo = false;
+  private mediaConnected = false;
 
   constructor(
     private opts: {
@@ -328,9 +337,14 @@ export class CallEngine {
   async prepareMedia(opts?: { video?: boolean }): Promise<{ cameraOn: boolean }> {
     if (this.closed) return { cameraOn: false };
     if (this.pc) {
-      // Already prepared (e.g. caller ringing): honour a late video
-      // request by simply turning the camera on — no renegotiation.
+      // Already prepared (e.g. caller ringing): a video request
+      // before connect is queued until media connects (see
+      // pendingVideo); after connect it is a plain camera-on.
       if (opts?.video && !this.cameraTrack) {
+        if (!this.mediaConnected) {
+          this.pendingVideo = true;
+          return { cameraOn: false };
+        }
         const on = await this.setCameraOn(true).catch(() => false);
         return { cameraOn: on };
       }
@@ -339,7 +353,8 @@ export class CallEngine {
     // In-flight guard (M5): pc is only set after media opens, so two
     // concurrent calls would open two streams and leak one.
     if (this.preparePromise) return this.preparePromise;
-    this.preparePromise = this.prepareMediaOnce(opts?.video === true).finally(() => {
+    if (opts?.video) this.pendingVideo = true;
+    this.preparePromise = this.prepareMediaOnce(false).finally(() => {
       this.preparePromise = null;
     });
     return this.preparePromise;
@@ -384,13 +399,9 @@ export class CallEngine {
     }
     // Always negotiate the video m-line (see header): camera on/off
     // and audio->video upgrade are replaceTrack, never renegotiation.
-    this.cameraTrack = this.localStream.getVideoTracks()[0] ?? null;
-    this.videoTransceiver = this.cameraTrack
-      ? pc.addTransceiver(this.cameraTrack, {
-          direction: "sendrecv",
-          streams: [this.localStream],
-        })
-      : pc.addTransceiver("video", { direction: "sendrecv" });
+    this.cameraTrack = null;
+    this.videoTransceiver = pc.addTransceiver("video", { direction: "sendrecv" });
+    this.preferVp8();
     this.applyVideoBitrate();
     this.opts.events.onLocalStream?.(this.localStream);
     this.opts.events.onCameraState?.(this.cameraTrack !== null);
@@ -482,6 +493,7 @@ export class CallEngine {
   async setCameraOn(on: boolean): Promise<boolean> {
     if (this.closed) return false;
     if (!on) {
+      this.pendingVideo = false;
       const track = this.cameraTrack;
       this.cameraTrack = null;
       if (track) {
@@ -494,6 +506,11 @@ export class CallEngine {
       return false;
     }
     if (this.cameraTrack) return true;
+    if (this.pc && !this.mediaConnected) {
+      // Never attach a camera track before negotiation connects.
+      this.pendingVideo = true;
+      return false;
+    }
     if (!this.pc) {
       // Media not prepared yet: prepare with video instead.
       const { cameraOn } = await this.prepareMedia({ video: true });
@@ -559,8 +576,33 @@ export class CallEngine {
   }
 
   // ----------------------------------------------------- connect health
+  /** VP8 first: universally hardware/software supported on Android
+   * Chrome; some phones' H.264 packetisation stalls video RTP. */
+  private preferVp8(): void {
+    const t = this.videoTransceiver;
+    if (!t?.setCodecPreferences || typeof RTCRtpSender === "undefined") return;
+    try {
+      const codecs = RTCRtpSender.getCapabilities?.("video")?.codecs ?? [];
+      if (codecs.length === 0) return;
+      const vp8 = codecs.filter((c) => /vp8/i.test(c.mimeType));
+      const rest = codecs.filter((c) => !/vp8/i.test(c.mimeType));
+      if (vp8.length > 0) t.setCodecPreferences([...vp8, ...rest]);
+    } catch {
+      // Codec preference is an optimisation, never a call blocker.
+    }
+  }
+
   private onConnected(): void {
+    this.mediaConnected = true;
     this.restartAttempts = 0;
+    if (this.pendingVideo && !this.cameraTrack) {
+      this.pendingVideo = false;
+      // Camera joins after connect via replaceTrack — the exact
+      // path the mid-call audio->video upgrade already uses.
+      setTimeout(() => {
+        if (!this.closed && !this.cameraTrack) void this.setCameraOn(true).catch(() => {});
+      }, 300);
+    }
     this.terminalFailureSent = false;
     this.clearWatchdog();
     this.opts.events.onConnectionState("connected");
