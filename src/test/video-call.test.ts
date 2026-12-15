@@ -29,6 +29,10 @@ describe("video calls migration (0098)", () => {
   it("kind column NOT NULL DEFAULT 'audio' with audio/video CHECK, idempotent", () => {
     expect(mig).toContain("add column if not exists kind text not null default 'audio'");
     expect(mig).toContain("check (kind in ('audio', 'video'))");
+    // Legacy live kind column convergence (nullable -> NOT NULL).
+    expect(mig).toContain("where kind is null or kind not in ('audio', 'video')");
+    expect(mig).toContain("alter column kind set default 'audio'");
+    expect(mig).toContain("alter column kind set not null");
     // CHECK re-added by looked-up name so re-runs converge.
     expect(mig).toContain("drop constraint %i");
     expect(mig).toContain("chat_calls_kind_check");

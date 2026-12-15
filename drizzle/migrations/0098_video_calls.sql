@@ -13,7 +13,8 @@
 -- 0082 is unchanged). Everything else (glare, busy, stale expiry,
 -- advisory locks, transitions, RLS, signaling auth) is untouched.
 --
--- IDEMPOTENT: ADD COLUMN IF NOT EXISTS, CHECK dropped by looked-up
+-- IDEMPOTENT: ADD COLUMN IF NOT EXISTS + legacy-kind convergence
+-- (backfill/default/NOT NULL), CHECK dropped by looked-up
 -- name then re-added, DROP FUNCTION IF EXISTS for both signatures
 -- before CREATE (a re-run replaces cleanly), guard DO block RAISEs
 -- if anything is missing — a second run is a clean no-op.
@@ -22,6 +23,18 @@
 -- -------------------------------------------------------------------- kind
 ALTER TABLE public.chat_calls
   ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'audio';
+
+-- The live database already carried a LEGACY nullable kind column
+-- (default 'audio'; existing rows hold 'audio'/'video' — found when
+-- this migration's guard first ran live, 2026-12-15), so the ADD
+-- above is a no-op there. Converge it: backfill anything invalid to
+-- 'audio', then pin the default and NOT NULL. On a fresh database
+-- (column just added NOT NULL) all three statements are no-ops.
+UPDATE public.chat_calls
+   SET kind = 'audio'
+ WHERE kind IS NULL OR kind NOT IN ('audio', 'video');
+ALTER TABLE public.chat_calls ALTER COLUMN kind SET DEFAULT 'audio';
+ALTER TABLE public.chat_calls ALTER COLUMN kind SET NOT NULL;
 
 -- Re-add the kind CHECK by looked-up name (0066/0082 pattern) so a
 -- re-run, or a hand-added variant, converges to exactly this check.
