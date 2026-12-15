@@ -34,7 +34,7 @@ export default defineConfig({
           // into the generated SW (least invasive route — precache,
           // runtime caching and autoUpdate stay exactly as before).
           // Bump the file name when the handler changes.
-          importScripts: ["push-sw-v5.js", "widget-sw-v1.js"],
+          importScripts: ["push-sw-v6.js", "widget-sw-v1.js"],
           navigateFallback: null,
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,

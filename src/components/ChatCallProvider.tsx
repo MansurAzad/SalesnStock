@@ -26,6 +26,7 @@ import {
   otherPartyId,
   ringRemainingMs,
   shouldShowIncoming,
+  TURN_MISSING_LABEL_BN,
   type ChatCall,
   type ChatCallKind,
 } from "@/lib/chat-call";
@@ -36,7 +37,7 @@ import {
   declineChatCall,
   endChatCall,
   fetchChatCall,
-  fetchIceServers,
+  fetchIceServersWithStatus,
   fetchMyLiveCall,
   fetchProfileName,
   fetchProfileSummary,
@@ -86,6 +87,8 @@ export function ChatCallProvider() {
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [audioBlocked, setAudioBlocked] = useState(false);
+  /** No TURN relay configured: warn on screen (mobile data will fail). */
+  const [turnMissing, setTurnMissing] = useState(false);
   const [speakerSupported, setSpeakerSupported] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -282,7 +285,8 @@ export function ChatCallProvider() {
       closeEngine();
       const otherId = otherPartyId(call, meId);
       if (!otherId) return null;
-      const iceServers = await fetchIceServers(call.id);
+      const { iceServers, turnConfigured } = await fetchIceServersWithStatus(call.id);
+      setTurnMissing(!turnConfigured);
       // A newer call may have taken over while ICE config loaded.
       if (activeRef.current && activeRef.current.call.id !== call.id) return null;
       const engine = new CallEngine({
@@ -374,6 +378,7 @@ export function ChatCallProvider() {
       const resumeAccepted = opts?.resume === true && call.status === "accepted";
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
       setError(null);
+      setTurnMissing(false);
       setMuted(false);
       mutedRef.current = false;
       connectionRef.current = "connecting";
@@ -578,24 +583,104 @@ export function ChatCallProvider() {
         void adoptCall(call);
       }
     };
-    const channel = supabase.channel(`chat-calls-${myId}`);
-    channel.on(
-      "postgres_changes",
-      { event: "*", schema: "public", table: "chat_calls", filter: `callee_id=eq.${myId}` },
-      (payload) => handleRow(payload.new as Record<string, unknown>),
-    );
-    channel.on(
-      "postgres_changes",
-      { event: "*", schema: "public", table: "chat_calls", filter: `caller_id=eq.${myId}` },
-      (payload) => handleRow(payload.new as Record<string, unknown>),
-    );
-    channel.subscribe((status, err) => {
-      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        console.warn(`[chat-call] chat-calls-${myId} ${status}`, err);
-      }
-    });
+    // Realtime socket dies silently on mobile-data/background
+    // transitions: on error/timeout/close, tear down and rejoin with
+    // backoff instead of never receiving another incoming ring.
+    // The polling fallback below covers the gap while rejoining.
+    let cancelled = false;
+    let attempt = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    const join = () => {
+      if (cancelled) return;
+      channel = supabase.channel(`chat-calls-${myId}`);
+      channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "chat_calls", filter: `callee_id=eq.${myId}` },
+        (payload) => handleRow(payload.new as Record<string, unknown>),
+      );
+      channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "chat_calls", filter: `caller_id=eq.${myId}` },
+        (payload) => handleRow(payload.new as Record<string, unknown>),
+      );
+      channel.subscribe((status, err) => {
+        if (cancelled) return;
+        if (status === "SUBSCRIBED") {
+          attempt = 0;
+          return;
+        }
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          console.warn(`[chat-call] chat-calls-${myId} ${status} — rejoining`, err);
+          const dead = channel;
+          channel = null;
+          if (dead) void supabase.removeChannel(dead);
+          attempt += 1;
+          retryTimer = setTimeout(join, Math.min(30_000, 1_000 * 2 ** attempt));
+        }
+      });
+    };
+    join();
     return () => {
-      void supabase.removeChannel(channel);
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [myId, adoptCall, applyCallUpdate]);
+
+  // Polling fallback for the receive path: if Realtime/push missed
+  // (mobile data, backgrounded PWA, socket drop), a ringing call
+  // addressed to me still surfaces within seconds while the app is
+  // open, and the on-screen call's state stays in sync. Also runs
+  // immediately when connectivity returns or the app is foregrounded.
+  useEffect(() => {
+    if (!myId) return;
+    let cancelled = false;
+    let inFlight = false;
+    const check = async () => {
+      if (cancelled || inFlight || !navigator.onLine) return;
+      inFlight = true;
+      try {
+        const current = activeRef.current;
+        if (current && !isTerminalCallStatus(current.call.status)) {
+          const fresh = await fetchChatCall(current.call.id).catch(() => null);
+          if (
+            fresh &&
+            activeRef.current?.call.id === fresh.id &&
+            (fresh.status !== current.call.status || fresh.answered_at !== current.call.answered_at)
+          ) {
+            applyCallUpdate(fresh);
+          }
+          return;
+        }
+        if (current) return; // terminal result screen: leave it
+        const live = await fetchMyLiveCall(myId).catch(() => null);
+        if (cancelled || !live || activeRef.current) return;
+        if (live.status === "ringing" && live.callee_id === myId) {
+          if (isRingExpired(live)) {
+            await missChatCall(live.id).catch(() => {});
+          } else {
+            await adoptCall(live);
+          }
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    const id = setInterval(() => void check(), 4_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    const onOnline = () => void check();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("focus", onOnline);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", onOnline);
     };
   }, [myId, adoptCall, applyCallUpdate]);
 
@@ -1107,6 +1192,14 @@ export function ChatCallProvider() {
         {error && (
           <p className="max-w-sm rounded-xl bg-black/40 px-4 py-3 text-sm leading-relaxed">
             {error}
+          </p>
+        )}
+        {turnMissing && call && !isTerminalCallStatus(call.status) && (
+          <p
+            className="max-w-sm rounded-xl bg-amber-500/90 px-4 py-3 text-sm leading-relaxed font-semibold text-black"
+            role="alert"
+          >
+            {TURN_MISSING_LABEL_BN}
           </p>
         )}
         {audioBlocked && screen === "in-call" && (

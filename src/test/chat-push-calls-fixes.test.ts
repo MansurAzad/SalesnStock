@@ -164,7 +164,7 @@ describe("fetchMessages (created_at, id) tiebreaker", () => {
 });
 
 describe("service worker guards (H3/M8)", () => {
-  const pushSw = readFileSync("public/push-sw-v5.js", "utf8");
+  const pushSw = readFileSync("public/push-sw-v6.js", "utf8");
   const widgetSw = readFileSync("public/widget-sw-v1.js", "utf8");
 
   it("notification click validates the payload URL origin", () => {

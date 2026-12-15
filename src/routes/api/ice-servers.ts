@@ -1,16 +1,25 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/config";
-import { iceRequestDecision, iceServersFromEnv, type ChatCallStatus } from "@/lib/chat-call";
+import {
+  hasTurnServer,
+  iceRequestDecision,
+  iceServersFromEnv,
+  type ChatCallStatus,
+} from "@/lib/chat-call";
+import { cloudflareIceServers } from "@/lib/cloudflare-turn.server";
 import { cleanEnvValue } from "@/lib/web-push.server";
 
 /**
  * GET /api/ice-servers?callId=<id>
  *
- * WebRTC ICE servers for audio calls: Google STUN always, plus TURN
- * from server env (TURN_URLS comma-separated, TURN_USERNAME,
- * TURN_CREDENTIAL) when configured — some mobile networks block
- * peer-to-peer audio and need a TURN relay.
+ * WebRTC ICE servers for audio/video calls: Google STUN always, plus
+ * a TURN relay when configured — some mobile networks block
+ * peer-to-peer media and need one. Preferred: Cloudflare Realtime
+ * TURN via TURN_KEY_ID + TURN_KEY_API_TOKEN (server env only; each
+ * call gets short-lived credentials). Fallback: legacy static TURN
+ * env (TURN_URLS comma-separated, TURN_USERNAME, TURN_CREDENTIAL),
+ * else STUN-only.
  *
  * Auth: a valid Supabase JWT is required, so TURN credentials are
  * never handed to anonymous visitors. callId is REQUIRED (M3) and
@@ -55,13 +64,36 @@ export const Route = createFileRoute("/api/ice-servers")({
         const decision = iceRequestDecision({ callId, call });
         if (!decision.ok) return new Response(decision.message, { status: decision.status });
 
+        // Cloudflare short-lived credentials first; any failure falls
+        // back to the previous static-TURN/STUN behaviour unchanged.
+        const cloudflare = await cloudflareIceServers({
+          TURN_KEY_ID: cleanEnvValue(process.env["TURN_KEY_ID"]),
+          TURN_KEY_API_TOKEN: cleanEnvValue(process.env["TURN_KEY_API_TOKEN"]),
+        });
+        const iceServers =
+          cloudflare ??
+          iceServersFromEnv({
+            TURN_URLS: cleanEnvValue(process.env["TURN_URLS"]),
+            TURN_USERNAME: cleanEnvValue(process.env["TURN_USERNAME"]),
+            TURN_CREDENTIAL: cleanEnvValue(process.env["TURN_CREDENTIAL"]),
+          });
+        const turnConfigured = hasTurnServer(iceServers);
+        if (!turnConfigured) {
+          // Diagnostics (no secrets): without TURN, cross-network /
+          // mobile-data calls generally cannot connect. The client
+          // shows the same warning on the call screen.
+          console.warn(
+            "[ice-servers] TURN relay NOT configured — set TURN_KEY_ID + TURN_KEY_API_TOKEN in Vercel env (or legacy TURN_URLS/TURN_USERNAME/TURN_CREDENTIAL). Mobile-data calls will likely fail to connect.",
+          );
+        }
+
         return Response.json(
           {
-            iceServers: iceServersFromEnv({
-              TURN_URLS: cleanEnvValue(process.env["TURN_URLS"]),
-              TURN_USERNAME: cleanEnvValue(process.env["TURN_USERNAME"]),
-              TURN_CREDENTIAL: cleanEnvValue(process.env["TURN_CREDENTIAL"]),
-            }),
+            iceServers,
+            turn: {
+              configured: turnConfigured,
+              source: cloudflare ? "cloudflare" : turnConfigured ? "static" : "none",
+            },
           },
           { headers: { "Cache-Control": "private, no-store" } },
         );
