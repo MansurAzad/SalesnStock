@@ -251,7 +251,7 @@ describe("0095 migration contract", () => {
     expect(entries[at]).toMatchObject({ idx: 95, tag: "0095_stock_sr_final" });
     expect(entries[at - 1]).toMatchObject({ idx: 94 });
     expect(BACKUP_SCHEMA_VERSION).toBe(97);
-    expect(BACKUP_TABLES).toHaveLength(76);
+    expect(BACKUP_TABLES).toHaveLength(82);
     for (const t of [
       "accessory_stock",
       "accessory_movements",

@@ -306,13 +306,13 @@ describe("permissions", () => {
 
 describe("0097 migration contract", () => {
   const sql = mig97.toLowerCase();
-  it("journal idx 97 after 96, backup 76 tables / schema 97", () => {
+  it("journal idx 97 after 96, backup 82 tables / schema 97", () => {
     const entries = (journal as { entries: { idx: number; tag: string }[] }).entries;
     const at = entries.findIndex((e) => e.idx === 97);
     expect(entries[at]).toMatchObject({ idx: 97, tag: "0097_full_accounting" });
     expect(entries[at - 1]).toMatchObject({ idx: 96 });
     expect(BACKUP_SCHEMA_VERSION).toBe(97);
-    expect(BACKUP_TABLES).toHaveLength(76);
+    expect(BACKUP_TABLES).toHaveLength(82);
     for (const t of [
       "chart_of_accounts",
       "capital_entries",
@@ -330,7 +330,7 @@ describe("0097 migration contract", () => {
       expect(RESET_SCOPE_TABLES.master).toContain(t);
       expect(RESET_SCOPE_TABLES.factory).toContain(t);
     }
-    expect(sql).toContain("backup allowlist is not 76 tables");
+    expect(sql).toContain("backup allowlist is not 82 tables");
   });
 
   it("additive: no existing table altered, double-entry guard present", () => {

@@ -12,7 +12,12 @@
  *
  * Coverage promise: every public application table except the ones in
  * EXCLUDED_TABLES (documented there), plus every object in the five
- * storage buckets. NOT included, by design and stated in the UI:
+ * storage buckets. That includes the six LEGACY_LIVE_ONLY_TABLES
+ * found on the production database in 2026-12: no migration creates
+ * them and no app code uses them, but they may hold historical rows,
+ * so they are backed up (and reset) like any other data table. On a
+ * fresh database they do not exist and snapshot/restore/reset treat
+ * them as empty (migration 0097). NOT included, by design and stated in the UI:
  * Supabase Auth accounts/passwords, server secrets/env, and offline
  * operations still queued on a device that has not synced.
  */
@@ -25,10 +30,12 @@ export const BACKUP_SCHEMA_VERSION = 97;
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 76 application tables in FK-safe INSERT order (parents first).
+ * All 82 application tables in FK-safe INSERT order (parents first).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
  * chat_messages.reply_to is a self-FK handled two-pass by 0089.
+ * The six legacy live-only tables are appended last: their exact FKs
+ * are unknown, so every known parent is inserted before them.
  */
 export const BACKUP_TABLES = [
   "app_settings",
@@ -107,9 +114,42 @@ export const BACKUP_TABLES = [
   "bank_reconciliations",
   "journal_entries",
   "journal_lines",
+  // Legacy live-only tables (see LEGACY_LIVE_ONLY_TABLES below).
+  "transfers",
+  "employee_attendance",
+  "salary_payments",
+  "daily_cash",
+  "chat_conversation_members",
+  "chat_call_signals",
 ] as const;
 
 export type BackupTable = (typeof BACKUP_TABLES)[number];
+
+/**
+ * Tables that exist on the production database but are created by no
+ * migration and read/written by no app code (found by the 0097 guard,
+ * 2026-12-15). Each is superseded by a current table, but may still
+ * hold historical business rows, so all six are IN BACKUP_TABLES
+ * rather than excluded: a 360 backup must not silently omit salary /
+ * attendance / daily-cash / transfer history, and factory reset must
+ * not leave it behind. chat_call_signals is ephemeral call-setup
+ * data, included for the same completeness reason (the app never
+ * reads it, so restoring stale rows is inert; excluding it could
+ * also block factory deletion of chat_calls/chat_conversations).
+ * Because a fresh database lacks them, migration 0097's backup
+ * functions treat a missing legacy table as empty, restore refuses
+ * by name to drop staged legacy rows onto a database without the
+ * table, and validateManifest accepts pre-fix backups that do not
+ * list them.
+ */
+export const LEGACY_LIVE_ONLY_TABLES: Record<string, string> = {
+  transfers: "legacy stock transfers; superseded by stock_transfers + transfer_items",
+  employee_attendance: "legacy attendance; superseded by attendance",
+  salary_payments: "legacy salary payments; superseded by employee_payroll",
+  daily_cash: "legacy daily cash; superseded by daily_cash_records",
+  chat_conversation_members: "legacy chat membership; superseded by chat_participants",
+  chat_call_signals: "legacy ephemeral call-setup signals; no successor, app never reads it",
+};
 
 /**
  * Public tables deliberately NOT in a backup, with the reason. The
@@ -209,7 +249,8 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
  * Validate a parsed manifest.json. Returns a list of problems (empty
  * = valid). A v2 backup must list EVERY allowlisted table exactly
  * once — a missing table is a damaged/foreign file, never a partial
- * restore.
+ * restore. The only exception is the legacy live-only tables, which
+ * backups made before 2026-12-15 do not list.
  */
 export function validateManifest(raw: unknown): {
   manifest: BackupManifest | null;
@@ -239,6 +280,10 @@ export function validateManifest(raw: unknown): {
   } else {
     const names = tables.map((t) => t["name"]);
     for (const expected of BACKUP_TABLES) {
+      // Legacy live-only tables may be absent from backups made
+      // before they were classified (2026-12-15); every other
+      // allowlisted table must be listed exactly once.
+      if (expected in LEGACY_LIVE_ONLY_TABLES) continue;
       if (!names.includes(expected)) problems.push(`manifest is missing table ${expected}`);
     }
     for (const t of tables) {
@@ -381,6 +426,11 @@ const OPERATIONAL_TABLES: readonly string[] = BACKUP_TABLES.filter(
       "push_subscriptions",
       "nightly_reports",
       "nightly_delivery_log",
+      // Legacy chat tables follow chat: kept until factory reset.
+      // (The other four legacy tables are operational data and
+      // clear in every scope, like their successors.)
+      "chat_conversation_members",
+      "chat_call_signals",
     ].includes(t),
 );
 
@@ -407,6 +457,8 @@ const FACTORY_TABLES: readonly string[] = [
   "chat_calls",
   "call_recordings",
   "push_subscriptions",
+  "chat_conversation_members",
+  "chat_call_signals",
 ];
 
 export const RESET_SCOPE_TABLES: Record<ResetScope, readonly string[]> = {

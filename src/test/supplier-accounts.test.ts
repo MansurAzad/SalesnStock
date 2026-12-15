@@ -146,7 +146,7 @@ describe("migration 0094 contract", () => {
       tag: "0094_supplier_accounts",
     });
     expect(BACKUP_SCHEMA_VERSION).toBe(97);
-    expect(BACKUP_TABLES).toHaveLength(76);
+    expect(BACKUP_TABLES).toHaveLength(82);
     expect(BACKUP_TABLES).toContain("supplier_account_entries");
     expect(BACKUP_TABLES).toContain("supplier_entry_allocations");
     const sqlArray = mig.match(/backup_v2_tables\(\)[\s\S]*?ARRAY\[([\s\S]*?)\] \$\$/);
