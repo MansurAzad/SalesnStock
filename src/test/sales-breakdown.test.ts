@@ -15,6 +15,8 @@ describe("net sales breakdown (H-6)", () => {
       total: 165487,
       paid: 25000,
       receivable: 140487,
+      settled: 0,
+      otherDue: 0,
       count: 3,
     });
   });
@@ -31,6 +33,8 @@ describe("net sales breakdown (H-6)", () => {
       total: 15490,
       paid: 5000,
       receivable: 10490,
+      settled: 0,
+      otherDue: 0,
       count: 1,
     });
   });
@@ -40,26 +44,46 @@ describe("net sales breakdown (H-6)", () => {
         { total: 45000, paid: 45000, status: "completed" },
         { total: 12000, paid: 12000, status: "completed" },
       ]),
-    ).toEqual({ total: 57000, paid: 57000, receivable: 0, count: 2 });
+    ).toEqual({ total: 57000, paid: 57000, receivable: 0, settled: 0, otherDue: 0, count: 2 });
   });
   it("empty list is all zeros", () => {
     expect(netSalesBreakdown([])).toEqual({
       total: 0,
       paid: 0,
       receivable: 0,
+      settled: 0,
+      otherDue: 0,
       count: 0,
     });
   });
-  it("a partner sale settled later still counts its receivable until the sale row changes", () => {
-    // settle_finance never touches sales.paid, so the breakdown keeps
-    // showing the receivable until the sale itself is returned — the
-    // Accounts page is where the settlement cash lands. The label
-    // "(incl. partner receivables)" is what makes that honest.
-    expect(netSalesBreakdown([{ total: 129997, paid: 0, status: "completed" }])).toEqual({
-      total: 129997,
-      paid: 0,
-      receivable: 129997,
-      count: 1,
-    });
+  it("settled partner case is collected, not receivable (2026-12-15 Honor ৳30,348)", () => {
+    const sales = [
+      { id: "a", total: 17999, paid: 4550, status: "completed" },
+      { id: "b", total: 25999, paid: 9100, status: "completed" },
+      { id: "c", total: 20000, paid: 5000, status: "completed" },
+      { id: "d", total: 10000, paid: 2000, status: "completed" }, // kisti, no case
+      { id: "e", total: 30000, paid: 10000, status: "returned" },
+    ];
+    const cases = [
+      { sale_id: "a", amount: 13449, status: "settled" },
+      { sale_id: "b", amount: 16899, status: "settled" },
+      { sale_id: "c", amount: 15000, status: "pending" },
+      { sale_id: "e", amount: 20000, status: "pending" },
+      { sale_id: null, amount: 9999, status: "pending" },
+    ];
+    const r = netSalesBreakdown(sales, cases);
+    expect(r.receivable).toBe(15000);
+    expect(r.settled).toBe(30348);
+    expect(r.paid).toBe(4550 + 9100 + 5000 + 2000 + 30348);
+    expect(r.otherDue).toBe(8000);
+    expect(r.paid + r.receivable + r.otherDue).toBe(r.total);
+  });
+  it("case amount capped at total minus down payment", () => {
+    const r = netSalesBreakdown(
+      [{ id: "a", total: 10000, paid: 4000, status: "completed" }],
+      [{ sale_id: "a", amount: 9000, status: "pending" }],
+    );
+    expect(r.receivable).toBe(6000);
+    expect(r.otherDue).toBe(0);
   });
 });

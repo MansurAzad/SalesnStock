@@ -1,7 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
 import { fetchAllPages } from "@/lib/paginated-query";
-import { netSalesBreakdown } from "@/lib/sales-breakdown";
+import { netSalesBreakdown, type PartnerCaseRow } from "@/lib/sales-breakdown";
 import { fetchItemCosts } from "@/lib/cost";
 import { dailyCashRow } from "@/lib/daily-cash-row";
 
@@ -158,6 +158,7 @@ export async function mergeSaleItemCosts<T extends DailySaleRow>(sales: T[]): Pr
 }
 
 export type DailySaleRow = {
+  id?: string;
   total: number | string;
   paid: number | string;
   status: string;
@@ -208,8 +209,11 @@ export function aggregateDailyTotals(
  * count and COGS. Returned sales are excluded from every figure, matching
  * netSalesBreakdown and the Dashboard/Reports queries.
  */
-export function aggregateDailySales(sales: readonly DailySaleRow[]): DailySalesSummary {
-  const breakdown = netSalesBreakdown(sales);
+export function aggregateDailySales(
+  sales: readonly DailySaleRow[],
+  cases?: readonly PartnerCaseRow[],
+): DailySalesSummary {
+  const breakdown = netSalesBreakdown(sales, cases);
   const active = sales.filter((s) => s.status !== "returned");
   let phones = 0;
   let cogs = 0;
@@ -646,11 +650,7 @@ export async function fetchDailyBranch(branchId: string, date: string): Promise<
       supabase.rpc("stock_on_hand", { _branch: branchId }),
       supabase.rpc("customer_dues", { _branch: branchId }),
       fetchAllPages(
-        supabase
-          .from("finance_cases")
-          .select("id,amount,status")
-          .eq("branch_id", branchId)
-          .eq("status", "pending"),
+        supabase.from("finance_cases").select("id,amount,status,sale_id").eq("branch_id", branchId),
       ),
       fetchAllPages(
         supabase
@@ -676,7 +676,7 @@ export async function fetchDailyBranch(branchId: string, date: string): Promise<
     if (r.error) throw r.error;
   }
 
-  const sales = aggregateDailySales(salesRows);
+  const sales = aggregateDailySales(salesRows, caseRows as unknown as PartnerCaseRow[]);
   const cash = aggregateCashPosition(
     dailyCashRow(cashRows.data as DailyCashRow[] | DailyCashRow | null),
   );
@@ -760,6 +760,7 @@ export async function fetchDailyTotals(branchId: string, date: string): Promise<
  * and the RPCs' own can_access_branch guards.
  */
 export type ManagerDailySaleRow = {
+  id?: string;
   total: number | string;
   paid: number | string;
   status: string;
@@ -787,12 +788,19 @@ export type ManagerDailySales = {
  */
 export function aggregateManagerDailySales(
   sales: readonly ManagerDailySaleRow[],
+  cases?: readonly PartnerCaseRow[],
 ): ManagerDailySales {
-  const breakdown = netSalesBreakdown(sales);
+  const breakdown = netSalesBreakdown(sales, cases);
   const active = sales.filter((s) => s.status !== "returned");
   let phones = 0;
   for (const s of active) phones += (s.sale_items ?? []).length;
-  return { ...breakdown, phones };
+  return {
+    total: breakdown.total,
+    paid: breakdown.paid,
+    receivable: breakdown.receivable,
+    count: breakdown.count,
+    phones,
+  };
 }
 
 /** Every figure a manager's daily report shows for one branch + one day. */
@@ -842,18 +850,14 @@ export async function fetchManagerDailyBranch(
     supabase.rpc("daily_cash_reconciliation", { _branch: branchId, _day: date }),
     supabase.rpc("customer_dues", { _branch: branchId }),
     fetchAllPages(
-      supabase
-        .from("finance_cases")
-        .select("id,amount,status")
-        .eq("branch_id", branchId)
-        .eq("status", "pending"),
+      supabase.from("finance_cases").select("id,amount,status,sale_id").eq("branch_id", branchId),
     ),
   ]);
   for (const r of [cashRows, dueRows]) {
     if (r.error) throw r.error;
   }
 
-  const sales = aggregateManagerDailySales(salesRows);
+  const sales = aggregateManagerDailySales(salesRows, caseRows as unknown as PartnerCaseRow[]);
   const cash = aggregateCashPosition(
     dailyCashRow(cashRows.data as DailyCashRow[] | DailyCashRow | null),
   );

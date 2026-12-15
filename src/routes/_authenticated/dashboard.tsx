@@ -71,10 +71,7 @@ function Dashboard() {
         // transaction history on every dashboard load for a number that
         // is not a balance was the other half of the problem.
         .gte("created_at", monthStart.toISOString());
-      const finBase = supabase
-        .from("finance_cases")
-        .select("id,amount,status")
-        .eq("status", "pending");
+      const finBase = supabase.from("finance_cases").select("id,amount,status,sale_id");
       const expBase = supabase.from("expenses").select("id,amount,status").eq("status", "pending");
 
       const salesQ = scoped ? salesBase.eq("branch_id", branch) : salesBase;
@@ -101,8 +98,9 @@ function Dashboard() {
       // already excludes returned sales.
       const todayBreakdown = netSalesBreakdown(
         sales.filter((x) => new Date(x.created_at) >= todayStart),
+        fin,
       );
-      const monthBreakdown = netSalesBreakdown(sales);
+      const monthBreakdown = netSalesBreakdown(sales, fin);
 
       // Overdue and not-yet-due are different problems, so they get different
       // numbers: one is money already late, the other is money still coming.
@@ -127,16 +125,20 @@ function Dashboard() {
         todaySales: todayBreakdown.total,
         todayPaid: todayBreakdown.paid,
         todayReceivable: todayBreakdown.receivable,
+        todayOtherDue: todayBreakdown.otherDue,
         monthSales: monthBreakdown.total,
         monthPaid: monthBreakdown.paid,
         monthReceivable: monthBreakdown.receivable,
+        monthOtherDue: monthBreakdown.otherDue,
         stock: stock.count ?? 0,
         overdue: overdueTotal,
         overdueCount: overdue.length,
         upcoming: upcomingTotal,
         ledgerNet,
-        pendingFinance: fin.length,
-        pendingFinanceAmount: fin.reduce((a, x) => a + Number(x.amount), 0),
+        pendingFinance: fin.filter((x) => x.status === "pending").length,
+        pendingFinanceAmount: fin
+          .filter((x) => x.status === "pending")
+          .reduce((a, x) => a + Number(x.amount), 0),
         pendingExpenses: exp.length,
         pendingExpenseAmount: exp.reduce((a, x) => a + Number(x.amount), 0),
         ageing: ageing.data ?? [],
@@ -177,6 +179,9 @@ function Dashboard() {
       sub: [
         { label: "Cash / down payments collected", value: taka(data?.todayPaid) },
         { label: "Partner receivables", value: taka(data?.todayReceivable) },
+        ...((data?.todayOtherDue ?? 0) > 0
+          ? [{ label: "Customer due", value: taka(data?.todayOtherDue) }]
+          : []),
       ],
     },
     {
@@ -186,6 +191,9 @@ function Dashboard() {
       sub: [
         { label: "Cash / down payments collected", value: taka(data?.monthPaid) },
         { label: "Partner receivables", value: taka(data?.monthReceivable) },
+        ...((data?.monthOtherDue ?? 0) > 0
+          ? [{ label: "Customer due", value: taka(data?.monthOtherDue) }]
+          : []),
       ],
     },
     { label: "In stock", value: String(data?.stock ?? 0) + " pcs", to: "/inventory" },

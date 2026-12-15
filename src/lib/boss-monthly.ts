@@ -14,6 +14,7 @@ import {
   type StockReconRow,
 } from "@/lib/boss-daily";
 import { partnerReceivable } from "@/lib/customer-outstanding";
+import type { PartnerCaseRow } from "@/lib/sales-breakdown";
 import { fetchProductCosts } from "@/lib/cost";
 
 /**
@@ -197,8 +198,9 @@ export function aggregatePeriodSales(
   sales: readonly MonthSaleRow[],
   caseSaleIds: ReadonlySet<string>,
   bucket: (sale: MonthSaleRow) => string,
+  cases?: readonly PartnerCaseRow[],
 ): PeriodSalesAgg {
-  const base = aggregateDailySales(sales);
+  const base = aggregateDailySales(sales, cases);
   const active = sales.filter((s) => s.status !== "returned");
   let cash = 0;
   let partner = 0;
@@ -920,6 +922,7 @@ export async function fetchPeriodBranchData(
     bucketBy === "day"
       ? (s) => dhakaDate(new Date(s.created_at))
       : (s) => dhakaDate(new Date(s.created_at)).slice(0, 7),
+    monthCases as unknown as PartnerCaseRow[],
   );
 
   const purchasesMonth = (purchasesToDate as DuesPurchaseRow[]).filter(
@@ -1067,8 +1070,9 @@ export type ManagerMonthSales = {
 export function aggregateManagerMonthSales(
   sales: readonly ManagerMonthSaleRow[],
   caseSaleIds: ReadonlySet<string>,
+  cases?: readonly PartnerCaseRow[],
 ): ManagerMonthSales {
-  const base = aggregateManagerDailySales(sales);
+  const base = aggregateManagerDailySales(sales, cases);
   const active = sales.filter((s) => s.status !== "returned");
   let cash = 0;
   let partner = 0;
@@ -1195,7 +1199,11 @@ export async function fetchManagerMonthlyBranchData(
       .map((c) => c.sale_id)
       .filter((id): id is string => !!id),
   );
-  const salesAgg = aggregateManagerMonthSales(sales, caseSaleIds);
+  const salesAgg = aggregateManagerMonthSales(
+    sales,
+    caseSaleIds,
+    monthCases as unknown as PartnerCaseRow[],
+  );
 
   // Cash collected: income transactions only. No expense, purchase or
   // stock figure is read here at all.
