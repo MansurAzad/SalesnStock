@@ -37,6 +37,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { taka, useProducts } from "@/lib/erp";
 import { canSeeCost, fetchItemCosts } from "@/lib/cost";
+import { setGlobalBranch } from "@/lib/global-branch";
 import { useT } from "@/lib/i18n";
 import { downloadXlsx, type XlsxSheet } from "@/lib/xlsx";
 import { Badge } from "@/components/ui/badge";
@@ -613,7 +614,25 @@ export function Stock360Section({ branch, branches, me }: Stock360SectionProps) 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={selBranch} onValueChange={setSelBranch}>
+        <Select
+          value={selBranch}
+          onValueChange={(v) => {
+            if (
+              roles.some((r) =>
+                [
+                  "super_admin",
+                  "dealer_admin",
+                  "dealer_manager",
+                  "owner",
+                  "accountant",
+                  "auditor",
+                ].includes(r),
+              )
+            )
+              setGlobalBranch(v);
+            setSelBranch(v);
+          }}
+        >
           <SelectTrigger className="w-56">
             <SelectValue placeholder={t("Branch")} />
           </SelectTrigger>

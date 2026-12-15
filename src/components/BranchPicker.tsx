@@ -6,6 +6,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { defaultPickerBranch, isDealerHouseManager, useBranches, useMe } from "@/lib/erp";
+import { adaptGlobalBranch, setGlobalBranch, useGlobalBranch } from "@/lib/global-branch";
 import { useT } from "@/lib/i18n";
 import { useEffect, useRef, type ReactNode } from "react";
 
@@ -23,6 +24,7 @@ export function BranchPicker({
 }) {
   const { data: me } = useMe();
   const { data: branches = [] } = useBranches();
+  const globalBranch = useGlobalBranch();
   const { t } = useT();
   const dealerHouseManager = isDealerHouseManager(me?.roles ?? [], me?.branch_id ?? null, branches);
 
@@ -32,9 +34,40 @@ export function BranchPicker({
   useEffect(() => {
     onChangeRef.current = onChange;
   });
+  // The global value this picker last applied. Sync runs on mount and
+  // when the global choice changes — never fights a page's own local
+  // branch change (e.g. inventory brand pick) while global is unchanged.
+  const appliedGlobalRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     if (!me) return;
+    if (!me.isHq && !dealerHouseManager) {
+      // Branch-locked staff: always their own branch, global choice
+      // never applies and is never written (fail-closed, unchanged).
+      if (me.branch_id && value !== me.branch_id) onChangeRef.current(me.branch_id);
+      return;
+    }
+    // A page already showing "All branches" by default (Dashboard,
+    // Accounting) records it as the global choice, so every other
+    // page shows All branches too instead of its own default.
+    if (!globalBranch && allowAll && me.isHq && value === "all") {
+      setGlobalBranch("all");
+      return;
+    }
+    // Global branch selection (2026-12-15): a branch / All branches
+    // chosen on the Dashboard or any page stays selected everywhere.
+    const adapted = adaptGlobalBranch(
+      globalBranch,
+      allowAll,
+      branches.map((b) => b.id),
+    );
+    if (adapted) {
+      if (appliedGlobalRef.current !== globalBranch) {
+        appliedGlobalRef.current = globalBranch;
+        if (value !== adapted) onChangeRef.current(adapted);
+      }
+      return;
+    }
     if (me.isHq) {
       if (!value)
         onChangeRef.current(
@@ -48,19 +81,23 @@ export function BranchPicker({
         );
       return;
     }
-    if (dealerHouseManager) {
-      // Dealer-house managers visit every branch: default to their own branch,
-      // but the picker stays enabled so they can switch.
-      if (!value && me.branch_id) onChangeRef.current(me.branch_id);
-      return;
-    }
-    if (me.branch_id && value !== me.branch_id) onChangeRef.current(me.branch_id);
-  }, [me, branches, value, allowAll, dealerHouseManager, defaultOwnBranch]);
+    // Dealer-house managers visit every branch: default to their own branch,
+    // but the picker stays enabled so they can switch.
+    if (!value && me.branch_id) onChangeRef.current(me.branch_id);
+  }, [me, branches, value, allowAll, dealerHouseManager, defaultOwnBranch, globalBranch]);
 
   const noBranch = !!me && !me.isHq && !me.branch_id;
   const disabled = !!me && !me.isHq && !dealerHouseManager;
   return (
-    <Select value={value} onValueChange={onChange} disabled={disabled}>
+    <Select
+      value={value}
+      onValueChange={(v) => {
+        // An explicit pick becomes the global selection for all pages.
+        if (!disabled) setGlobalBranch(v);
+        onChange(v);
+      }}
+      disabled={disabled}
+    >
       <SelectTrigger className="w-64 bg-card">
         <SelectValue placeholder={noBranch ? t("No branch assigned") : t("Branch")} />
       </SelectTrigger>

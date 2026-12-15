@@ -14,6 +14,7 @@ import { del as idbDel } from "idb-keyval";
 import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 import { canAccessBoss, taka, useMe } from "@/lib/erp";
+import { adaptGlobalBranch, setGlobalBranch, useGlobalBranch } from "@/lib/global-branch";
 import { useT } from "@/lib/i18n";
 import { openMessenger } from "@/lib/messenger";
 import { Button } from "@/components/ui/button";
@@ -66,6 +67,7 @@ function BossDashboard() {
 
   const [branches, setBranches] = useState<BossBranch[]>([]);
   const [branchId, setBranchId] = useState<string>("");
+  const globalBranch = useGlobalBranch();
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [data, setData] = useState<OwnerReports | null>(null);
@@ -106,6 +108,17 @@ function BossDashboard() {
       cancelled = true;
     };
   }, [allowed]);
+
+  // Global branch selection: follow the branch / All branches chosen
+  // on the Dashboard or any other page.
+  useEffect(() => {
+    const adapted = adaptGlobalBranch(
+      globalBranch,
+      true,
+      branches.map((b) => b.id),
+    );
+    if (adapted) setBranchId(adapted);
+  }, [globalBranch, branches]);
 
   const rangeError = reportRangeError(from, to, today);
   const rangeValid = rangeError === null;
@@ -286,7 +299,10 @@ function BossDashboard() {
             {t("Branch")}
             <select
               value={branchId}
-              onChange={(e) => setBranchId(e.target.value)}
+              onChange={(e) => {
+                setGlobalBranch(e.target.value);
+                setBranchId(e.target.value);
+              }}
               className="h-11 w-full min-w-0 rounded-md border bg-background px-3 text-base font-semibold text-foreground"
               aria-label={t("Branch")}
             >
