@@ -101,6 +101,9 @@ const nav = [
   { key: "reports", to: "/reports", label: "Reports", icon: FileBarChart },
   { key: "insights", to: "/insights", label: "AI insights", icon: Sparkles },
   { key: "boss", to: "/boss", label: "Owner dashboard", icon: Crown },
+  // Full accounting (0097): canAccessMenu gates it to owner /
+  // super_admin / accountant / auditor.
+  { key: "accounting", to: "/accounting", label: "Accounting", icon: Landmark },
   // Nightly 11pm reports: Super Admin + branch/dealer-house managers
   // (canAccessMenu gates "nightly-reports"; RLS scopes managers).
   { key: "nightly-reports", to: "/nightly-reports", label: "Nightly reports", icon: MoonStar },

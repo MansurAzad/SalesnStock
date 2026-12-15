@@ -93,6 +93,7 @@ export type MenuKey =
   | "audit"
   | "settings"
   | "boss"
+  | "accounting"
   | "my-shop-report"
   | "nightly-reports";
 
@@ -189,6 +190,13 @@ export function canAccessMenu(
   // it is not an HQ-only menu (auditor and accountant are not HQ
   // writers) and it is never granted through extra_menus.
   if (menu === "boss") return canAccessBoss(user.roles);
+  // Full accounting (0097): owner / super_admin / accountant / auditor
+  // only — never granted through extra_menus, and the owner (read-only
+  // everywhere else) may open it to view and manage capital/assets/loans.
+  if (menu === "accounting")
+    return user.roles.some((role) =>
+      ["super_admin", "owner", "accountant", "auditor"].includes(role),
+    );
   // The manager shop report is role-gated to exactly branch_manager —
   // it is never granted through extra_menus or canWriteHq, so an HQ
   // writer or an owner never sees a "my shop" entry for a shop that
@@ -234,7 +242,16 @@ export function menuKeyForPath(path: string): MenuKey | null {
   );
   if (direct) return direct.key;
   const adminRoute = (
-    ["branches", "users", "audit", "settings", "boss", "my-shop-report", "nightly-reports"] as const
+    [
+      "branches",
+      "users",
+      "audit",
+      "settings",
+      "boss",
+      "accounting",
+      "my-shop-report",
+      "nightly-reports",
+    ] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;
   return null;
