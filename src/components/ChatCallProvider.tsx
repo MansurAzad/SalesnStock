@@ -55,6 +55,7 @@ import { consumeOpenCall } from "@/lib/open-call";
 import { OPEN_CALL_EVENT, START_CALL_EVENT, dispatchChatUnreadRefresh } from "@/lib/messenger";
 import { UserAvatar } from "./UserAvatar";
 import { CallRecorder, uploadCallRecording } from "@/lib/call-recording";
+import { installRingtoneUnlock, startRing } from "@/lib/ringtone";
 
 /**
  * Audio/video-call owner (Phase 2 + 0098). Mounted once in the authenticated layout
@@ -732,46 +733,23 @@ export function ChatCallProvider() {
     return () => clearInterval(id);
   }, [active]);
 
-  // ------------------------------------------- ringtone + vibration
+  // --------------------------------- ringtone + ringback + vibration
+  // Unlock the shared AudioContext on the first tap anywhere, so a
+  // ring arriving later can actually sound (autoplay policy).
   useEffect(() => {
-    if (!active || screen !== "incoming") return;
-    let ctx: AudioContext | null = null;
-    let beepTimer: ReturnType<typeof setInterval> | null = null;
-    const beep = () => {
-      try {
-        ctx ??= new AudioContext();
-        void ctx.resume().catch(() => {});
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.frequency.value = 880;
-        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.05);
-        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.9);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.95);
-      } catch {
-        // Autoplay policy may silence the tone until a tap; the push
-        // notification sound + vibration still alert the user.
-      }
-      try {
-        navigator.vibrate?.([400, 200, 400]);
-      } catch {
-        // Vibration is best-effort.
-      }
-    };
-    beep();
-    beepTimer = setInterval(beep, 2_000);
-    return () => {
-      if (beepTimer) clearInterval(beepTimer);
-      try {
-        navigator.vibrate?.(0);
-      } catch {
-        // ignore
-      }
-      void ctx?.close().catch(() => {});
-    };
-  }, [active, screen]);
+    installRingtoneUnlock();
+  }, []);
+
+  const ringKind = screen === "incoming" ? "incoming" : screen === "outgoing" ? "outgoing" : null;
+  const ringCallId = ringKind ? (active?.call.id ?? null) : null;
+  useEffect(() => {
+    if (!ringKind || !ringCallId) return;
+    // Incoming: loud ringtone + vibration. Outgoing: ringback tone
+    // so the caller hears the other phone ringing. Stops on answer,
+    // reject, cancel or timeout (screen change / unmount).
+    const stop = startRing(ringKind);
+    return stop;
+  }, [ringKind, ringCallId]);
 
   // Unmount cleanup (M5): never leak a live mic/engine/timer when
   // the layout unmounts (sign-out, route teardown).
@@ -865,7 +843,6 @@ export function ChatCallProvider() {
         setActionBusy(false);
       }
       // answerOnce below reads only refs + the two deps.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     },
     [ensureEngine, finishWith],
   );
