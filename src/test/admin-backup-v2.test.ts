@@ -16,6 +16,7 @@ import {
   BACKUP_SCHEMA_VERSION,
   BACKUP_TABLES,
   EXCLUDED_TABLES,
+  LEGACY_LIVE_ONLY_TABLES,
   RESET_SCOPE_TABLES,
   TELEGRAM_PART_MAX_BYTES,
   autoBackupRetryDue,
@@ -75,10 +76,29 @@ describe("0089 journal + completeness", () => {
     for (const table of all) {
       expect(classified.has(table), `table ${table} is not classified for backup`).toBe(true);
     }
-    // 76 backed up + admin_backups + 3 staging = 80 known tables.
-    expect(BACKUP_TABLES).toHaveLength(76);
-    expect(new Set(BACKUP_TABLES).size).toBe(76);
-    for (const table of BACKUP_TABLES) expect(all.has(table)).toBe(true);
+    // 82 backed up + admin_backups + 3 staging = 86 known tables.
+    expect(BACKUP_TABLES).toHaveLength(82);
+    expect(new Set(BACKUP_TABLES).size).toBe(82);
+    for (const table of BACKUP_TABLES) {
+      // Legacy live-only tables exist on production but are created
+      // by no migration (0097 guard, 2026-12-15); every other backed
+      // up table must be created by a migration.
+      if (table in LEGACY_LIVE_ONLY_TABLES) expect(all.has(table)).toBe(false);
+      else expect(all.has(table), `table ${table} not created by any migration`).toBe(true);
+    }
+    // The six legacy tables are backed up, never excluded.
+    expect(Object.keys(LEGACY_LIVE_ONLY_TABLES).sort()).toEqual([
+      "chat_call_signals",
+      "chat_conversation_members",
+      "daily_cash",
+      "employee_attendance",
+      "salary_payments",
+      "transfers",
+    ]);
+    for (const table of Object.keys(LEGACY_LIVE_ONLY_TABLES)) {
+      expect(BACKUP_TABLES).toContain(table);
+      expect(EXCLUDED_TABLES).not.toHaveProperty(table);
+    }
   });
 
   it("previously-missing tables and buckets are covered", () => {
@@ -145,6 +165,8 @@ describe("0089 journal + completeness", () => {
       mig95Raw.toLowerCase() +
       mig97Raw.toLowerCase();
     for (const table of BACKUP_TABLES) expect(migAll).toContain(`'${table}'`);
+    expect(mig97Raw.toLowerCase()).toContain("backup allowlist is not 82 tables");
+    expect(mig97Raw.toLowerCase()).toContain("legacy live-only tables are not classified");
     expect(mig).toContain("unclassified public tables would be omitted from backups");
     expect(mig).toContain("admin-backups");
     expect(mig).toContain("auto_backup_telegram_enabled");
@@ -199,6 +221,18 @@ describe("reset scopes are explicit", () => {
     expect(op).toContain("sales");
     expect(op).toContain("due_reminders");
     expect(op).toContain("service_cases");
+    // Legacy operational data clears in every scope, like its
+    // successors; legacy chat tables are kept until factory.
+    for (const legacy of ["transfers", "employee_attendance", "salary_payments", "daily_cash"]) {
+      expect(op).toContain(legacy);
+      expect(RESET_SCOPE_TABLES.master).toContain(legacy);
+      expect(RESET_SCOPE_TABLES.factory).toContain(legacy);
+    }
+    for (const legacyChat of ["chat_conversation_members", "chat_call_signals"]) {
+      expect(op).not.toContain(legacyChat);
+      expect(RESET_SCOPE_TABLES.master).not.toContain(legacyChat);
+      expect(RESET_SCOPE_TABLES.factory).toContain(legacyChat);
+    }
   });
 
   it("master adds branches/products/employees/nightly, keeps users+chat", () => {
@@ -227,7 +261,7 @@ describe("reset scopes are explicit", () => {
     expect(factory).not.toContain("profiles");
     expect(factory).not.toContain("user_roles");
     expect(factory).not.toContain("app_settings");
-    expect(factory).toHaveLength(73);
+    expect(factory).toHaveLength(79);
     expect(mig).toContain("delete from public.admin_backups");
     expect(mig).toContain("auto_backup_telegram_enabled = false");
     expect(mig).toContain("where user_id <> _actor");
@@ -274,6 +308,13 @@ describe("manifest validation", () => {
     const m2 = validManifest();
     m2.buckets = m2.buckets.filter((b) => b.bucket !== "call-recordings");
     expect(validateManifest(m2).problems.join(" ")).toContain("call-recordings");
+  });
+
+  it("accepts a pre-fix backup that does not list the legacy tables", () => {
+    const m = validManifest();
+    m.tables = m.tables.filter((t) => !(t.name in LEGACY_LIVE_ONLY_TABLES));
+    expect(m.tables).toHaveLength(76);
+    expect(validateManifest(m).problems).toEqual([]);
   });
 
   it("refuses newer schema and unsafe storage paths", () => {
@@ -607,7 +648,7 @@ describe("stub export -> validate round-trip", () => {
       label: "stub",
       backupDate: null,
     });
-    expect(manifest.tables).toHaveLength(76);
+    expect(manifest.tables).toHaveLength(82);
     expect(manifest.totalRows).toBe(5);
     expect(manifest.totalStorageObjects).toBe(3);
     expect(manifest.buckets.map((b) => b.bucket)).toEqual([...BACKUP_BUCKETS]);
