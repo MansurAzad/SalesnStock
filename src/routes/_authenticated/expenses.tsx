@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { enqueue, isNetworkError, useOnline } from "@/lib/offline";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
+import { setGlobalBranch } from "@/lib/global-branch";
 import { taka, useBranches, useMe } from "@/lib/erp";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -384,6 +385,7 @@ function Expenses() {
     void invalidateAfterCrud(qc);
   }
   function editExpense(e: (typeof data)[number]) {
+    setGlobalBranch(e.branch_id);
     setBranch(e.branch_id);
     setEditingId(e.id);
     setF({

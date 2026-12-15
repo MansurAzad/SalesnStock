@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { adaptGlobalBranch, getGlobalBranch, setGlobalBranch } from "@/lib/global-branch";
+import {
+  adaptGlobalBranch,
+  getGlobalBranch,
+  resolvePickerBranch,
+  setGlobalBranch,
+} from "@/lib/global-branch";
 
 const IDS = ["branch-a", "branch-b"];
 
@@ -34,5 +39,25 @@ describe("global branch selection", () => {
     expect(getGlobalBranch()).toBe("all");
     setGlobalBranch("");
     expect(getGlobalBranch()).toBe("all");
+  });
+});
+
+describe("resolvePickerBranch (live sync regression)", () => {
+  it("applies nothing while branches are still loading", () => {
+    expect(resolvePickerBranch("branch-b", true, [], "")).toBeNull();
+    expect(resolvePickerBranch("all", true, [], "branch-a")).toBeNull();
+  });
+  it("Dashboard branch overrides a stale local/URL value on every page", () => {
+    expect(resolvePickerBranch("branch-b", true, IDS, "branch-a")).toBe("branch-b");
+    expect(resolvePickerBranch("branch-b", true, IDS, "all")).toBe("branch-b");
+    expect(resolvePickerBranch("branch-b", false, IDS, "branch-a")).toBe("branch-b");
+  });
+  it("All branches overrides a stale single branch on allowAll pages", () => {
+    expect(resolvePickerBranch("all", true, IDS, "branch-a")).toBe("all");
+    expect(resolvePickerBranch("all", false, IDS, "branch-a")).toBeNull();
+  });
+  it("already in sync applies nothing", () => {
+    expect(resolvePickerBranch("branch-b", true, IDS, "branch-b")).toBeNull();
+    expect(resolvePickerBranch("all", true, IDS, "all")).toBeNull();
   });
 });
