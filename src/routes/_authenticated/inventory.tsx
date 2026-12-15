@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, Download, Filter, RefreshCw, X } from "lucid
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
+import { setGlobalBranch } from "@/lib/global-branch";
 import { ScanButton } from "@/components/BarcodeScanner";
 import {
   canAddProduct,
@@ -164,7 +165,10 @@ function Inventory() {
     // picker then stays stuck on "Branch", the product form has no branch,
     // and Brand never prefills. (The dashboard has no such sync effect,
     // which is why the same user's branch shows there but not here.)
-    if (search.branch !== undefined) setBranch(search.branch);
+    if (search.branch !== undefined) {
+      setGlobalBranch(search.branch);
+      setBranch(search.branch);
+    }
     setStatus(search.status ?? "in_stock");
     setQ(search.q ?? "");
     setBrandFilter(search.brand ?? "any");
@@ -840,7 +844,10 @@ function Inventory() {
           <ProductsTab
             branchId={branch}
             branches={branches}
-            onSelectBranch={setBranch}
+            onSelectBranch={(id) => {
+              setGlobalBranch(id);
+              setBranch(id);
+            }}
             canAdd={
               !!me &&
               canAddProduct({

@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/BranchPicker";
 import { useBranches, useMe } from "@/lib/erp";
+import { adaptGlobalBranch, setGlobalBranch, useGlobalBranch } from "@/lib/global-branch";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
@@ -122,6 +123,17 @@ function InsightsPage() {
   const { data: branches = [] } = useBranches();
   const [q, setQ] = useState("");
   const [branch, setBranch] = useState<string>("");
+  const globalBranch = useGlobalBranch();
+  // Global branch selection: "" here means All branches.
+  useEffect(() => {
+    if (!me?.isHq) return;
+    const adapted = adaptGlobalBranch(
+      globalBranch,
+      true,
+      branches.map((b) => b.id),
+    );
+    if (adapted) setBranch(adapted === "all" ? "" : adapted);
+  }, [me?.isHq, globalBranch, branches]);
   const [days, setDays] = useState(30);
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
@@ -188,7 +200,10 @@ function InsightsPage() {
               className="rounded-md border bg-background px-2 py-1"
               aria-label="Branch"
               value={branch}
-              onChange={(e) => setBranch(e.target.value)}
+              onChange={(e) => {
+                setGlobalBranch(e.target.value || "all");
+                setBranch(e.target.value);
+              }}
             >
               <option value="">All branches</option>
               {branches.map((b) => (
