@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   CALL_RING_TIMEOUT_MS,
+  DEFAULT_ICE_SERVERS,
   callChannelName,
+  callKindLabelBn,
+  incomingCallLabelBn,
+  normalizeCallKind,
   callDurationSeconds,
   callResultLabel,
   callScreenFor,
@@ -38,6 +42,7 @@ function call(overrides: Partial<ChatCall> = {}): ChatCall {
     caller_id: OTHER,
     callee_id: ME,
     status: "ringing",
+    kind: "audio",
     started_at: new Date(T0).toISOString(),
     answered_at: null,
     ended_at: null,
@@ -298,5 +303,63 @@ describe("call-log message preview", () => {
   it("list preview shows the Bangla call-log line", () => {
     expect(messagePreview(log)).toBe("📞 মিসড অডিও কল");
     expect(listPreview(log, (s) => s)).toBe("📞 মিসড অডিও কল");
+  });
+});
+
+describe("call kind (migration 0098 video calls)", () => {
+  it("normalizes anything unknown to audio", () => {
+    expect(normalizeCallKind("video")).toBe("video");
+    expect(normalizeCallKind("audio")).toBe("audio");
+    for (const junk of [undefined, null, "", "VIDEO", 42, {}]) {
+      expect(normalizeCallKind(junk)).toBe("audio");
+    }
+  });
+
+  it("Bangla kind + incoming labels", () => {
+    expect(callKindLabelBn("video")).toBe("ভিডিও কল");
+    expect(callKindLabelBn("audio")).toBe("অডিও কল");
+    expect(incomingCallLabelBn("video")).toBe("ভিডিও কল আসছে…");
+    expect(incomingCallLabelBn("audio")).toBe("অডিও কল আসছে…");
+  });
+
+  it("missed video call result label; audio wording unchanged", () => {
+    expect(callResultLabel(call({ status: "missed", kind: "video" }), ME)).toBe("মিসড ভিডিও কল");
+    expect(callResultLabel(call({ status: "missed", kind: "audio" }), ME)).toBe("মিসড কল");
+    expect(
+      callResultLabel(
+        call({ status: "missed", kind: "video", caller_id: ME, callee_id: OTHER }),
+        ME,
+      ),
+    ).toBe("কল ধরা হয়নি");
+  });
+
+  it("default ICE is STUN-only with several servers (no hardcoded TURN)", () => {
+    const urls = DEFAULT_ICE_SERVERS.flatMap((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]));
+    expect(urls.length).toBeGreaterThanOrEqual(4);
+    expect(urls.every((u) => u.startsWith("stun:"))).toBe(true);
+    expect(JSON.stringify(DEFAULT_ICE_SERVERS)).not.toContain("turn:");
+    expect(DEFAULT_ICE_SERVERS.every((s) => !s.username && !s.credential)).toBe(true);
+  });
+});
+
+describe("incoming video-call push payload", () => {
+  it("video kind rings as ভিডিও কল; omitted kind stays audio", () => {
+    const video = buildCallPushPayload({
+      callId: "call-10",
+      conversationId: "conv-10",
+      callerName: "Rahim Uddin",
+      kind: "video",
+    });
+    expect(video.body).toBe("ভিডিও কল আসছে…");
+    expect(video.title).toBe("Rahim Uddin");
+    expect(video.tag).toBe("call-call-10");
+    const junk = buildCallPushPayload({
+      callId: "call-11",
+      conversationId: "conv-11",
+      callerName: "",
+      kind: "something-else",
+    });
+    expect(junk.body).toBe("অডিও কল আসছে…");
+    expect(junk.title).toBe("অডিও কল");
   });
 });

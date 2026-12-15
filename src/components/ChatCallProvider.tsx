@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Phone, PhoneOff, Volume1, Volume2 } from "lucide-react";
+import {
+  Mic,
+  MicOff,
+  Phone,
+  PhoneOff,
+  SwitchCamera,
+  Video,
+  VideoOff,
+  Volume1,
+  Volume2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useMe } from "@/lib/erp";
 import {
   callDurationSeconds,
+  callKindLabelBn,
+  incomingCallLabelBn,
   callResultLabel,
   callScreenFor,
   formatCallDuration,
@@ -15,6 +27,7 @@ import {
   ringRemainingMs,
   shouldShowIncoming,
   type ChatCall,
+  type ChatCallKind,
 } from "@/lib/chat-call";
 import {
   acceptChatCall,
@@ -33,6 +46,7 @@ import {
 } from "@/lib/call-api";
 import {
   CallEngine,
+  cameraErrorLabel,
   micErrorLabel,
   openMicrophone,
   type CallConnectionState,
@@ -43,7 +57,7 @@ import { UserAvatar } from "./UserAvatar";
 import { CallRecorder, uploadCallRecording } from "@/lib/call-recording";
 
 /**
- * Audio-call owner (Phase 2). Mounted once in the authenticated layout
+ * Audio/video-call owner (Phase 2 + 0098). Mounted once in the authenticated layout
  * (normal pages AND the owner fullscreen /boss) and always listening —
  * unlike the Messenger panel, which unmounts its UI when closed. It:
  *  - watches chat_calls over Realtime for incoming rings addressed to
@@ -79,6 +93,13 @@ export function ChatCallProvider() {
   /** Actual recorder state for the banner (M6), not a static claim. */
   const [recordingState, setRecordingState] = useState<"recording" | "not-recording" | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  // Video (0098): my camera, peer camera, PiP swap, preview streams.
+  const [cameraOn, setCameraOn] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<"user" | "environment">("user");
+  const [remoteVideoOn, setRemoteVideoOn] = useState(false);
+  const [swapped, setSwapped] = useState(false);
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteVideoStream, setRemoteVideoStream] = useState<MediaStream | null>(null);
 
   const activeRef = useRef<ActiveCall | null>(null);
   activeRef.current = active;
@@ -87,6 +108,9 @@ export function ChatCallProvider() {
   const offerSentForRef = useRef<string | null>(null);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const mainVideoRef = useRef<HTMLVideoElement | null>(null);
+  const pipVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraBusyRef = useRef(false);
   const myIdRef = useRef<string | null>(null);
   myIdRef.current = myId;
   // Call recording (0085): one recorder per connected call, started
@@ -134,6 +158,9 @@ export function ChatCallProvider() {
   }, []);
 
   const closeEngine = useCallback(() => {
+    setRemoteVideoOn(false);
+    setRemoteVideoStream(null);
+    setSwapped(false);
     finalizeRecording(engineCallIdRef.current);
     engineRef.current?.close();
     engineRef.current = null;
@@ -196,7 +223,7 @@ export function ChatCallProvider() {
       setRecordingState(null);
       setActive((current) => ({
         call,
-        otherName: otherName ?? current?.otherName ?? "অডিও কল",
+        otherName: otherName ?? current?.otherName ?? callKindLabelBn(call.kind),
         otherAvatarUrl: otherAvatarUrl ?? current?.otherAvatarUrl ?? null,
       }));
       dispatchChatUnreadRefresh();
@@ -274,6 +301,20 @@ export function ChatCallProvider() {
             );
             startRecordingIfReady(call.id);
           },
+          onRemoteVideoStream: (stream, hasVideo) => {
+            setRemoteVideoStream(stream);
+            setRemoteVideoOn(hasVideo);
+            if (!hasVideo) setSwapped(false);
+          },
+          onLocalStream: (stream) => setLocalStream(stream),
+          onCameraState: (on) => {
+            setCameraOn(on);
+            if (!on) setSwapped(false);
+          },
+          onCameraError: (e) => {
+            // Camera denied/missing: call continues audio-only.
+            toast.error(cameraErrorLabel(e));
+          },
           onConnectionState: (state) => {
             if (state !== "closed") {
               connectionRef.current = state;
@@ -338,7 +379,7 @@ export function ChatCallProvider() {
       setConnection("connecting");
       setActive({
         call,
-        otherName: otherNameHint ?? "অডিও কল",
+        otherName: otherNameHint ?? callKindLabelBn(call.kind),
         otherAvatarUrl: otherAvatarHint ?? null,
       });
       const otherId = otherPartyId(call, meId);
@@ -371,7 +412,9 @@ export function ChatCallProvider() {
       setNeedsResumeTap(null);
       if (call.status === "accepted" || (call.status === "ringing" && iAmCaller)) {
         try {
-          await engine.prepareMedia();
+          // Caller ringing on a video call: camera opens now so the
+          // local preview shows while it rings (fallback = audio).
+          await engine.prepareMedia({ video: call.kind === "video" });
         } catch (e) {
           setError(micErrorLabel(e));
           if (call.status === "ringing" && iAmCaller) {
@@ -405,7 +448,7 @@ export function ChatCallProvider() {
     try {
       const engine = await ensureEngine(current.call);
       if (!engine) return;
-      await engine.prepareMedia();
+      await engine.prepareMedia({ video: current.call.kind === "video" });
       setNeedsResumeTap(null);
       engine.announceReady();
       if (current.call.caller_id === meId && offerSentForRef.current !== current.call.id) {
@@ -453,8 +496,10 @@ export function ChatCallProvider() {
           conversationId: string;
           otherName: string;
           otherAvatarUrl?: string | null;
+          kind?: ChatCallKind;
         }>
       ).detail;
+      const kind: ChatCallKind = detail?.kind === "video" ? "video" : "audio";
       if (!detail?.conversationId) return;
       const current = activeRef.current;
       if (current && !isTerminalCallStatus(current.call.status)) return;
@@ -477,12 +522,13 @@ export function ChatCallProvider() {
               caller_id: myId,
               callee_id: "",
               status: "cancelled",
+              kind,
               started_at: new Date().toISOString(),
               answered_at: null,
               ended_at: new Date().toISOString(),
               created_at: new Date().toISOString(),
             },
-            otherName: detail.otherName || "অডিও কল",
+            otherName: detail.otherName || callKindLabelBn(kind),
             otherAvatarUrl: detail.otherAvatarUrl ?? null,
           });
           setError(micErrorLabel(err));
@@ -492,7 +538,7 @@ export function ChatCallProvider() {
           return;
         }
         try {
-          const call = await createChatCall(detail.conversationId);
+          const call = await createChatCall(detail.conversationId, kind);
           if (isTerminalCallStatus(call.status)) {
             // Busy (or already finished): honest result screen.
             finishWith(call, detail.otherName, detail.otherAvatarUrl ?? null);
@@ -746,6 +792,59 @@ export function ChatCallProvider() {
     [],
   );
 
+  // Wake lock during a live call: the screen must not sleep (and
+  // kill camera/ring) mid-conversation. Best-effort; re-requested
+  // when the tab becomes visible again (the OS drops it on hide).
+  useEffect(() => {
+    if (!active || isTerminalCallStatus(active.call.status)) return;
+    let lock: { release: () => Promise<void> } | null = null;
+    let cancelled = false;
+    const request = async () => {
+      try {
+        const nav = navigator as Navigator & {
+          wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
+        };
+        const next = await nav.wakeLock?.request("screen");
+        if (cancelled) void next?.release().catch(() => {});
+        else lock = next ?? null;
+      } catch {
+        // Unsupported / not visible: call continues without it.
+      }
+    };
+    void request();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void request();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      void lock?.release().catch(() => {});
+    };
+  }, [active]);
+
+  // Attach preview/remote streams to the <video> elements. Which
+  // stream is main vs PiP depends on swap + screen; audio always
+  // plays through the hidden <audio> element (speaker/recording).
+  const mainIsLocal = cameraOn && (screen === "outgoing" || (screen === "in-call" && swapped));
+  const mainIsRemote = remoteVideoOn && screen === "in-call" && !swapped;
+  const pipIsLocal = cameraOn && screen === "in-call" && !swapped;
+  const pipIsRemote = remoteVideoOn && screen === "in-call" && swapped;
+  useEffect(() => {
+    const main = mainVideoRef.current;
+    if (main) {
+      const stream = mainIsLocal ? localStream : mainIsRemote ? remoteVideoStream : null;
+      if (main.srcObject !== stream) main.srcObject = stream;
+      if (stream) void main.play().catch(() => {});
+    }
+    const pip = pipVideoRef.current;
+    if (pip) {
+      const stream = pipIsLocal ? localStream : pipIsRemote ? remoteVideoStream : null;
+      if (pip.srcObject !== stream) pip.srcObject = stream;
+      if (stream) void pip.play().catch(() => {});
+    }
+  }, [mainIsLocal, mainIsRemote, pipIsLocal, pipIsRemote, localStream, remoteVideoStream, screen]);
+
   // Speaker toggle only where setSinkId exists.
   useEffect(() => {
     const el = audioRef.current as (HTMLAudioElement & { setSinkId?: unknown }) | null;
@@ -753,28 +852,33 @@ export function ChatCallProvider() {
   }, [active]);
 
   // ------------------------------------------------------------ actions
-  const answer = useCallback(async () => {
-    const current = activeRef.current;
-    if (!current || actionBusyRef.current) return;
-    actionBusyRef.current = true;
-    setActionBusy(true);
-    try {
-      await answerOnce(current);
-    } finally {
-      actionBusyRef.current = false;
-      setActionBusy(false);
-    }
-    // answerOnce below reads only refs + the two deps.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ensureEngine, finishWith]);
+  const answer = useCallback(
+    async (withVideo: boolean) => {
+      const current = activeRef.current;
+      if (!current || actionBusyRef.current) return;
+      actionBusyRef.current = true;
+      setActionBusy(true);
+      try {
+        await answerOnce(current, withVideo);
+      } finally {
+        actionBusyRef.current = false;
+        setActionBusy(false);
+      }
+      // answerOnce below reads only refs + the two deps.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [ensureEngine, finishWith],
+  );
 
-  const answerOnce = async (current: ActiveCall) => {
+  const answerOnce = async (current: ActiveCall, withVideo: boolean) => {
     setError(null);
     const engine = await ensureEngine(current.call);
     try {
       // Mic BEFORE accepting: if it fails I stay on the incoming
       // screen with guidance instead of answering into silence.
-      await engine?.prepareMedia();
+      // Answering a video call audio-only leaves my camera off; I
+      // can still turn it on mid-call (no renegotiation).
+      await engine?.prepareMedia({ video: withVideo });
     } catch (e) {
       setError(micErrorLabel(e));
       return;
@@ -837,6 +941,31 @@ export function ChatCallProvider() {
     });
   }, []);
 
+  const toggleCamera = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine || cameraBusyRef.current) return;
+    cameraBusyRef.current = true;
+    try {
+      // On an audio call this is the video upgrade; on a video call
+      // it is the camera on/off toggle. Either way replaceTrack.
+      await engine.setCameraOn(!engine.cameraOn);
+      setCameraFacing(engine.cameraFacing);
+    } finally {
+      cameraBusyRef.current = false;
+    }
+  }, []);
+
+  const switchCamera = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine || cameraBusyRef.current) return;
+    cameraBusyRef.current = true;
+    try {
+      if (await engine.switchCamera()) setCameraFacing(engine.cameraFacing);
+    } finally {
+      cameraBusyRef.current = false;
+    }
+  }, []);
+
   const toggleSpeaker = useCallback(async () => {
     const el = audioRef.current as
       (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
@@ -859,14 +988,16 @@ export function ChatCallProvider() {
   if (!active && !starting && !error) return null;
 
   const call = active?.call;
-  const otherName = active?.otherName ?? "অডিও কল";
+  const otherName = active?.otherName ?? (call ? callKindLabelBn(call.kind) : "অডিও কল");
   const duration = call ? callDurationSeconds(call, nowMs) : null;
   const statusLine = !call
     ? "কল করা হচ্ছে…"
     : screen === "outgoing"
-      ? "কল করা হচ্ছে… রিং হচ্ছে"
+      ? call.kind === "video"
+        ? "ভিডিও কল করা হচ্ছে… রিং হচ্ছে"
+        : "কল করা হচ্ছে… রিং হচ্ছে"
       : screen === "incoming"
-        ? "অডিও কল আসছে…"
+        ? incomingCallLabelBn(call.kind)
         : screen === "in-call"
           ? connection === "connected"
             ? formatCallDuration(duration ?? 0)
@@ -876,36 +1007,91 @@ export function ChatCallProvider() {
                 ? "সংযোগ হচ্ছে না — নেটওয়ার্ক দেখুন"
                 : "সংযোগ হচ্ছে…"
           : callResultLabel(call, myId);
+  const hasMainVideo = mainIsLocal || mainIsRemote;
+  const hasPip = pipIsLocal || pipIsRemote;
+  const mirrorMain = mainIsLocal && cameraFacing === "user";
+  const mirrorPip = pipIsLocal && cameraFacing === "user";
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex flex-col items-center justify-between bg-[#063f3d] px-6 pt-[max(3rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] text-white print:hidden"
+      className="fixed inset-0 z-[70] flex flex-col items-center justify-between overflow-hidden bg-[#063f3d] px-6 pt-[max(3rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] text-white print:hidden"
       role="dialog"
-      aria-label="অডিও কল"
+      aria-label={call ? callKindLabelBn(call.kind) : "অডিও কল"}
     >
-      {/* Remote voice. autoPlay + the answer tap satisfy autoplay rules. */}
+      {/* Remote voice. autoPlay + the answer tap satisfy autoplay rules.
+          Video elements are muted: sound always comes through here so
+          speaker routing + recording keep one path. */}
       <audio ref={audioRef} autoPlay playsInline className="hidden" />
 
-      <div className="flex flex-col items-center gap-4 text-center">
-        <span className={screen === "incoming" ? "animate-pulse" : ""}>
-          <UserAvatar
-            name={otherName}
-            avatarPath={active?.otherAvatarUrl}
-            className="h-28 w-28"
-            textClassName="text-4xl"
+      {/* Fullscreen main video: remote normally, my preview while an
+          outgoing video call rings or after a PiP swap tap. */}
+      {hasMainVideo && (
+        <video
+          ref={mainVideoRef}
+          autoPlay
+          muted
+          playsInline
+          className="absolute inset-0 h-full w-full object-cover"
+          style={mirrorMain ? { transform: "scaleX(-1)" } : undefined}
+        />
+      )}
+      {hasMainVideo && (
+        <div
+          aria-hidden
+          className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/60 to-transparent"
+        />
+      )}
+      {hasMainVideo && (
+        <div
+          aria-hidden
+          className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/60 to-transparent"
+        />
+      )}
+
+      {/* Local PiP preview (tap to swap when both cameras are on). */}
+      {hasPip && (
+        <button
+          type="button"
+          aria-label="ছোট/বড় ছবি বদলান"
+          onClick={() => {
+            if (cameraOn && remoteVideoOn) setSwapped((v) => !v);
+          }}
+          className="absolute top-[max(6.5rem,env(safe-area-inset-top))] right-4 z-20 aspect-[3/4] w-24 overflow-hidden rounded-2xl border-2 border-white/60 bg-black shadow-xl sm:w-28"
+        >
+          <video
+            ref={pipVideoRef}
+            autoPlay
+            muted
+            playsInline
+            className="h-full w-full object-cover"
+            style={mirrorPip ? { transform: "scaleX(-1)" } : undefined}
           />
-        </span>
+        </button>
+      )}
+
+      <div className="relative z-10 flex flex-col items-center gap-4 text-center">
+        {!hasMainVideo && (
+          <span className={screen === "incoming" ? "animate-pulse" : ""}>
+            <UserAvatar
+              name={otherName}
+              avatarPath={active?.otherAvatarUrl}
+              className="h-28 w-28"
+              textClassName="text-4xl"
+            />
+          </span>
+        )}
         <div>
-          <div className="text-2xl font-bold break-words">{otherName}</div>
-          <div className="mt-1 text-base text-white/80" aria-live="polite">
+          <div className="text-2xl font-bold break-words drop-shadow">{otherName}</div>
+          <div className="mt-1 text-base text-white/85 drop-shadow" aria-live="polite">
             {statusLine}
           </div>
           {/* Recording transparency (0085): never secret. The red-dot
               notice stays for the whole connected call on BOTH
-              phones; ringing screens say the call will be recorded. */}
+              phones; ringing screens say the call will be recorded.
+              (Audio recording; wording unchanged for video calls.) */}
           {screen === "in-call" && needsResumeTap !== call?.id && (
             <div
-              className="mt-3 inline-flex items-center gap-2 rounded-full bg-black/30 px-4 py-1.5 text-sm font-bold"
+              className="mt-3 inline-flex items-center gap-2 rounded-full bg-black/40 px-4 py-1.5 text-sm font-bold"
               role="status"
             >
               <span
@@ -935,14 +1121,14 @@ export function ChatCallProvider() {
             </div>
           )}
           {(screen === "incoming" || screen === "outgoing") && (
-            <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-black/30 px-4 py-1.5 text-sm font-semibold text-white/90">
+            <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-black/40 px-4 py-1.5 text-sm font-semibold text-white/90">
               <span aria-hidden className="h-2.5 w-2.5 rounded-full bg-red-500" />
               এই কল রেকর্ড করা হবে
             </div>
           )}
         </div>
         {error && (
-          <p className="max-w-sm rounded-xl bg-white/10 px-4 py-3 text-sm leading-relaxed">
+          <p className="max-w-sm rounded-xl bg-black/40 px-4 py-3 text-sm leading-relaxed">
             {error}
           </p>
         )}
@@ -962,8 +1148,8 @@ export function ChatCallProvider() {
         )}
       </div>
 
-      <div className="flex items-end justify-center gap-8">
-        {screen === "incoming" && (
+      <div className="relative z-10 flex max-w-full flex-wrap items-end justify-center gap-x-5 gap-y-3 sm:gap-x-8">
+        {screen === "incoming" && call?.kind !== "video" && (
           <>
             <CallButton
               label="বাতিল"
@@ -976,29 +1162,84 @@ export function ChatCallProvider() {
               label="উত্তর দিন"
               className="animate-bounce bg-emerald-500"
               disabled={actionBusy}
-              onClick={() => void answer()}
+              onClick={() => void answer(false)}
               icon={<Phone className="h-8 w-8" />}
             />
           </>
         )}
+        {screen === "incoming" && call?.kind === "video" && (
+          <>
+            <CallButton
+              label="বাতিল"
+              className="bg-red-600"
+              disabled={actionBusy}
+              onClick={() => void hangUp()}
+              icon={<PhoneOff className="h-8 w-8" />}
+            />
+            <CallButton
+              label="অডিওতে উত্তর"
+              className="bg-white/20"
+              disabled={actionBusy}
+              onClick={() => void answer(false)}
+              icon={<Phone className="h-7 w-7" />}
+              small
+            />
+            <CallButton
+              label="ভিডিওতে উত্তর"
+              className="animate-bounce bg-emerald-500"
+              disabled={actionBusy}
+              onClick={() => void answer(true)}
+              icon={<Video className="h-8 w-8" />}
+            />
+          </>
+        )}
         {screen === "outgoing" && (
-          <CallButton
-            label="কল বাতিল"
-            className="bg-red-600"
-            disabled={actionBusy}
-            onClick={() => void hangUp()}
-            icon={<PhoneOff className="h-8 w-8" />}
-          />
+          <>
+            {call?.kind === "video" && (
+              <CallButton
+                label={cameraOn ? "ক্যামেরা বন্ধ" : "ক্যামেরা চালু"}
+                className={cameraOn ? "bg-white/20" : "bg-white text-[#063f3d]"}
+                onClick={() => void toggleCamera()}
+                icon={cameraOn ? <Video className="h-7 w-7" /> : <VideoOff className="h-7 w-7" />}
+                small
+              />
+            )}
+            <CallButton
+              label="কল বাতিল"
+              className="bg-red-600"
+              disabled={actionBusy}
+              onClick={() => void hangUp()}
+              icon={<PhoneOff className="h-8 w-8" />}
+            />
+            {cameraOn && (
+              <CallButton
+                label="ক্যামেরা ঘোরান"
+                className="bg-white/20"
+                onClick={() => void switchCamera()}
+                icon={<SwitchCamera className="h-7 w-7" />}
+                small
+              />
+            )}
+          </>
         )}
         {screen === "in-call" && (
           <>
             <CallButton
               label={muted ? "শব্দ চালু" : "নীরব"}
-              className={muted ? "bg-white text-[#063f3d]" : "bg-white/20"}
+              className={muted ? "bg-white text-[#063f3d]" : "bg-black/35"}
               onClick={toggleMute}
               icon={muted ? <MicOff className="h-7 w-7" /> : <Mic className="h-7 w-7" />}
               small
             />
+            {needsResumeTap !== call?.id && (
+              <CallButton
+                label={cameraOn ? "ক্যামেরা বন্ধ" : "ক্যামেরা চালু"}
+                className={cameraOn ? "bg-black/35" : "bg-white text-[#063f3d]"}
+                onClick={() => void toggleCamera()}
+                icon={cameraOn ? <Video className="h-7 w-7" /> : <VideoOff className="h-7 w-7" />}
+                small
+              />
+            )}
             <CallButton
               label="কল শেষ"
               className="bg-red-600"
@@ -1006,10 +1247,19 @@ export function ChatCallProvider() {
               onClick={() => void hangUp()}
               icon={<PhoneOff className="h-8 w-8" />}
             />
+            {cameraOn && (
+              <CallButton
+                label="ক্যামেরা ঘোরান"
+                className="bg-black/35"
+                onClick={() => void switchCamera()}
+                icon={<SwitchCamera className="h-7 w-7" />}
+                small
+              />
+            )}
             {speakerSupported && (
               <CallButton
                 label={speakerOn ? "স্পিকার বন্ধ" : "স্পিকার"}
-                className={speakerOn ? "bg-white text-[#063f3d]" : "bg-white/20"}
+                className={speakerOn ? "bg-white text-[#063f3d]" : "bg-black/35"}
                 onClick={() => void toggleSpeaker()}
                 icon={speakerOn ? <Volume2 className="h-7 w-7" /> : <Volume1 className="h-7 w-7" />}
                 small

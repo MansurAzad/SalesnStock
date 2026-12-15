@@ -67,7 +67,7 @@ describe("0089 journal + completeness", () => {
     const at = journal.entries.findIndex((e) => e.idx === 89);
     expect(journal.entries[at]).toMatchObject({ idx: 89, tag: "0089_admin_backup_v2" });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 88, tag: "0088_nightly_delivery_log" });
-    expect(BACKUP_SCHEMA_VERSION).toBe(97);
+    expect(BACKUP_SCHEMA_VERSION).toBe(98);
   });
 
   it("every public table in every migration is classified", () => {
@@ -156,7 +156,8 @@ describe("0089 journal + completeness", () => {
   });
 
   it("migration allowlist matches the TS allowlist and guard fails unclassified", () => {
-    // Allowlist lives in 0089, extended by 0092-0097 (retailer/SR/supplier/stock/accounting tables).
+    // Allowlist lives in 0089, extended by 0092-0097 (retailer/SR/supplier/stock/accounting tables);
+    // 0098 adds only chat_calls.kind — chat_calls was already classified, no allowlist change.
     const migAll =
       mig +
       mig92Raw.toLowerCase() +
@@ -319,7 +320,7 @@ describe("manifest validation", () => {
 
   it("refuses newer schema and unsafe storage paths", () => {
     const m = validManifest();
-    m.schemaVersion = 98;
+    m.schemaVersion = 99;
     expect(validateManifest(m).problems.join(" ")).toContain("newer");
     const m2 = validManifest();
     m2.storage = [

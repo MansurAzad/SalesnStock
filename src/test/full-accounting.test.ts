@@ -306,12 +306,12 @@ describe("permissions", () => {
 
 describe("0097 migration contract", () => {
   const sql = mig97.toLowerCase();
-  it("journal idx 97 after 96, backup 82 tables / schema 97", () => {
+  it("journal idx 97 after 96, backup 82 tables / schema 98 (0098 video calls)", () => {
     const entries = (journal as { entries: { idx: number; tag: string }[] }).entries;
     const at = entries.findIndex((e) => e.idx === 97);
     expect(entries[at]).toMatchObject({ idx: 97, tag: "0097_full_accounting" });
     expect(entries[at - 1]).toMatchObject({ idx: 96 });
-    expect(BACKUP_SCHEMA_VERSION).toBe(97);
+    expect(BACKUP_SCHEMA_VERSION).toBe(98);
     expect(BACKUP_TABLES).toHaveLength(82);
     for (const t of [
       "chart_of_accounts",

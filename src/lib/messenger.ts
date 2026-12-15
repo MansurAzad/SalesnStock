@@ -41,14 +41,16 @@ export function startChatCall(
   conversationId: string,
   otherName: string,
   otherAvatarUrl?: string | null,
+  kind: "audio" | "video" = "audio",
 ): void {
   window.dispatchEvent(
     new CustomEvent<{
       conversationId: string;
       otherName: string;
       otherAvatarUrl: string | null;
+      kind: "audio" | "video";
     }>(START_CALL_EVENT, {
-      detail: { conversationId, otherName, otherAvatarUrl: otherAvatarUrl ?? null },
+      detail: { conversationId, otherName, otherAvatarUrl: otherAvatarUrl ?? null, kind },
     }),
   );
 }

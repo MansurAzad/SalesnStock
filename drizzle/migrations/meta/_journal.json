@@ -687,6 +687,13 @@
       "when": 1798227289347,
       "tag": "0097_full_accounting",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798313689347,
+      "tag": "0098_video_calls",
+      "breakpoints": true
     }
   ]
 }

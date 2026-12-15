@@ -1,14 +1,16 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  normalizeCallKind,
   shapeIceServers,
   type ChatCall,
+  type ChatCallKind,
   type ChatCallStatus,
   type IceServerConfig,
 } from "@/lib/chat-call";
 
 /**
- * Audio-call data layer (Phase 2). All state changes go through the
+ * Audio/video-call data layer (Phase 2 + 0098). All state changes go through the
  * SECURITY DEFINER RPCs of migration 0082 — the client never writes
  * chat_calls directly (RLS grants SELECT-own only). chat_calls is not
  * in the generated Database type yet, so queries use the same
@@ -22,6 +24,8 @@ interface CallRow {
   caller_id: string;
   callee_id: string;
   status: string;
+  /** Migration 0098; absent on pre-0098 rows -> audio. */
+  kind?: string | null;
   started_at: string;
   answered_at: string | null;
   ended_at: string | null;
@@ -35,6 +39,7 @@ export function toChatCall(row: CallRow): ChatCall {
     caller_id: row.caller_id,
     callee_id: row.callee_id,
     status: row.status as ChatCallStatus,
+    kind: normalizeCallKind(row.kind),
     started_at: row.started_at,
     answered_at: row.answered_at ?? null,
     ended_at: row.ended_at ?? null,
@@ -57,8 +62,11 @@ async function rpcCall(fn: string, args: Record<string, string>): Promise<ChatCa
  * caller is the OTHER person means they called me at the same moment
  * — the UI shows the incoming screen for it.
  */
-export function createChatCall(conversationId: string): Promise<ChatCall> {
-  return rpcCall("create_chat_call", { _conversation: conversationId });
+export function createChatCall(
+  conversationId: string,
+  kind: ChatCallKind = "audio",
+): Promise<ChatCall> {
+  return rpcCall("create_chat_call", { _conversation: conversationId, _kind: kind });
 }
 
 export function acceptChatCall(callId: string): Promise<ChatCall> {
