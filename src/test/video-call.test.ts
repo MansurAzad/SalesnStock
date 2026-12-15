@@ -84,14 +84,17 @@ describe("video calls migration (0098)", () => {
 });
 
 describe("call engine reliability + video wiring", () => {
-  it("ICE config: max-bundle + candidate pool; TURN stays env-only", () => {
-    expect(engineRaw).toContain('bundlePolicy: "max-bundle"');
-    expect(engineRaw).toContain("iceCandidatePoolSize: 4");
+  it("ICE config: plain pre-video PeerConnection (PR70 bundle broke mobile connect); TURN env-only", () => {
+    expect(engineRaw).toContain("new RTCPeerConnection({ iceServers: this.opts.iceServers })");
+    expect(engineRaw).not.toContain('bundlePolicy: "max-bundle"');
+    expect(engineRaw).not.toContain("iceCandidatePoolSize");
     expect(engineRaw).not.toContain("turn:");
+    // 'ready' must never restart ICE while still checking.
+    expect(engineRaw).not.toContain('ice === "failed" || ice === "checking"');
   });
 
   it("connect watchdog forces ICE restart, then terminal failed", () => {
-    expect(engineRaw).toContain("CALL_CONNECT_TIMEOUT_MS = 25_000");
+    expect(engineRaw).toContain("CALL_CONNECT_TIMEOUT_MS = 60_000");
     expect(engineRaw).toContain("armWatchdog");
     expect(engineRaw).toContain("connect watchdog fired");
     expect(engineRaw).toContain("MAX_RESTART_ATTEMPTS = 3");

@@ -74,7 +74,7 @@ export interface CallEngineEvents {
  * are capped (MAX_RESTART_ATTEMPTS) and then the call fails honestly
  * instead of spinning on "সংযোগ হচ্ছে…" forever.
  */
-export const CALL_CONNECT_TIMEOUT_MS = 25_000;
+export const CALL_CONNECT_TIMEOUT_MS = 60_000;
 export const MAX_RESTART_ATTEMPTS = 3;
 /** Signaling rejoin backoff after a post-subscribe channel drop. */
 export const SIGNALING_REJOIN_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
@@ -374,15 +374,10 @@ export class CallEngine {
       this.localStream = null;
       return { cameraOn: false };
     }
-    const pc = new RTCPeerConnection({
-      iceServers: this.opts.iceServers,
-      // One transport for audio+video: fewer candidates to gather,
-      // faster connect, one path to keep alive on flaky networks.
-      bundlePolicy: "max-bundle",
-      // Pre-gather candidates so the offer/answer exchange does not
-      // wait on STUN round-trips.
-      iceCandidatePoolSize: 4,
-    });
+    // Plain config, exactly as the pre-video build that connected
+    // reliably: max-bundle + candidate pooling (PR70) coincided
+    // with calls ringing but never connecting on mobile networks.
+    const pc = new RTCPeerConnection({ iceServers: this.opts.iceServers });
     this.pc = pc;
     for (const track of this.localStream.getAudioTracks()) {
       pc.addTrack(track, this.localStream);
@@ -686,7 +681,7 @@ export class CallEngine {
         // in its scheduleRestart.
         if (this.opts.isCaller && this.pc) {
           const ice = this.pc.iceConnectionState;
-          if (this.answered && (ice === "disconnected" || ice === "failed" || ice === "checking")) {
+          if (this.answered && (ice === "disconnected" || ice === "failed")) {
             // Throttle: a flapping peer channel must not restart
             // ICE in a tight loop.
             if (Date.now() - this.lastReadyRestartAt < 5_000) return;
