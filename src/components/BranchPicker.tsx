@@ -6,7 +6,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { defaultPickerBranch, isDealerHouseManager, useBranches, useMe } from "@/lib/erp";
-import { adaptGlobalBranch, setGlobalBranch, useGlobalBranch } from "@/lib/global-branch";
+import { resolvePickerBranch, setGlobalBranch, useGlobalBranch } from "@/lib/global-branch";
 import { useT } from "@/lib/i18n";
 import { useEffect, useRef, type ReactNode } from "react";
 
@@ -34,11 +34,6 @@ export function BranchPicker({
   useEffect(() => {
     onChangeRef.current = onChange;
   });
-  // The global value this picker last applied. Sync runs on mount and
-  // when the global choice changes — never fights a page's own local
-  // branch change (e.g. inventory brand pick) while global is unchanged.
-  const appliedGlobalRef = useRef<string | null | undefined>(undefined);
-
   useEffect(() => {
     if (!me) return;
     if (!me.isHq && !dealerHouseManager) {
@@ -47,25 +42,30 @@ export function BranchPicker({
       if (me.branch_id && value !== me.branch_id) onChangeRef.current(me.branch_id);
       return;
     }
-    // A page already showing "All branches" by default (Dashboard,
-    // Accounting) records it as the global choice, so every other
-    // page shows All branches too instead of its own default.
-    if (!globalBranch && allowAll && me.isHq && value === "all") {
-      setGlobalBranch("all");
-      return;
-    }
     // Global branch selection (2026-12-15): a branch / All branches
     // chosen on the Dashboard or any page stays selected everywhere.
-    const adapted = adaptGlobalBranch(
+    // Always enforce the adapted global value once branches are
+    // loaded — an explicit pick writes the global first, so this
+    // never fights the user, and a stale local/URL value can never
+    // outlive the global choice. While branches load, apply
+    // nothing: page defaults must not overwrite the global choice.
+    if (branches.length === 0) return;
+    const resolved = resolvePickerBranch(
       globalBranch,
       allowAll,
       branches.map((b) => b.id),
+      value,
     );
-    if (adapted) {
-      if (appliedGlobalRef.current !== globalBranch) {
-        appliedGlobalRef.current = globalBranch;
-        if (value !== adapted) onChangeRef.current(adapted);
-      }
+    if (resolved) {
+      onChangeRef.current(resolved);
+      return;
+    }
+    if (globalBranch) return;
+    // Nothing chosen yet: record this page's settled default as the
+    // global choice (allowAll pages only, branches loaded) so every
+    // other page opens on the same branch / All branches.
+    if (allowAll && me.isHq && value) {
+      setGlobalBranch(value);
       return;
     }
     if (me.isHq) {

@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, Download, Filter, RefreshCw, X } from "lucid
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
-import { setGlobalBranch } from "@/lib/global-branch";
+import { getGlobalBranch, setGlobalBranch } from "@/lib/global-branch";
 import { ScanButton } from "@/components/BarcodeScanner";
 import {
   canAddProduct,
@@ -166,8 +166,15 @@ function Inventory() {
     // and Brand never prefills. (The dashboard has no such sync effect,
     // which is why the same user's branch shows there but not here.)
     if (search.branch !== undefined) {
-      setGlobalBranch(search.branch);
-      setBranch(search.branch);
+      // A stale URL branch must never overwrite the branch chosen on
+      // the Dashboard / another page. Only adopt the URL branch as
+      // the global choice when nothing has been chosen yet (deep
+      // link); otherwise the global choice wins and the local->URL
+      // sync below rewrites the URL to match it.
+      if (!getGlobalBranch()) {
+        setGlobalBranch(search.branch);
+        setBranch(search.branch);
+      }
     }
     setStatus(search.status ?? "in_stock");
     setQ(search.q ?? "");

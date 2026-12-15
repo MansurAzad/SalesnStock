@@ -69,3 +69,24 @@ export function adaptGlobalBranch(
   if (global === "all") return allowAll ? "all" : null;
   return branchIds.includes(global) ? global : null;
 }
+
+/**
+ * Resolve what a BranchPicker should do on mount / global change.
+ * Returns the value to apply via onChange, or null to leave the page
+ * alone. Crucially, while the branch list is still loading
+ * (branchIds empty) NOTHING is applied — the old code fell through
+ * to page defaults ("all" / own branch) in that window, and a
+ * default "all" could then be recorded as the global choice,
+ * wiping the branch the user picked on the Dashboard.
+ */
+export function resolvePickerBranch(
+  global: string | null,
+  allowAll: boolean,
+  branchIds: readonly string[],
+  value: string,
+): string | null {
+  if (branchIds.length === 0) return null;
+  const adapted = adaptGlobalBranch(global, allowAll, branchIds);
+  if (adapted) return value === adapted ? null : adapted;
+  return null;
+}
