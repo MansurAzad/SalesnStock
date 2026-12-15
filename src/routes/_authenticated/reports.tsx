@@ -39,7 +39,7 @@ import { EXPENSE_HEADS } from "@/lib/expense-heads";
 import { matchesImei } from "@/lib/imei";
 import { netSalesBreakdown } from "@/lib/sales-breakdown";
 import { isValidCalendarDate, reportRangeError } from "@/lib/nightly-reports";
-import { allocateDiscount, partnerReceivableFromCases } from "@/lib/owner-reports";
+import { allocateDiscount } from "@/lib/owner-reports";
 import { Stock360Section } from "@/components/Stock360Section";
 
 export const Route = createFileRoute("/_authenticated/reports")({
@@ -607,7 +607,7 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
   // but the cash book only ever saw Σ paid — so the summary labels the
   // total as such and splits it into collected vs partner-receivable.
   // Returned sales are already excluded via activeSales.
-  const breakdown = netSalesBreakdown(activeSales);
+  const breakdown = netSalesBreakdown(activeSales, partnerCases);
   const total = breakdown.total;
   const paid = breakdown.paid;
   // sale.total is the authoritative revenue (the server stores the effective
@@ -637,7 +637,10 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
           [t("Net sales (incl. partner receivables)"), taka(total)],
           ...(seeCost ? [["Gross profit", taka(profit)] as [string, string]] : []),
           [t("Cash / down payments collected"), taka(paid)],
-          [t("Partner receivables"), taka(partnerReceivableFromCases(activeSales, partnerCases))],
+          [t("Partner receivables"), taka(breakdown.receivable)],
+          ...(breakdown.otherDue > 0
+            ? [[t("Customer due"), taka(breakdown.otherDue)] as [string, string]]
+            : []),
           ["Discounts", taka(activeSales.reduce((a, s) => a + Number(s.discount), 0))],
           ["Cash sales", activeSales.filter((s) => saleKind(s, partnerSaleIds) === "cash").length],
           // L-14a: split, not relabelled — the owner needs both numbers:
