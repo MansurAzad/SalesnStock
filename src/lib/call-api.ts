@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  hasTurnServer,
   normalizeCallKind,
   shapeIceServers,
   type ChatCall,
@@ -195,23 +196,51 @@ export function notifyIncomingCallPush(callId: string): void {
   })();
 }
 
+export interface IceServersResult {
+  iceServers: IceServerConfig[];
+  /** False = no TURN relay: cross-network/mobile-data calls likely fail. */
+  turnConfigured: boolean;
+}
+
 /**
- * ICE servers from /api/ice-servers (STUN + optional TURN). Any
- * failure degrades to STUN-only — calling must not break because the
- * config route hiccuped.
+ * ICE servers from /api/ice-servers (STUN + TURN when configured),
+ * with TURN diagnostics for the call screen. Any failure degrades to
+ * STUN-only — calling must not break because the config route
+ * hiccuped — but the missing relay is reported, never silent.
  */
-export async function fetchIceServers(callId: string): Promise<IceServerConfig[]> {
+export async function fetchIceServersWithStatus(callId: string): Promise<IceServersResult> {
+  const fallback = (): IceServersResult => ({
+    iceServers: shapeIceServers(null),
+    turnConfigured: false,
+  });
   try {
     const {
       data: { session },
     } = await supabase.auth.getSession();
-    if (!session?.access_token) return shapeIceServers(null);
+    if (!session?.access_token) return fallback();
     const res = await fetch(`/api/ice-servers?callId=${encodeURIComponent(callId)}`, {
       headers: { Authorization: `Bearer ${session.access_token}` },
     });
-    if (!res.ok) return shapeIceServers(null);
-    return shapeIceServers(await res.json().catch(() => null));
+    if (!res.ok) return fallback();
+    const body = (await res.json().catch(() => null)) as {
+      turn?: { configured?: unknown };
+    } | null;
+    const iceServers = shapeIceServers(body);
+    const turnConfigured =
+      typeof body?.turn?.configured === "boolean"
+        ? body.turn.configured
+        : hasTurnServer(iceServers);
+    if (!turnConfigured) {
+      console.warn(
+        "[chat-call] TURN relay not configured (TURN_KEY_ID/TURN_KEY_API_TOKEN missing in Vercel) — mobile-data calls may not connect.",
+      );
+    }
+    return { iceServers, turnConfigured };
   } catch {
-    return shapeIceServers(null);
+    return fallback();
   }
+}
+
+export async function fetchIceServers(callId: string): Promise<IceServerConfig[]> {
+  return (await fetchIceServersWithStatus(callId)).iceServers;
 }

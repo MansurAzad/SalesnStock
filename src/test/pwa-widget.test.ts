@@ -80,7 +80,7 @@ describe("Windows 11 widget", () => {
     }
     expect(widgetSw).toContain("updateByTag");
     expect(widgetSw).toContain('"widget-data"');
-    expect(viteConfig).toContain('importScripts: ["push-sw-v5.js", "widget-sw-v1.js"]');
+    expect(viteConfig).toContain('importScripts: ["push-sw-v6.js", "widget-sw-v1.js"]');
     expect(viteConfig).toContain('"widgets/*.json"');
   });
 

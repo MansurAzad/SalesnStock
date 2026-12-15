@@ -316,6 +316,26 @@ export function shapeIceServers(raw: unknown): IceServerConfig[] {
   return out.length > 0 ? out : DEFAULT_ICE_SERVERS;
 }
 
+/** True when the ICE list carries a usable TURN relay entry. */
+export function hasTurnServer(servers: IceServerConfig[]): boolean {
+  return servers.some((server) => {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+    return (
+      urls.some((u) => u.startsWith("turn:") || u.startsWith("turns:")) &&
+      Boolean(server.username) &&
+      Boolean(server.credential)
+    );
+  });
+}
+
+/**
+ * Shown on the call screen when no TURN relay is configured: without
+ * it, calls between different networks (mobile data) usually cannot
+ * connect at all — say so plainly instead of a silent failure.
+ */
+export const TURN_MISSING_LABEL_BN =
+  "TURN relay বসানো নেই — মোবাইল ডাটায় কল connect নাও হতে পারে। অ্যাডমিনকে জানান (Vercel-এ TURN_KEY_ID ও TURN_KEY_API_TOKEN বসাতে হবে)।";
+
 /**
  * Server-side: build the ICE list from TURN env values. TURN_URLS is
  * comma/space separated; username/credential apply to turn:/turns:
