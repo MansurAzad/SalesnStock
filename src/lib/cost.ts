@@ -113,6 +113,35 @@ export function mergeCosts<T extends { id: string }>(
 }
 
 /**
+ * JSON-safe persisted shape of a cost map: id → purchase_price.
+ *
+ * The React Query cache is persisted to IndexedDB as JSON, and a Map
+ * serializes to {} — the same failure that crashed Accounts on reload
+ * (PR #39, a persisted Set). Cost queries therefore store this plain
+ * record and rebuild the Map in `select` on every read, including
+ * restored data. A poisoned pre-fix {} is simply an empty record, so
+ * already-poisoned devices render with no costs for one refetch instead
+ * of crashing on `.get is not a function` (Inventory → Products tab
+ * after a reload, branch=all).
+ */
+export type CostRecord = Record<string, number>;
+
+export function toCostRecord(costs: ReadonlyMap<string, number>): CostRecord {
+  return Object.fromEntries(costs);
+}
+
+/** Rebuild the cost Map from the persisted record; garbage → empty Map. */
+export function toCostMap(value: unknown): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const [id, price] of Object.entries(value as Record<string, unknown>)) {
+    const n = Number(price);
+    if (price !== null && price !== "" && Number.isFinite(n)) out.set(id, n);
+  }
+  return out;
+}
+
+/**
  * Product costs as a query, for components that list products via
  * useProducts (which no longer carries purchase_price). Disabled — and
  * therefore empty — unless `enabled` (pass canSeeCost(me?.roles)).
@@ -124,7 +153,8 @@ export function useProductCosts(ids: readonly string[], enabled: boolean) {
   return useQuery({
     queryKey: ["product-costs", key],
     enabled: enabled && key.length > 0,
-    queryFn: () => fetchProductCosts(key.split(",")),
+    queryFn: async () => toCostRecord(await fetchProductCosts(key.split(","))),
+    select: toCostMap,
   });
 }
 
@@ -134,6 +164,7 @@ export function useItemCosts(ids: readonly string[], enabled: boolean) {
   return useQuery({
     queryKey: ["item-costs", key],
     enabled: enabled && key.length > 0,
-    queryFn: () => fetchItemCosts(key.split(",")),
+    queryFn: async () => toCostRecord(await fetchItemCosts(key.split(","))),
+    select: toCostMap,
   });
 }
