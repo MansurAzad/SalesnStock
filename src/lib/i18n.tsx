@@ -498,6 +498,9 @@ const dict: Record<string, string> = {
   received: "সম্পূর্ণ গৃহীত",
   cancelled: "বাতিল",
   "Choose a branch before adding a product": "পণ্য যোগ করার আগে একটি শাখা নির্বাচন করুন",
+  "Branch for this product": "এই পণ্যের শাখা",
+  "All branches is selected above. Choose which branch this product belongs to.":
+    "উপরে All branches নির্বাচন করা আছে। এই পণ্যটি কোন শাখার, তা বেছে নিন।",
   "Choose a branch above to add a product for that branch.":
     "নির্দিষ্ট শাখার জন্য পণ্য যোগ করতে উপরে সেই শাখা নির্বাচন করুন।",
   "Menu access required": "মেনু ব্যবহারের অনুমতি প্রয়োজন",

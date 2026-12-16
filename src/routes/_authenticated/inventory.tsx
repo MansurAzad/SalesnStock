@@ -55,6 +55,7 @@ import { parseWarrantyMonths } from "@/lib/service-workflow";
 import {
   brandAfterBranchChange,
   findBranchForBrand,
+  resolveProductTargetBranch,
   toEnglishDigits,
   variantOptions,
 } from "@/lib/productForm";
@@ -943,7 +944,14 @@ function ProductsTab({
       `products-${branchId || "all"}.csv`,
     );
   }
-  const canCreateForBranch = !!branchId && branchId !== "all";
+  // All-branches view (global branch selection) must not block adding:
+  // the form carries its own branch pick, used only when the page branch
+  // is "all"/empty. Picking it does not change the global selection.
+  const [pickedBranch, setPickedBranch] = useState("");
+  const targetBranchId = resolveProductTargetBranch(branchId, pickedBranch, branches);
+  const canCreateForBranch = !!targetBranchId;
+  const targetBranches =
+    isHq || dealerHouseManager ? branches : branches.filter((b) => b.id === me?.branch_id);
   // Non-HQ users are locked to their own branch (BranchPicker) and may only add
   // products of that branch's brand. HQ keeps free choice of brand.
   // Dealer-house managers handle every brand, so the brand is never locked
@@ -952,8 +960,9 @@ function ProductsTab({
   // never locked and never "missing" (migration 0044). Showroom staff are
   // locked to their branch's brand; a showroom branch with no brand blocks
   // adding until an admin sets it.
-  const brandLocked = !isHq && !dealerHouseUser && canCreateForBranch && !!branchBrand;
-  const brandMissing = !isHq && !dealerHouseUser && canCreateForBranch && !branchBrand;
+  const targetBranchBrand = branches.find((b) => b.id === targetBranchId)?.brand ?? branchBrand;
+  const brandLocked = !isHq && !dealerHouseUser && canCreateForBranch && !!targetBranchBrand;
+  const brandMissing = !isHq && !dealerHouseUser && canCreateForBranch && !targetBranchBrand;
   const [adding, setAdding] = useState(false);
   const [variantOther, setVariantOther] = useState(false);
   const [f, setF] = useState({
@@ -967,7 +976,7 @@ function ProductsTab({
     warranty_months: "12",
   });
   // Brand actually submitted: the branch's own brand when locked, else the typed value.
-  const effectiveBrand = brandLocked ? (branchBrand ?? "") : f.brand.trim();
+  const effectiveBrand = brandLocked ? (targetBranchBrand ?? "") : f.brand.trim();
   // Typing a brand selects the branch that carries it. HQ only — the brand
   // field is locked for showroom users, and dealer-house managers pick their
   // branch explicitly (their home branch carries every brand).
@@ -975,7 +984,12 @@ function ProductsTab({
     setF({ ...f, brand: v });
     if (!isHq) return;
     const match = findBranchForBrand(branches, v);
-    if (match && match.id !== branchId) onSelectBranch(match.id);
+    if (match && match.id !== branchId) {
+      // Under All branches, fill the form pick instead of switching the
+      // whole page (and global selection) away from All branches.
+      if (branchId === "all" || !branchId) setPickedBranch(match.id);
+      else onSelectBranch(match.id);
+    }
   }
   // Picking a branch fills Brand with that branch's brand, so nobody has
   // to type the brand name for every product. The dealer house has no
@@ -1035,7 +1049,7 @@ function ProductsTab({
     try {
       const { error } = await supabase.from("products").insert({
         ...f,
-        branch_id: branchId,
+        branch_id: targetBranchId,
         brand,
         model,
         variant: f.variant.trim() || null,
@@ -1165,10 +1179,35 @@ function ProductsTab({
               )}
             </p>
           </div>
-          {!canCreateForBranch && (
-            <p className="w-full text-sm text-muted-foreground">
-              {t("Choose a branch above to add a product for that branch.")}
-            </p>
+          {(!branchId || branchId === "all") && (
+            <div className="w-full space-y-1">
+              <Label className="text-xs">{t("Branch for this product")} *</Label>
+              <Select
+                value={pickedBranch}
+                onValueChange={(v) => {
+                  setPickedBranch(v);
+                  const b = branches.find((x) => x.id === v);
+                  setF((prev) => ({
+                    ...prev,
+                    brand: brandAfterBranchChange(prev.brand, b?.brand ?? null),
+                  }));
+                }}
+              >
+                <SelectTrigger className="w-64">
+                  <SelectValue placeholder={t("Choose a branch before adding a product")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {targetBranches.map((b) => (
+                    <SelectItem key={b.id} value={b.id}>
+                      {b.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-sm text-muted-foreground">
+                {t("All branches is selected above. Choose which branch this product belongs to.")}
+              </p>
+            </div>
           )}
           {brandLocked && (
             <p className="w-full text-sm text-muted-foreground">
@@ -1197,7 +1236,7 @@ function ProductsTab({
                 inputMode={
                   k.includes("price") ? "decimal" : k === "min_stock" ? "numeric" : undefined
                 }
-                value={k === "brand" && brandLocked ? (branchBrand ?? "") : f[k]}
+                value={k === "brand" && brandLocked ? (targetBranchBrand ?? "") : f[k]}
                 disabled={k === "brand" && brandLocked}
                 onChange={(e) =>
                   k === "brand"

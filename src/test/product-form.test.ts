@@ -71,3 +71,15 @@ describe("variantOptions", () => {
   it("exposes every standard variant", () =>
     expect(variantOptions([])).toEqual([...PRODUCT_VARIANTS]));
 });
+
+import { resolveProductTargetBranch } from "@/lib/productForm";
+describe("resolveProductTargetBranch", () => {
+  const bs = [{ id: "a" }, { id: "b" }];
+  it("specific page branch wins", () => expect(resolveProductTargetBranch("a", "b", bs)).toBe("a"));
+  it("All branches uses the form pick", () =>
+    expect(resolveProductTargetBranch("all", "b", bs)).toBe("b"));
+  it("no pick under All branches stays empty", () =>
+    expect(resolveProductTargetBranch("all", "", bs)).toBe(""));
+  it("unknown ids are rejected", () =>
+    expect(resolveProductTargetBranch("all", "zzz", bs)).toBe(""));
+});
