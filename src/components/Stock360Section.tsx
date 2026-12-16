@@ -36,7 +36,7 @@ import {
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { taka, useProducts } from "@/lib/erp";
-import { canSeeCost, fetchItemCosts } from "@/lib/cost";
+import { canSeeCost, fetchItemCosts, toCostMap, toCostRecord } from "@/lib/cost";
 import { setGlobalBranch } from "@/lib/global-branch";
 import { useT } from "@/lib/i18n";
 import { downloadXlsx, type XlsxSheet } from "@/lib/xlsx";
@@ -331,7 +331,10 @@ export function Stock360Section({ branch, branches, me }: Stock360SectionProps) 
         .join(","),
     ],
     enabled: showCost && scoped.length > 0,
-    queryFn: () => fetchItemCosts(scoped.map((i) => i.id)),
+    // Persisted-cache safe: store a plain record, rebuild the Map in
+    // select (a persisted Map degrades to {} and crashes .get on reload).
+    queryFn: async () => toCostRecord(await fetchItemCosts(scoped.map((i) => i.id))),
+    select: toCostMap,
     retry: false,
   });
   const costOf = (id: string) => costsQ.data?.get(id);
