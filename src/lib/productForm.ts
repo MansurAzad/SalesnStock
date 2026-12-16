@@ -69,3 +69,19 @@ export function findBranchForBrand(
   const matches = branches.filter((b) => b.brand && b.brand.trim().toLowerCase() === needle);
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
+
+/**
+ * Branch a new product is created for. A specific page branch always wins;
+ * when the page shows All branches (or none yet) the branch picked inside
+ * the add-product form is used, so All-branches view never silently blocks
+ * adding. Returns "" when neither is a real branch.
+ */
+export function resolveProductTargetBranch(
+  pageBranchId: string,
+  pickedBranchId: string,
+  branches: { id: string }[],
+): string {
+  const real = (id: string) => !!id && id !== "all" && branches.some((b) => b.id === id);
+  if (real(pageBranchId)) return pageBranchId;
+  return real(pickedBranchId) ? pickedBranchId : "";
+}
