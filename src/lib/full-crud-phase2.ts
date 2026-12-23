@@ -29,6 +29,8 @@ export type PurchasePaymentRow = {
   amount: number;
   method: string;
   created_at: string;
+  /** Set when the payment was written by Supplier Accounts (0094). */
+  supplier_entry_id?: string | null;
 };
 
 /**
@@ -43,12 +45,15 @@ export function isReversalPayment(x: PurchasePaymentRow): boolean {
 
 /** Mirror of update_purchase_payment (0074): real payments only. */
 export function isEditablePurchasePayment(x: PurchasePaymentRow): boolean {
-  return !isReversalPayment(x);
+  // Supplier-account payments (0094) are guarded server-side and can
+  // only be changed from the supplier account — offering Edit here
+  // only produced a refusal toast.
+  return !isReversalPayment(x) && !x.supplier_entry_id;
 }
 
 /** Mirror of delete_purchase_payment (0074): real payments only. */
 export function isDeletablePurchasePayment(x: PurchasePaymentRow): boolean {
-  return !isReversalPayment(x);
+  return !isReversalPayment(x) && !x.supplier_entry_id;
 }
 
 // ---------------------------------------------------------------------------
