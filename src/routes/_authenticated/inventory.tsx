@@ -1028,7 +1028,7 @@ function ProductsTab({
       f.purchase_price.trim() === "" ? NaN : Number(toEnglishDigits(f.purchase_price));
     const sale_price = f.sale_price.trim() === "" ? NaN : Number(toEnglishDigits(f.sale_price));
     const warranty_months = parseWarrantyMonths(f.warranty_months);
-    if (!Number.isFinite(purchase_price) || purchase_price < 0) {
+    if (purchase_price !== null && (!Number.isFinite(purchase_price) || purchase_price < 0)) {
       toast.error("Enter a valid purchase price");
       return;
     }
@@ -1085,8 +1085,12 @@ function ProductsTab({
   async function saveProduct() {
     if (!editing) return;
     const { id, ...fields } = editing;
+    // Cost comes from the gated product_costs RPC; when it has not
+    // loaded (or the role may not see cost) the field is empty. An
+    // empty cost must preserve the stored purchase_price, not block
+    // the whole edit with "Enter a valid purchase price".
     const purchase_price =
-      fields.purchase_price.trim() === "" ? NaN : Number(toEnglishDigits(fields.purchase_price));
+      fields.purchase_price.trim() === "" ? null : Number(toEnglishDigits(fields.purchase_price));
     const sale_price =
       fields.sale_price.trim() === "" ? NaN : Number(toEnglishDigits(fields.sale_price));
     const min_stock = Number(toEnglishDigits(fields.min_stock)) || 0;
@@ -1095,7 +1099,7 @@ function ProductsTab({
       toast.error("Brand and model are required");
       return;
     }
-    if (!Number.isFinite(purchase_price) || purchase_price < 0) {
+    if (purchase_price !== null && (!Number.isFinite(purchase_price) || purchase_price < 0)) {
       toast.error("Enter a valid purchase price");
       return;
     }
@@ -1114,11 +1118,11 @@ function ProductsTab({
     const { error } = await supabase
       .from("products")
       .update({
-        ...fields,
         brand: fields.brand.trim(),
         model: fields.model.trim(),
         variant: fields.variant.trim() || null,
-        purchase_price,
+        kind: fields.kind,
+        ...(purchase_price !== null ? { purchase_price } : {}),
         sale_price,
         min_stock,
         warranty_months,

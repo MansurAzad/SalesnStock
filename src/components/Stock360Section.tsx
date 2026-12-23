@@ -1490,7 +1490,7 @@ function EditItemDialog(props: {
                 _received_on: f.receivedOn || null,
                 _supplier_id: f.supplierId || null,
                 _damage_note: f.damageNote.trim() || null,
-                ...(props.showCost && f.cost !== "" ? { _purchase_price: n(f.cost) } : {}),
+                _purchase_price: props.showCost && f.cost !== "" ? n(f.cost) : null,
                 _reason: f.reason.trim(),
               })
             }

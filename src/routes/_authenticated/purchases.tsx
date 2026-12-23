@@ -8,7 +8,6 @@ import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { PurchaseOrders } from "@/components/PurchaseOrders";
 import {
-  canDeleteBranchRecord,
   productLabel,
   taka,
   useBranches,
@@ -1102,7 +1101,7 @@ function History({ branch }: { branch: string }) {
                         Edit
                       </Button>
                     )}
-                    {canDeleteBranchRecord(me, p.branch_id) && (
+                    {isSuperAdminUser && (
                       <Button
                         size="sm"
                         variant="ghost"
