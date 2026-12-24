@@ -50,6 +50,11 @@ import { taka, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { methodLabel } from "@/lib/payment-methods";
 import { invalidateMoneyQueries } from "@/lib/query-invalidation";
+import {
+  deleteCustomerDueFollowup,
+  isSuperAdminRole,
+  updateCustomerDueFollowup,
+} from "@/lib/crud-integration-0105";
 
 // Customer Due centre (বাকি দেওয়া + বাকি আদায়), migration 0101.
 // ADMIN-ONLY: Super Admin + Dealer House Admin, every branch.
@@ -299,6 +304,7 @@ function CustomerDuePage() {
             invoices={selectedInvoices}
             collections={selectedCollections}
             followups={selectedFollowups}
+            isSuperAdmin={isSuperAdminRole(me?.roles)}
             onDone={refresh}
             onReceipt={(result) => setReceipt({ result, customer: selected })}
           />
@@ -541,6 +547,7 @@ function CustomerPanel({
   invoices,
   collections,
   followups,
+  isSuperAdmin,
   onDone,
   onReceipt,
 }: {
@@ -548,6 +555,7 @@ function CustomerPanel({
   invoices: import("@/lib/customer-due").CustomerDueInvoice[];
   collections: import("@/lib/customer-due").CustomerDueCollection[];
   followups: import("@/lib/customer-due").CustomerDueFollowup[];
+  isSuperAdmin: boolean;
   onDone: () => void;
   onReceipt: (r: CollectionResult) => void;
 }) {
@@ -639,6 +647,44 @@ function CustomerPanel({
       setFollowNote("");
       setPromisedDate("");
       setPromisedAmount("");
+      onDone();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  // 0105: follow-up correction/removal — Super Admin only, reason +
+  // audit server-side; buttons hidden for Dealer House Admin.
+  const followEditMut = useMutation({
+    mutationFn: (f: import("@/lib/customer-due").CustomerDueFollowup) => {
+      const note = window.prompt(t("Follow-up note"), f.note);
+      if (!note?.trim()) throw new Error(t("A reason is required"));
+      const reason = window.prompt(t("Reason for edit"));
+      if (!reason?.trim()) throw new Error(t("A reason is required"));
+      return updateCustomerDueFollowup({
+        followupId: f.id,
+        channel: f.channel,
+        outcome: f.outcome,
+        promisedDate: f.promised_date,
+        promisedAmount: f.promised_amount,
+        note,
+        reason,
+      });
+    },
+    onSuccess: () => {
+      toast.success(t("Follow-up updated"));
+      onDone();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const followDeleteMut = useMutation({
+    mutationFn: (id: string) => {
+      if (!window.confirm(t("Delete this follow-up permanently?")))
+        throw new Error(t("Cancelled"));
+      const reason = window.prompt(t("Reason for deleting this follow-up"));
+      if (!reason?.trim()) throw new Error(t("A reason is required"));
+      return deleteCustomerDueFollowup(id, reason);
+    },
+    onSuccess: () => {
+      toast.success(t("Follow-up deleted"));
       onDone();
     },
     onError: (e: Error) => toast.error(e.message),
@@ -963,6 +1009,27 @@ function CustomerPanel({
                 {f.promised_date ? ` · ${f.promised_date}` : ""}
                 {f.promised_amount ? ` · ${taka(f.promised_amount)}` : ""} —{" "}
                 {f.note}
+                {isSuperAdmin && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={followEditMut.isPending}
+                      onClick={() => followEditMut.mutate(f)}
+                    >
+                      {t("Edit")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-destructive"
+                      disabled={followDeleteMut.isPending}
+                      onClick={() => followDeleteMut.mutate(f.id)}
+                    >
+                      {t("Delete")}
+                    </Button>
+                  </>
+                )}
               </li>
             ))}
           </ul>

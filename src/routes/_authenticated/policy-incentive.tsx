@@ -79,6 +79,12 @@ import {
   type PolicyMaster,
 } from "@/lib/policy-incentive";
 import { downloadXlsx } from "@/lib/xlsx";
+import {
+  deleteManualPolicyAccrual,
+  deletePolicyClaim,
+  isEditableManualAccrual,
+  updateManualPolicyAccrual,
+} from "@/lib/crud-integration-0105";
 
 // Policy / Incentive / Offer / Cashback centre (0102).
 // Admins (Super Admin + Dealer House Admin) manage everything;
@@ -1218,6 +1224,64 @@ function Accruals({
                       >
                         Proof
                       </Button>
+                      {superAdmin && isEditableManualAccrual(a) && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={async () => {
+                              const amount = window.prompt(
+                                "Manual accrual amount (৳)",
+                                String(a.amount),
+                              );
+                              if (!amount || !(Number(amount) > 0)) return;
+                              const reason = window.prompt("Reason for edit");
+                              if (!reason?.trim()) return;
+                              try {
+                                await updateManualPolicyAccrual({
+                                  accrualId: a.id,
+                                  amount: Number(amount),
+                                  imei: a.imei,
+                                  note: a.note,
+                                  reason,
+                                });
+                                toast.success("Manual accrual updated");
+                                refresh();
+                              } catch (e) {
+                                toast.error((e as Error).message);
+                              }
+                            }}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive"
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  "Delete this manual accrual permanently?",
+                                )
+                              )
+                                return;
+                              const reason = window.prompt(
+                                "Reason for deleting this accrual",
+                              );
+                              if (!reason?.trim()) return;
+                              try {
+                                await deleteManualPolicyAccrual(a.id, reason);
+                                toast.success("Manual accrual deleted");
+                                refresh();
+                              } catch (e) {
+                                toast.error((e as Error).message);
+                              }
+                            }}
+                          >
+                            Delete
+                          </Button>
+                        </>
+                      )}
                       {a.status === "rejected" && (
                         <Button
                           size="sm"
@@ -2265,6 +2329,36 @@ function Claims({
                     >
                       Proof
                     </Button>
+                    {superAdmin && c.received_amount === 0 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive"
+                        onClick={async () => {
+                          if (
+                            !window.confirm(
+                              `Delete claim ${c.claim_no}? Its accruals return to pending.`,
+                            )
+                          )
+                            return;
+                          const reason = window.prompt(
+                            "Reason for deleting this claim",
+                          );
+                          if (!reason?.trim()) return;
+                          try {
+                            const res = await deletePolicyClaim(c.id, reason);
+                            toast.success(
+                              `Claim deleted — ${res.released_accruals} accrual(s) back to pending`,
+                            );
+                            refresh();
+                          } catch (e) {
+                            toast.error((e as Error).message);
+                          }
+                        }}
+                      >
+                        Delete
+                      </Button>
+                    )}
                     {superAdmin &&
                       c.received_amount >
                         (c.income_recognized_amount ?? 0) &&
