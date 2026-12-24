@@ -750,6 +750,13 @@
       "when": 1766800000000,
       "tag": "0106_e2e_audit_fixes",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1766900000000,
+      "tag": "0107_balance_sheet_as_of",
+      "breakpoints": true
     }
   ]
 }

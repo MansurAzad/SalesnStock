@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Download, Pencil, Plus, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
@@ -11,6 +11,11 @@ import { downloadXlsx } from "@/lib/xlsx";
 import {
   accumulatedDepreciation,
   accountingXlsxSheets,
+  AS_OF_WARNING_TEXT,
+  balanceSheetAsOfXlsxSheets,
+  buildBalanceSheetAsOf,
+  compareBalanceSheets,
+  fetchBalanceSheetAsOf,
   acctNum,
   assetBookValue,
   buildReports,
@@ -113,6 +118,36 @@ function AccountingPage() {
   });
   const data: AccountingData | undefined = query.data;
   const reports = useMemo(() => (data ? buildReports(data, filters) : null), [data, filters]);
+
+  // 0107: historical (as-of date) balance sheet, additive tab.
+  const [tab, setTab] = useState("reports");
+  const [asOfDate, setAsOfDate] = useState(today);
+  const [compareDate, setCompareDate] = useState("");
+  const asOfBranch = branchId === "all" ? "" : branchId;
+  const asOfQuery = useQuery({
+    queryKey: ["accounting-bs-asof", asOfDate, asOfBranch],
+    queryFn: () => fetchBalanceSheetAsOf(asOfDate, asOfBranch),
+    enabled: viewer && tab === "bs-asof" && !!asOfDate,
+  });
+  const compareQuery = useQuery({
+    queryKey: ["accounting-bs-asof", compareDate, asOfBranch],
+    queryFn: () => fetchBalanceSheetAsOf(compareDate, asOfBranch),
+    enabled: viewer && tab === "bs-asof" && !!compareDate,
+  });
+  const bsAsOf = useMemo(
+    () =>
+      data && asOfQuery.data
+        ? buildBalanceSheetAsOf(data, asOfDate, asOfBranch, asOfQuery.data)
+        : null,
+    [data, asOfQuery.data, asOfDate, asOfBranch],
+  );
+  const bsCompare = useMemo(
+    () =>
+      data && compareDate && compareQuery.data
+        ? buildBalanceSheetAsOf(data, compareDate, asOfBranch, compareQuery.data)
+        : null,
+    [data, compareQuery.data, compareDate, asOfBranch],
+  );
 
   const [formKind, setFormKind] = useState<FormKind | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
@@ -394,9 +429,10 @@ function AccountingPage() {
       )}
 
       {data && reports && (
-        <Tabs defaultValue="reports">
+        <Tabs value={tab} onValueChange={setTab}>
           <TabsList className="flex h-auto flex-wrap justify-start">
             <TabsTrigger value="reports">{t("Reports")}</TabsTrigger>
+            <TabsTrigger value="bs-asof">{t("Balance sheet (as of date)")}</TabsTrigger>
             <TabsTrigger value="chart">{t("Chart of accounts")}</TabsTrigger>
             <TabsTrigger value="capital">{t("Owner capital")}</TabsTrigger>
             <TabsTrigger value="assets">{t("Fixed assets")}</TabsTrigger>
@@ -542,6 +578,239 @@ function AccountingPage() {
                 reports.equity.closingEquity,
               )}
             </div>
+          </TabsContent>
+
+          <TabsContent value="bs-asof" className="space-y-4 pt-3">
+            <Card className="flex flex-wrap items-end gap-3 p-3">
+              <div className="space-y-1">
+                <Label>{t("Balance sheet as of")}</Label>
+                <Input
+                  type="date"
+                  value={asOfDate}
+                  max={today}
+                  onChange={(e) => setAsOfDate(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{t("Compare with (optional)")}</Label>
+                <Input
+                  type="date"
+                  value={compareDate}
+                  max={today}
+                  onChange={(e) => setCompareDate(e.target.value)}
+                />
+              </div>
+              {compareDate && (
+                <Button variant="ghost" size="sm" onClick={() => setCompareDate("")}>
+                  {t("Clear compare")}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                disabled={!bsAsOf}
+                onClick={() =>
+                  bsAsOf &&
+                  downloadXlsx(
+                    balanceSheetAsOfXlsxSheets(bsAsOf, bsCompare),
+                    `balance-sheet-as-of-${asOfDate}.xlsx`,
+                  )
+                }
+              >
+                <Download className="mr-1 h-4 w-4" /> {t("Excel download")}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!bsAsOf}
+                onClick={() => {
+                  if (!bsAsOf) return;
+                  const sheets = balanceSheetAsOfXlsxSheets(bsAsOf, bsCompare);
+                  const body =
+                    `<h1>${esc(t("Balance sheet (as of date)"))}</h1>` +
+                    `<p class="muted">${esc(asOfDate)}${
+                      bsCompare ? ` · ${t("compared with")} ${esc(compareDate)}` : ""
+                    }</p>` +
+                    sheets
+                      .map((sh) => {
+                        const rowsHtml = sh.rows
+                          .slice(1)
+                          .map(
+                            (r, i) =>
+                              `<tr${i === 0 ? ' class="total"' : ""}>` +
+                              r
+                                .map(
+                                  (c) =>
+                                    `<td class="${typeof c === "number" ? "n" : ""}">${
+                                      typeof c === "number" ? esc(money(c)) : esc(String(c ?? ""))
+                                    }</td>`,
+                                )
+                                .join("") +
+                              `</tr>`,
+                          )
+                          .join("");
+                        return `<table>${rowsHtml}</table>`;
+                      })
+                      .join("");
+                  if (!openPrint(t("Balance sheet (as of date)"), body))
+                    toast.error(t("Allow pop-ups to print"));
+                }}
+              >
+                <Printer className="mr-1 h-4 w-4" /> {t("Print / PDF")}
+              </Button>
+              <p className="w-full text-xs text-muted-foreground">
+                {t(
+                  "Computed from dated transactions up to the chosen date for the branch selected above (or all branches). The Reports tab keeps the current snapshot.",
+                )}
+              </p>
+            </Card>
+
+            {(asOfQuery.isLoading || compareQuery.isLoading) && (
+              <p className="text-sm">{t("Loading…")}</p>
+            )}
+            {(asOfQuery.isError || compareQuery.isError) && (
+              <Card className="p-4 text-sm text-destructive">
+                {((asOfQuery.error || compareQuery.error) as Error).message}
+              </Card>
+            )}
+
+            {bsAsOf && (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={bsAsOf.balanceSheet.balanced ? "default" : "destructive"}>
+                    {bsAsOf.balanceSheet.balanced
+                      ? t("Balance sheet balanced")
+                      : t("Balance sheet does not balance")}
+                  </Badge>
+                  <Badge variant="outline">
+                    {t("Total assets")}: {money(bsAsOf.balanceSheet.totalAssets)}
+                  </Badge>
+                  <Badge variant="outline">
+                    {t("Liabilities + Equity")}:{" "}
+                    {money(bsAsOf.balanceSheet.totalLiabilities + bsAsOf.balanceSheet.totalEquity)}
+                  </Badge>
+                  <Badge variant="secondary">
+                    {t("Cumulative net profit up to date")}: {money(bsAsOf.profitUpToDate)}
+                  </Badge>
+                  {bsAsOf.balanceSheet.balancingRetained !== 0 && (
+                    <Badge variant="outline">
+                      {t("Opening / balancing retained earnings (residual)")}:{" "}
+                      {money(bsAsOf.balanceSheet.balancingRetained)}
+                    </Badge>
+                  )}
+                </div>
+
+                <Card className="overflow-x-auto p-4">
+                  <h3 className="mb-2 font-semibold">
+                    {t("Balance sheet as of")} {asOfDate}
+                    {bsCompare ? ` · ${t("compared with")} ${compareDate}` : ""}
+                  </h3>
+                  <table className="w-full min-w-[520px] text-sm">
+                    <thead>
+                      <tr className="border-b text-left">
+                        <th className="py-1">{t("Item")}</th>
+                        <th className="text-right">{asOfDate}</th>
+                        {bsCompare && <th className="text-right">{compareDate}</th>}
+                        {bsCompare && <th className="text-right">{t("Change")}</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(["assets", "liabilities", "equity"] as const).map((section) => (
+                        <Fragment key={section}>
+                          <tr key={`${section}-head`} className="bg-muted/50 font-semibold">
+                            <td className="py-1" colSpan={bsCompare ? 4 : 2}>
+                              {t(
+                                section === "assets"
+                                  ? "Assets"
+                                  : section === "liabilities"
+                                    ? "Liabilities"
+                                    : "Equity",
+                              )}
+                            </td>
+                          </tr>
+                          {compareBalanceSheets(bsAsOf, bsCompare)
+                            .filter((r) => r.section === section)
+                            .map((r) => (
+                              <tr key={`${section}-${r.label}`} className="border-b">
+                                <td className="py-1">{t(r.label)}</td>
+                                <td className="text-right tabular-nums">{money(r.amount)}</td>
+                                {bsCompare && (
+                                  <td className="text-right tabular-nums">
+                                    {money(r.compareAmount ?? 0)}
+                                  </td>
+                                )}
+                                {bsCompare && (
+                                  <td className="text-right tabular-nums">
+                                    {money(r.change ?? 0)}
+                                  </td>
+                                )}
+                              </tr>
+                            ))}
+                          <tr key={`${section}-total`} className="border-b font-bold">
+                            <td className="py-1">
+                              {t(
+                                section === "assets"
+                                  ? "Total assets"
+                                  : section === "liabilities"
+                                    ? "Total liabilities"
+                                    : "Total equity",
+                              )}
+                            </td>
+                            <td className="text-right tabular-nums">
+                              {money(
+                                section === "assets"
+                                  ? bsAsOf.balanceSheet.totalAssets
+                                  : section === "liabilities"
+                                    ? bsAsOf.balanceSheet.totalLiabilities
+                                    : bsAsOf.balanceSheet.totalEquity,
+                              )}
+                            </td>
+                            {bsCompare && (
+                              <td className="text-right tabular-nums">
+                                {money(
+                                  section === "assets"
+                                    ? bsCompare.balanceSheet.totalAssets
+                                    : section === "liabilities"
+                                      ? bsCompare.balanceSheet.totalLiabilities
+                                      : bsCompare.balanceSheet.totalEquity,
+                                )}
+                              </td>
+                            )}
+                            {bsCompare && (
+                              <td className="text-right tabular-nums">
+                                {money(
+                                  (section === "assets"
+                                    ? bsAsOf.balanceSheet.totalAssets -
+                                      bsCompare.balanceSheet.totalAssets
+                                    : section === "liabilities"
+                                      ? bsAsOf.balanceSheet.totalLiabilities -
+                                        bsCompare.balanceSheet.totalLiabilities
+                                      : bsAsOf.balanceSheet.totalEquity -
+                                        bsCompare.balanceSheet.totalEquity) || 0,
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        </Fragment>
+                      ))}
+                    </tbody>
+                  </table>
+                </Card>
+
+                <Card className="border-amber-300 bg-amber-50 p-4 text-sm dark:bg-amber-950/30">
+                  <h3 className="mb-2 font-semibold">
+                    {t("Approximations / undated items — read before relying on this date")}
+                  </h3>
+                  <ul className="list-disc space-y-1 pl-5">
+                    {bsAsOf.warnings.map((w) => (
+                      <li key={w.code}>
+                        {t(AS_OF_WARNING_TEXT[w.code] ?? w.code)}
+                        {w.count > 1 ? ` (${w.count})` : ""}
+                        {w.amount !== null && w.amount !== undefined ? ` — ${money(w.amount)}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              </>
+            )}
           </TabsContent>
 
           <TabsContent value="chart" className="space-y-3 pt-3">

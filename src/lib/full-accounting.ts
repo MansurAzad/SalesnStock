@@ -946,3 +946,216 @@ export async function fetchBankBookBalance(accountId: string, asOf: string): Pro
   if (error) throw error;
   return acctNum(data as number);
 }
+
+// ------------------------------------------- historical balance sheet
+// 0107: as-of date balance sheet. The server RPC reconstructs every
+// sub-ledger balance from dated rows up to the chosen date (stock,
+// receivables, payables, cash/bank, revenue/COGS/profit inputs);
+// capital, fixed assets/depreciation, loans and journal are already
+// dated and filtered by buildReports at `to = asOf`. The existing
+// current-snapshot reports are unchanged.
+export type AsOfWarning = {
+  code: string;
+  count: number;
+  amount: number | null;
+};
+
+export type BalanceSheetAsOfTotals = SubledgerTotals & {
+  as_of: string;
+  branch_id: string | null;
+  warnings: AsOfWarning[];
+};
+
+export const AS_OF_WARNING_TEXT: Record<string, string> = {
+  inventory_no_received_date: "phones have no received date — their entry date was used",
+  inventory_cost_current_price:
+    "historical stock is valued at the current purchase price (price edits after that date cannot be undone)",
+  accessory_cost_estimated: "accessory movements have no unit cost — current average cost was used",
+  installment_payment_history_mismatch:
+    "kisti plans whose cash-book payments do not match the paid amount — payment history may be incomplete",
+  installment_cancelled_undated:
+    "cancelled kisti rows have no cancellation date — excluded at every date",
+  customer_collection_void_undated:
+    "void customer collections have no void date — treated as never collected",
+  finance_case_cancelled_undated:
+    "cancelled finance cases have no cancellation date — excluded at every date",
+  supplier_opening_undated: "supplier opening payable has no opening date — included at every date",
+  purchase_returns_undated:
+    "purchase returns have no return date — deducted from the purchase date",
+  policy_reversed_undated:
+    "reversed/rejected policy accruals have no reversal date — excluded at every date",
+  sale_returned_undated: "returned sales have no return date — excluded at every date",
+  chart_opening_undated: "chart-of-accounts opening balances have no date — included at every date",
+  bank_opening_undated: "bank opening balances have no date — included at every date",
+  deleted_or_edited_history:
+    "records deleted or edited after the chosen date cannot be reconstructed",
+};
+
+export type BalanceSheetAsOf = {
+  asOf: string;
+  branchId: string;
+  balanceSheet: AccountingReports["balanceSheet"];
+  /** Cumulative net profit from the start of the books to asOf. */
+  profitUpToDate: number;
+  warnings: AsOfWarning[];
+};
+
+export function buildBalanceSheetAsOf(
+  data: AccountingData,
+  asOf: string,
+  branchId: string,
+  totals: BalanceSheetAsOfTotals,
+): BalanceSheetAsOf {
+  const reports = buildReports(
+    { ...data, period: totals, allTime: totals },
+    { from: "2000-01-01", to: asOf, branchId },
+  );
+  const warnings = [...(totals.warnings ?? [])];
+  const chartOpening = data.chart
+    .filter((c) => inBranch(c.branch_id, branchId))
+    .reduce((s, c) => s + Math.abs(acctNum(c.opening_debit) - acctNum(c.opening_credit)), 0);
+  if (chartOpening > 0)
+    warnings.push({ code: "chart_opening_undated", count: 1, amount: round2(chartOpening) });
+  const bankOpening = data.bankAccounts
+    .filter((b) => inBranch(b.branch_id, branchId))
+    .reduce((s, b) => s + acctNum(b.opening_balance), 0);
+  if (bankOpening !== 0)
+    warnings.push({ code: "bank_opening_undated", count: 1, amount: round2(bankOpening) });
+  warnings.push({ code: "deleted_or_edited_history", count: 1, amount: null });
+  return {
+    asOf,
+    branchId,
+    balanceSheet: reports.balanceSheet,
+    profitUpToDate: reports.profitLoss.netProfit,
+    warnings,
+  };
+}
+
+export type BalanceSheetCompareRow = {
+  section: "assets" | "liabilities" | "equity";
+  label: string;
+  amount: number;
+  compareAmount: number | null;
+  change: number | null;
+};
+
+export function compareBalanceSheets(
+  primary: BalanceSheetAsOf,
+  compare: BalanceSheetAsOf | null,
+): BalanceSheetCompareRow[] {
+  const rows: BalanceSheetCompareRow[] = [];
+  const sections = ["assets", "liabilities", "equity"] as const;
+  for (const section of sections) {
+    const compareByLabel = new Map(
+      (compare?.balanceSheet[section] ?? []).map((l) => [l.label, l.amount]),
+    );
+    const seen = new Set<string>();
+    for (const line of primary.balanceSheet[section]) {
+      seen.add(line.label);
+      const compareAmount = compare ? (compareByLabel.get(line.label) ?? 0) : null;
+      rows.push({
+        section,
+        label: line.label,
+        amount: line.amount,
+        compareAmount,
+        change: compareAmount === null ? null : round2(line.amount - compareAmount),
+      });
+    }
+    if (compare)
+      for (const line of compare.balanceSheet[section])
+        if (!seen.has(line.label))
+          rows.push({
+            section,
+            label: line.label,
+            amount: 0,
+            compareAmount: line.amount,
+            change: round2(-line.amount),
+          });
+  }
+  return rows;
+}
+
+export function balanceSheetAsOfXlsxSheets(
+  primary: BalanceSheetAsOf,
+  compare: BalanceSheetAsOf | null,
+): XlsxSheet[] {
+  const bs = primary.balanceSheet;
+  const rows = compareBalanceSheets(primary, compare);
+  const sectionRows = (section: BalanceSheetCompareRow["section"], title: string) => [
+    [title, null, null, null],
+    ...rows
+      .filter((r) => r.section === section)
+      .map((r) => [r.label, r.amount, r.compareAmount, r.change]),
+  ];
+  return [
+    {
+      name: "Balance Sheet (as of)",
+      headerRow: 2,
+      widths: [52, 18, 18, 18],
+      rows: [
+        [
+          compare
+            ? `Balance Sheet as of ${primary.asOf} (compared with ${compare.asOf})`
+            : `Balance Sheet as of ${primary.asOf}`,
+        ],
+        ["Item", primary.asOf, compare?.asOf ?? null, compare ? "Change" : null],
+        ...sectionRows("assets", "ASSETS"),
+        [
+          "Total assets",
+          bs.totalAssets,
+          compare?.balanceSheet.totalAssets ?? null,
+          compare ? round2(bs.totalAssets - compare.balanceSheet.totalAssets) : null,
+        ],
+        ...sectionRows("liabilities", "LIABILITIES"),
+        [
+          "Total liabilities",
+          bs.totalLiabilities,
+          compare?.balanceSheet.totalLiabilities ?? null,
+          compare ? round2(bs.totalLiabilities - compare.balanceSheet.totalLiabilities) : null,
+        ],
+        ...sectionRows("equity", "EQUITY"),
+        [
+          "Total equity",
+          bs.totalEquity,
+          compare?.balanceSheet.totalEquity ?? null,
+          compare ? round2(bs.totalEquity - compare.balanceSheet.totalEquity) : null,
+        ],
+        ["Liabilities + Equity", round2(bs.totalLiabilities + bs.totalEquity), null, null],
+        ["Balanced (Assets = Liabilities + Equity)", bs.balanced ? "Yes" : "No", null, null],
+        [
+          "Opening / balancing retained earnings (residual)",
+          bs.balancingRetained,
+          compare?.balanceSheet.balancingRetained ?? null,
+          null,
+        ],
+        [
+          "Cumulative net profit up to date",
+          primary.profitUpToDate,
+          compare?.profitUpToDate ?? null,
+          null,
+        ],
+        ["APPROXIMATIONS / UNDATED ITEMS", null, null, null],
+        ...primary.warnings.map((w) => [
+          AS_OF_WARNING_TEXT[w.code] ?? w.code,
+          w.count,
+          w.amount,
+          null,
+        ]),
+      ],
+    },
+  ];
+}
+
+export async function fetchBalanceSheetAsOf(
+  asOf: string,
+  branchId: string,
+): Promise<BalanceSheetAsOfTotals> {
+  const { data, error } = await db.rpc("acct_balance_sheet_as_of", {
+    _as_of: asOf || null,
+    _branch: branchId || null,
+  });
+  if (error) throw error;
+  const totals = data as BalanceSheetAsOfTotals;
+  // JSON-safe plain object only (persisted query cache).
+  return { ...EMPTY_SUBLEDGER, ...totals, warnings: totals.warnings ?? [] };
+}
