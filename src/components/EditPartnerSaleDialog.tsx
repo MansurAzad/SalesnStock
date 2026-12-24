@@ -37,6 +37,7 @@ export type EditablePartnerSale = {
   id: string;
   invoice_no: string;
   subtotal: number;
+  total: number;
   paid: number;
   down_payment_discount: number;
   discount_reason: string | null;
@@ -117,7 +118,11 @@ export function EditPartnerSaleDialog({
       });
   }, [sale]);
 
-  const subtotal = Number(sale?.subtotal ?? 0);
+  // 0106: money base = total + down-payment discount (actual line
+  // subtotal), not stored subtotal (max(catalogue, line sum)) —
+  // below-catalogue prices invented money in the preview + RPC.
+  const subtotal =
+    Number(sale?.total ?? 0) + Number(sale?.down_payment_discount ?? 0);
   const baseDP = Number(f.downPayment);
   const discount = Number(f.discount);
   const preview =

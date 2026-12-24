@@ -4,6 +4,30 @@ type Lang = "en" | "bn";
 
 const dict: Record<string, string> = {
   Dashboard: "ড্যাশবোর্ড",
+  "Stock, receivable and payable balances are current sub-ledger balances. For a past date the balance sheet is a current snapshot, not a historical one — profit & loss and cash flow follow the chosen period.":
+    "স্টক, পাওনা ও দেনার ব্যালান্স বর্তমান সাব-লেজারের। পুরোনো তারিখে ব্যালান্স শিট বর্তমান স্ন্যাপশট, ঐতিহাসিক নয় — লাভ-ক্ষতি ও ক্যাশ ফ্লো নির্বাচিত সময় অনুযায়ী।",
+  "Cash-book change in period": "সময়কালে ক্যাশ বইয়ের পরিবর্তন",
+  "Reconciliation difference (non-cash entries)": "মিলকরণ পার্থক্য (নগদবিহীন এন্ট্রি)",
+  "Opening / balancing & other equity movements": "প্রারম্ভিক / ব্যালান্সিং ও অন্যান্য ইকুইটি পরিবর্তন",
+  // 0106: missing Bangla strings from the E2E audit.
+  "Cashback given": "ক্যাশব্যাক দেওয়া হয়েছে",
+  "Due sale updated": "বাকি বিক্রি হালনাগাদ হয়েছে",
+  "Edit due sale": "বাকি বিক্রি সম্পাদনা",
+  Policy: "পলিসি",
+  "Delete this retailer permanently?": "এই রিটেইলারকে স্থায়ীভাবে মুছে ফেলবেন?",
+  "Retailer deleted": "রিটেইলার মুছে ফেলা হয়েছে",
+  "Follow-up updated": "ফলো-আপ হালনাগাদ হয়েছে",
+  "Follow-up deleted": "ফলো-আপ মুছে ফেলা হয়েছে",
+  "Delete this follow-up permanently?": "এই ফলো-আপ স্থায়ীভাবে মুছে ফেলবেন?",
+  "Reason for deleting this follow-up": "এই ফলো-আপ মোছার কারণ",
+  "Payment voucher": "পেমেন্ট ভাউচার",
+  "phones ready": "টি ফোন প্রস্তুত",
+  Saved: "সংরক্ষিত হয়েছে",
+  "No commission accrued yet": "এখনো কোনো কমিশন জমেনি",
+  "Showing first 500 customers only — due total may be higher":
+    "শুধু প্রথম ৫০০ কাস্টমার দেখানো হচ্ছে — বকেয়া আরও বেশি হতে পারে",
+  "Accessory sales": "অ্যাক্সেসরিজ বিক্রি",
+  "Accessory cost of goods sold": "অ্যাক্সেসরিজের ক্রয়মূল্য",
   "Customer Due": "কাস্টমার বাকি",
   "Policy & Incentive": "পলিসি ও ইনসেন্টিভ",
   "Policy centre": "পলিসি সেন্টার",

@@ -136,6 +136,7 @@ async function fetchBranchReport(
   ]);
   if (stock.error) throw new Error(`stock: ${stock.error.message}`);
   if (dues.error) throw new Error(`dues: ${dues.error.message}`);
+  if (managerDues.error) throw new Error(`manager dues: ${managerDues.error.message}`);
   return shapeBranchReport({
     branch,
     date,
@@ -443,6 +444,7 @@ async function fetchBranchMonthlyReport(
   if (opening.error) throw new Error(`opening cash: ${opening.error.message}`);
   if (stock.error) throw new Error(`stock: ${stock.error.message}`);
   if (dues.error) throw new Error(`dues: ${dues.error.message}`);
+  if (managerDues.error) throw new Error(`manager dues: ${managerDues.error.message}`);
   return shapeBranchMonthlyReport({
     branch,
     month,

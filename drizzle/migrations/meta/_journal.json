@@ -743,6 +743,13 @@
       "when": 1766700000000,
       "tag": "0105_crud_integration_360",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1766800000000,
+      "tag": "0106_e2e_audit_fixes",
+      "breakpoints": true
     }
   ]
 }

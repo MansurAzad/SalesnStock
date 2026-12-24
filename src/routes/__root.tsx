@@ -308,7 +308,10 @@ function RootComponent() {
       // buster v4: the Accounts manual-income query used to persist a Set,
       // which JSON degraded to {} in IndexedDB and crashed Accounts on
       // reload for HQ users. Discard those poisoned caches once.
-      persistOptions={{ persister, maxAge: 1000 * 60 * 60 * 24 * 7, buster: "v4" }}
+      // buster v5 (0106): the sales due/policy badge queries persisted a
+      // Map the same way and crashed Sales on reload; they now persist a
+      // plain record. Discard the poisoned caches once.
+      persistOptions={{ persister, maxAge: 1000 * 60 * 60 * 24 * 7, buster: "v5" }}
     >
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <LangProvider>

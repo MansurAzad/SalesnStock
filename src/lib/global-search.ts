@@ -98,9 +98,17 @@ export const emptyResults: GlobalSearchResults = {
   transfers: [],
 };
 
-/** Escape PostgREST ilike wildcards so user input is matched literally. */
-function esc(q: string): string {
-  return q.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+/** Escape PostgREST ilike wildcards so user input is matched literally.
+ * 0106: comma/parens/quote break the or() filter grammar — the
+ * pattern is double-quoted (PostgREST quoted value) with embedded
+ * quotes/backslashes escaped, so "Rahim, Md (Jr)" searches literally. */
+export function escSearchPattern(q: string): string {
+  const inner = q
+    .replace(/\\/g, "\\\\")
+    .replace(/%/g, "\\%")
+    .replace(/_/g, "\\_")
+    .replace(/"/g, '\\"');
+  return `"%${inner}%"`;
 }
 
 function branchFilter<T>(
@@ -119,7 +127,7 @@ async function searchSales(q: string, scope: SearchScope): Promise<SaleHit[]> {
   const query = supabase
     .from("sales")
     .select("id,invoice_no,total,created_at,branch_id,customers(name,phone)")
-    .ilike("invoice_no", `%${esc(q)}%`)
+    .ilike("invoice_no", escSearchPattern(q))
     .order("created_at", { ascending: false })
     .limit(LIMIT);
   if (!branchFilter(scope, query)) return [];
@@ -137,7 +145,7 @@ async function searchSales(q: string, scope: SearchScope): Promise<SaleHit[]> {
 }
 
 async function searchCustomers(q: string, scope: SearchScope): Promise<CustomerHit[]> {
-  const like = `%${esc(q)}%`;
+  const like = escSearchPattern(q);
   const query = supabase
     .from("customers")
     .select("id,name,phone,nid,branch_id")
@@ -157,7 +165,7 @@ async function searchCustomers(q: string, scope: SearchScope): Promise<CustomerH
 }
 
 async function searchImeiItems(q: string, scope: SearchScope): Promise<ImeiHit[]> {
-  const like = `%${esc(q)}%`;
+  const like = escSearchPattern(q);
   const query = supabase
     .from("inventory_items")
     .select("id,imei,imei2,status,branch_id,products(brand,model,variant)")
@@ -178,7 +186,7 @@ async function searchImeiItems(q: string, scope: SearchScope): Promise<ImeiHit[]
 }
 
 async function searchProducts(q: string, scope: SearchScope): Promise<ProductHit[]> {
-  const like = `%${esc(q)}%`;
+  const like = escSearchPattern(q);
   let query = supabase
     .from("products")
     .select("id,brand,model,variant,branch_id")
@@ -204,7 +212,7 @@ async function searchProducts(q: string, scope: SearchScope): Promise<ProductHit
 }
 
 async function searchPurchases(q: string, scope: SearchScope): Promise<PurchaseHit[]> {
-  const like = `%${esc(q)}%`;
+  const like = escSearchPattern(q);
   const base = () =>
     supabase
       .from("purchases")
@@ -257,7 +265,7 @@ async function searchPurchases(q: string, scope: SearchScope): Promise<PurchaseH
 }
 
 async function searchSuppliers(q: string): Promise<SupplierHit[]> {
-  const like = `%${esc(q)}%`;
+  const like = escSearchPattern(q);
   const { data, error } = await supabase
     .from("suppliers")
     .select("id,name,phone")
@@ -272,7 +280,7 @@ async function searchTransfers(q: string, scope: SearchScope): Promise<TransferH
   let query = supabase
     .from("stock_transfers")
     .select("id,transfer_no,status,from_branch_id,to_branch_id,created_at")
-    .ilike("transfer_no", `%${esc(q)}%`)
+    .ilike("transfer_no", escSearchPattern(q))
     .order("created_at", { ascending: false })
     .limit(LIMIT);
   if (!scope.isHq) {

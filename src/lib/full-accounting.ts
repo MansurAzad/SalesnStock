@@ -143,6 +143,8 @@ export type SubledgerTotals = {
   policy_brand_receivable?: number;
   policy_payable?: number;
   policy_income_recognized?: number;
+  accessory_revenue?: number;
+  accessory_cogs?: number;
   partner_receivable: number;
   retailer_receivable: number;
   supplier_payable: number;
@@ -336,6 +338,8 @@ export type AccountingReports = {
   };
   profitLoss: {
     revenue: number;
+    accessoryRevenue: number;
+    accessoryCogs: number;
     otherIncome: number;
     cogs: number;
     grossProfit: number;
@@ -354,6 +358,11 @@ export type AccountingReports = {
     financing: { label: string; amount: number }[];
     financingNet: number;
     netChange: number;
+    /** Actual cash-book movement in the period (in - out). */
+    cashBookChange: number;
+    /** netChange sections vs cash book: non-cash capital/loan/asset
+     * entries (no cash-book row) land here, never hidden. */
+    reconciliationDifference: number;
   };
   equity: {
     openingCapital: number;
@@ -361,6 +370,10 @@ export type AccountingReports = {
     drawings: number;
     netProfit: number;
     balancingRetained: number;
+    /** Plug so the statement foots: opening + introduced - drawings
+     * + net profit + other = closing (0106; balancingRetained alone
+     * double-counted retained profit). */
+    otherEquityMovements: number;
     closingEquity: number;
   };
   capitalTotals: { introduced: number; drawings: number; net: number };
@@ -438,6 +451,8 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
   // Cumulative retained profit from the sub-ledgers (all-time to `to`).
   const retainedProfit =
     data.allTime.sales_revenue +
+    (data.allTime.accessory_revenue ?? 0) -
+    (data.allTime.accessory_cogs ?? 0) +
     data.allTime.other_income -
     data.allTime.cogs -
     data.allTime.expenses_total -
@@ -539,7 +554,11 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
     label: e.category,
     amount: round2(e.total),
   }));
-  const grossProfit = round2(data.period.sales_revenue - data.period.cogs);
+  const accessoryRevenue = round2(data.period.accessory_revenue ?? 0);
+  const accessoryCogs = round2(data.period.accessory_cogs ?? 0);
+  const grossProfit = round2(
+    data.period.sales_revenue + accessoryRevenue - data.period.cogs - accessoryCogs,
+  );
   const totalExpenses = round2(
     data.period.expenses_total + depreciationPeriod + interestPeriod + journalExpensePeriod,
   );
@@ -597,6 +616,8 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
     },
     profitLoss: {
       revenue: round2(data.period.sales_revenue),
+      accessoryRevenue,
+      accessoryCogs,
       otherIncome: round2(data.period.other_income),
       cogs: round2(data.period.cogs),
       grossProfit,
@@ -615,6 +636,12 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
       financing,
       financingNet: sumLines(financing),
       netChange: round2(sumLines(operating) + sumLines(investing) + sumLines(financing)),
+      cashBookChange: round2(data.period.cash_in_period - data.period.cash_out_period),
+      reconciliationDifference: round2(
+        data.period.cash_in_period -
+          data.period.cash_out_period -
+          (sumLines(operating) + sumLines(investing) + sumLines(financing)),
+      ),
     },
     equity: {
       openingCapital: round2(openingCapital),
@@ -622,6 +649,10 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
       drawings: round2(drawingsPeriod),
       netProfit,
       balancingRetained: bsBalancingRetained,
+      otherEquityMovements: round2(
+        totalEquity -
+          (openingCapital + introducedPeriod - drawingsPeriod + netProfit),
+      ),
       closingEquity: totalEquity,
     },
     capitalTotals: {

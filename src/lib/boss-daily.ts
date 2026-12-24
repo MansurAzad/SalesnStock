@@ -438,6 +438,7 @@ export type CustomerDueRow = {
   customer_id: string;
   due_amount: number | string;
   overdue_amount: number | string;
+  truncated?: boolean | null;
 };
 
 export type DuesSummary = {
@@ -445,6 +446,8 @@ export type DuesSummary = {
   total: number;
   overdue: number;
   customers: number;
+  /** 0106: RPC capped at 500 customers — totals are a floor. */
+  truncated: boolean;
 };
 
 /** Who owes what, summed from the `customer_dues` RPC (0020). */
@@ -454,6 +457,7 @@ export function aggregateCustomerDues(rows: readonly CustomerDueRow[]): DuesSumm
     total: owing.reduce((a, r) => a + Number(r.due_amount), 0),
     overdue: owing.reduce((a, r) => a + Number(r.overdue_amount), 0),
     customers: owing.length,
+    truncated: rows.some((r) => r.truncated === true),
   };
 }
 
@@ -519,6 +523,14 @@ export const PROFIT_EXCLUDED_EXPENSE_CATEGORIES: ReadonlySet<string> = new Set([
   "Sale refund",
   "Reversal",
   "HQ deposit",
+  // 0106: align with acct_subledger_totals (0106) — retailer
+  // refunds reverse excluded revenue, policy brand payouts are
+  // pass-through, settlement reversal undoes a receipt.
+  "Retailer sale refund",
+  "Policy cashback (brand)",
+  "Policy SR payout (brand)",
+  "Policy retailer adjustment (brand)",
+  "finance_settlement_reversal",
 ]);
 
 export type ProfitExpenseTxRow = {

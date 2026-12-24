@@ -643,7 +643,7 @@ export async function fetchOwnerReports(
         ),
       ),
     ]);
-  for (const r of [...stockResults, ...dueResults]) {
+  for (const r of [...stockResults, ...dueResults, ...writeoffResults]) {
     if (r.error) throw r.error;
   }
 
@@ -652,7 +652,6 @@ export async function fetchOwnerReports(
 
   const writeoffsBySale = new Map<string, number>();
   for (const r of writeoffResults) {
-    if (r.error) continue; // manager scope: no বাকি visibility
     for (const row of r.data ?? [])
       writeoffsBySale.set(row.sale_id, Number(row.written_off ?? 0));
   }
