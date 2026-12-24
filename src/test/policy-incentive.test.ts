@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   canUsePolicyCentre,
+  isSuperAdmin,
+  maskAccountNumber,
   computeAccrualPreview,
   isPolicyAdmin,
   parseSlabText,
@@ -57,6 +59,10 @@ const policy = (partial: Partial<PolicyMaster>): PolicyMaster => ({
   claim_deadline: null,
   sale_types: ["all"],
   note: null,
+  expected_days: 30,
+  sr_route: "via_dealer_house",
+  cancelled_at: null,
+  cancellation_reason: null,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
   ...partial,
@@ -278,6 +284,13 @@ describe("ageing and statements", () => {
     retailer_name: null,
     customer_id: null,
     customer_name: null,
+    customer_phone: null,
+    sr_route: "via_dealer_house",
+    flagged: false,
+    flag_reason: null,
+    proof_photo_url: null,
+    proof_note: null,
+    income_recognized_at: null,
     amount: 1000,
     settled_amount: 400,
     outstanding: 600,
@@ -473,12 +486,12 @@ describe("migration 0102", () => {
     );
   });
 
-  it("journal idx 102 and backup knows the new tables (89)", () => {
+  it("journal idx 102 and backup knows the new tables", () => {
     expect(journal.entries.find((e) => e.idx === 102)?.tag).toBe(
       "0102_policy_incentive_360",
     );
-    expect(BACKUP_SCHEMA_VERSION).toBe(102);
-    expect(BACKUP_TABLES).toHaveLength(89);
+    expect(BACKUP_SCHEMA_VERSION).toBe(103);
+    expect(BACKUP_TABLES).toHaveLength(90);
     for (const t of [
       "policy_master",
       "policy_claims",
@@ -488,6 +501,52 @@ describe("migration 0102", () => {
       expect(BACKUP_TABLES).toContain(t);
       expect(mig).toContain(`'${t}'`);
     }
-    expect(mig).toContain("backup allowlist is not 89 tables");
+    expect(mig).toContain("backup allowlist is not 89 tables"); // 0102; 0103 widens to 90
+  });
+});
+
+describe("migration 0103 follow-up answers", () => {
+  const mig103 = readFileSync(
+    join(process.cwd(), "drizzle/migrations/0103_policy_answers.sql"),
+    "utf8",
+  );
+
+  it("brand bank accounts, expected days, SR route, proof, cancellation", () => {
+    expect(mig103).toContain("CREATE TABLE IF NOT EXISTS public.brand_bank_accounts");
+    expect(mig103).toContain("expected_days");
+    expect(mig103).toContain("'direct_brand','via_dealer_house'");
+    expect(mig103).toContain("attachment_urls");
+    expect(mig103).toContain("proof_photo_url");
+    expect(mig103).toContain("FUNCTION public.cancel_policy(");
+    expect(mig103).toContain("flagged = true");
+    expect(mig103).toContain("brand_direct_sr");
+    expect(mig103).toContain("overdue_claims");
+  });
+
+  it("income recognition is Super Admin only, after bank arrival", () => {
+    expect(mig103).toContain("FUNCTION public.approve_income_recognition(");
+    expect(mig103).toContain("Only Super Admin can approve income recognition");
+    expect(mig103).toContain("income_recognized_at");
+    expect(mig103).toContain("pending_policy_income");
+    expect(isSuperAdmin(["super_admin"])).toBe(true);
+    expect(isSuperAdmin(["dealer_admin"])).toBe(false);
+  });
+
+  it("return auto-reverses accruals; backup widens to 90 / schema 103", () => {
+    expect(mig103).toContain("tr_policy_reverse_on_sale_return");
+    expect(mig103).toContain("Auto-reversed: sale returned");
+    expect(journal.entries.find((e) => e.idx === 103)?.tag).toBe(
+      "0103_policy_answers",
+    );
+    expect(BACKUP_SCHEMA_VERSION).toBe(103);
+    expect(BACKUP_TABLES).toHaveLength(90);
+    expect(BACKUP_TABLES).toContain("brand_bank_accounts");
+    expect(mig103).toContain("backup allowlist is not 90 tables");
+    expect(mig103).not.toContain("daily_cash_reconciliation");
+  });
+
+  it("account numbers are masked in lists", () => {
+    expect(maskAccountNumber("1234567890123")).toBe("••••0123");
+    expect(maskAccountNumber("12")).toBe("••••");
   });
 });
