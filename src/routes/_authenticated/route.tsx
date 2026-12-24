@@ -90,6 +90,9 @@ const nav = [
   { key: "transfers", to: "/transfers", label: "Transfers", icon: ArrowLeftRight },
   { key: "sales", to: "/sales", label: "Sales", icon: Receipt },
   { key: "customers", to: "/customers", label: "Customers", icon: Users },
+  // Customer Due (0101): canAccessMenu gates it to Super Admin +
+  // Dealer House Admin only — branch managers never see this entry.
+  { key: "customer-due", to: "/customer-due", label: "Customer Due", icon: Wallet },
   // Retailers: approvers/readers see all, an SR only their own (RLS).
   { key: "retailers", to: "/retailers", label: "Retailers", icon: Handshake },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },

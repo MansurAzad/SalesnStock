@@ -27,6 +27,11 @@ import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { calculatePartnerFinancing } from "@/lib/partner-financing";
 import { belowCostMessage, posDiscountNeedsApproval } from "@/lib/pos-discount";
 import { itemBelowCost } from "@/lib/cost";
+import {
+  canUseCustomerDue,
+  dueNeedsOverride,
+  fetchCustomerDueSummary,
+} from "@/lib/customer-due";
 
 export const Route = createFileRoute("/_authenticated/pos")({
   head: () => ({ meta: [{ title: "POS — Dealer ERP" }] }),
@@ -54,7 +59,15 @@ function POS() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [discount, setDiscount] = useState("0");
   const [reason, setReason] = useState("");
-  const [saleType, setSaleType] = useState<"cash" | "installment">("cash");
+  const [saleType, setSaleType] = useState<"cash" | "installment" | "due">("cash");
+  // Customer due (বাকি, 0101) is Super Admin / Dealer House Admin
+  // only — branch managers and sales staff never see this sale type,
+  // and create_customer_credit_sale denies them server-side too.
+  const [paidNow, setPaidNow] = useState("0");
+  const [dueDate, setDueDate] = useState(() =>
+    new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+  );
+  const [overrideReason, setOverrideReason] = useState("");
   const [method, setMethod] = useState("cash");
   const [down, setDown] = useState("0");
   const [financePartner, setFinancePartner] = useState("");
@@ -71,6 +84,7 @@ function POS() {
       (me.branch_id === branch &&
         me.roles.some((r) => ["branch_manager", "sales", "accountant"].includes(r))));
 
+  const canGiveDue = !!me && canUseCustomerDue(me.roles);
   const box = useOutbox(me?.id);
   const { data: allStock = [] } = useQuery({
     queryKey: ["inventory", branch, "in_stock", "pos"],
@@ -135,6 +149,11 @@ function POS() {
   // the cashier edits the number — only trust it when the phone still
   // matches exactly, otherwise checkout re-checks / queues without an id.
   const matchedExisting = existing && phone && existing.phone === phone ? existing : null;
+  const { data: dueSummary } = useQuery({
+    queryKey: ["customer-due-summary", matchedExisting?.id],
+    enabled: canGiveDue && !!matchedExisting,
+    queryFn: () => fetchCustomerDueSummary(matchedExisting!.id),
+  });
 
   const num = (v: string) => {
     const n = Number(v);
@@ -212,7 +231,8 @@ function POS() {
   // The server stays the final authority at checkout; this only stops the
   // POS demanding (or skipping) a manager approval the server would not.
   const needsApproval = posDiscountNeedsApproval({
-    saleType,
+    // A due (বাকি) sale discounts like a cash sale.
+    saleType: saleType === "installment" ? "installment" : "cash",
     discountAmount,
     effectiveDiscount,
     listSubtotal,
@@ -228,6 +248,17 @@ function POS() {
   const financed =
     partnerAmounts?.partnerReceivable ??
     (saleType === "installment" ? Math.max(0, subtotal - baseDownPayment) : 0);
+  const duePaidNow =
+    saleType === "due" ? Math.min(Math.max(num(paidNow), 0), total) : 0;
+  const dueAmount = saleType === "due" ? Math.max(0, total - duePaidNow) : 0;
+  const dueOverrideNeeded =
+    saleType === "due" &&
+    dueNeedsOverride({
+      existingDue: dueSummary?.due ?? 0,
+      overdueDue: dueSummary?.overdue ?? 0,
+      newDue: dueAmount,
+      creditLimit: dueSummary?.credit_limit ?? null,
+    });
 
   function add(imei: string) {
     const it = stock.find((s) => matchesImei(s.imei, imei) || matchesImei(s.imei2, imei));
@@ -344,7 +375,24 @@ function POS() {
         _discount_reason: reason.trim(),
       };
       const { data: saleId, error } =
-        saleType === "installment"
+        saleType === "due"
+          ? await (supabase as unknown as {
+              rpc: (
+                name: string,
+                args: Record<string, unknown>,
+              ) => Promise<{ data: string | null; error: Error | null }>;
+            }).rpc("create_customer_credit_sale", {
+              _branch: branch,
+              _customer: customerId as string,
+              _items: cart.map((c) => ({ item_id: c.item_id, price: c.price })),
+              _discount: discountAmount,
+              _paid_now: duePaidNow,
+              _method: method,
+              _due_date: dueDate,
+              _discount_reason: reason.trim() || null,
+              _override_reason: overrideReason.trim() || null,
+            })
+          : saleType === "installment"
           ? await supabase.rpc("create_partner_financed_sale", {
               _branch: branch,
               _customer: customerId as string,
@@ -364,6 +412,8 @@ function POS() {
       setDiscount("0");
       setReason("");
       setDown("0");
+      setPaidNow("0");
+      setOverrideReason("");
       setPhone("");
       setCustName("");
       setNid("");
@@ -371,9 +421,11 @@ function POS() {
       if (saleId) navigate({ to: "/receipt/$saleId", params: { saleId } });
     } catch (e) {
       if (isNetworkError(e)) {
-        if (saleType === "installment") {
+        if (saleType === "installment" || saleType === "due") {
           toast.error(
-            "Partner-financed sales require an internet connection. Please reconnect before checkout.",
+            saleType === "due"
+              ? "Due (বাকি) sales require an internet connection. Please reconnect before checkout."
+              : "Partner-financed sales require an internet connection. Please reconnect before checkout.",
           );
           return;
         }
@@ -467,21 +519,31 @@ function POS() {
         </div>
 
         <Card className="h-fit space-y-4 p-5">
-          <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1">
-            {(["cash", "installment"] as const).map((s) => (
+          <div
+            className={`grid gap-1 rounded-md bg-muted p-1 ${canGiveDue ? "grid-cols-3" : "grid-cols-2"}`}
+          >
+            {(canGiveDue
+              ? (["cash", "installment", "due"] as const)
+              : (["cash", "installment"] as const)
+            ).map((s) => (
               <button
                 key={s}
                 onClick={() => setSaleType(s)}
                 aria-pressed={saleType === s}
                 className={`rounded py-1.5 text-sm font-medium ${saleType === s ? "bg-card shadow-sm" : "text-muted-foreground"}`}
               >
-                {s === "cash" ? t("Cash") : "Partner finance"}
+                {s === "cash"
+                  ? t("Cash")
+                  : s === "due"
+                    ? t("Due (বাকি)")
+                    : "Partner finance"}
               </button>
             ))}
           </div>
           <div className="space-y-2">
             <Label className="text-xs">
-              {t("Customer")} {saleType === "installment" ? "(required)" : "(optional)"}
+              {t("Customer")}{" "}
+              {saleType === "cash" ? "(optional)" : "(required)"}
             </Label>
             <Input
               placeholder={t("Phone") + " 01XXXXXXXXX"}
@@ -563,6 +625,58 @@ function POS() {
               </Select>
             </div>
           </div>
+          {saleType === "due" && canGiveDue && (
+            <div className="space-y-2">
+              {dueSummary && dueSummary.due > 0 && (
+                <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm">
+                  {t("Existing due")} {taka(dueSummary.due)}
+                  {dueSummary.overdue > 0 &&
+                    ` · ${t("Overdue")} ${taka(dueSummary.overdue)}`}
+                  {dueSummary.credit_limit !== null &&
+                    ` · ${t("Credit limit")} ${taka(dueSummary.credit_limit)}`}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <Label className="text-xs" htmlFor="pos-paid-now">
+                    {t("Paid now")}
+                  </Label>
+                  <Input
+                    id="pos-paid-now"
+                    type="number"
+                    min={0}
+                    value={paidNow}
+                    onChange={(e) => setPaidNow(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs" htmlFor="pos-due-date">
+                    {t("Due date")}
+                  </Label>
+                  <Input
+                    id="pos-due-date"
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                  />
+                </div>
+              </div>
+              {dueOverrideNeeded && (
+                <div>
+                  <Label className="text-xs" htmlFor="pos-override">
+                    {t(
+                      "Credit limit exceeded or old due overdue — override reason (required)",
+                    )}
+                  </Label>
+                  <Input
+                    id="pos-override"
+                    value={overrideReason}
+                    onChange={(e) => setOverrideReason(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
           {saleType === "installment" && (
             <div className="space-y-2">
               <div>
@@ -612,6 +726,12 @@ function POS() {
               v={"− " + taka(discountAmount)}
             />
             <Row l={t("Total")} v={taka(total)} big />
+            {saleType === "due" && (
+              <>
+                <Row l={t("Paid now")} v={taka(duePaidNow)} />
+                <Row l={t("Due (বাকি)")} v={taka(dueAmount)} />
+              </>
+            )}
             {saleType === "installment" && (
               <>
                 <Row l="Actual down payment received" v={taka(downPayment)} />
@@ -636,11 +756,25 @@ function POS() {
                   financed <= 0 ||
                   downPayment <= 0 ||
                   !financePartner ||
+                  (!matchedExisting && !custName.trim()))) ||
+              (saleType === "due" &&
+                (!canGiveDue ||
+                  !/^01\d{9}$/.test(phone) ||
+                  dueAmount <= 0 ||
+                  !dueDate ||
+                  (dueOverrideNeeded && !overrideReason.trim()) ||
                   (!matchedExisting && !custName.trim())))
             }
             onClick={checkout}
           >
-            {t("Checkout")} · {taka(saleType === "cash" ? total : downPayment)}
+            {t("Checkout")} ·{" "}
+            {taka(
+              saleType === "cash"
+                ? total
+                : saleType === "due"
+                  ? duePaidNow
+                  : downPayment,
+            )}
           </Button>
           {!canSell && (
             <p className="text-xs text-muted-foreground">
