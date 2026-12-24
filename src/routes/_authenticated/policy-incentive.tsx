@@ -37,15 +37,21 @@ import { methodLabel } from "@/lib/payment-methods";
 import {
   ACCRUAL_STATUSES,
   CASHBACK_METHODS,
+  EXPECTED_DAYS_OPTIONS,
+  SR_ROUTES,
   POLICY_BENEFICIARIES,
   POLICY_FUNDERS,
   POLICY_SALE_TYPES,
   POLICY_TYPES,
   SETTLEMENT_METHODS,
+  approveIncomeRecognition,
   canUsePolicyCentre,
+  cancelPolicy,
   createPolicyClaim,
   fetchPolicyCentre,
   isPolicyAdmin,
+  isSuperAdmin,
+  maskAccountNumber,
   parseSlabText,
   profitWithPolicy,
   recordCashbackGiven,
@@ -54,14 +60,18 @@ import {
   recordPolicyBankReceipt,
   rejectOrWriteoffAccrual,
   reversePolicyAccrualsForSale,
+  setAccrualProof,
   setPolicyActive,
+  setPolicyClaimProof,
   setPolicyClaimStatus,
   settlePolicyAccrual,
   slabToText,
   statementRows,
+  upsertBrandBankAccount,
   upsertPolicy,
   type PolicyAccrual,
   type PolicyClaim,
+  type BrandBankAccount,
   type PolicyCentre,
   type PolicyMaster,
 } from "@/lib/policy-incentive";
@@ -103,6 +113,7 @@ function PolicyIncentivePage() {
 
   const allowed = !!me && canUsePolicyCentre(me.roles);
   const admin = !!me && isPolicyAdmin(me.roles);
+  const superAdmin = !!me && isSuperAdmin(me.roles);
   const isSrOnly =
     !!me && me.roles.includes("sr") && !admin &&
     !me.roles.includes("branch_manager");
@@ -178,13 +189,13 @@ function PolicyIncentivePage() {
         <Policies data={data} admin={admin} refresh={refresh} t={t} />
       )}
       {data && tab === "Accruals" && (
-        <Accruals data={data} admin={admin} refresh={refresh} t={t} />
+        <Accruals data={data} admin={admin} superAdmin={superAdmin} refresh={refresh} t={t} />
       )}
       {data && tab === "Cashback" && (
         <Cashback data={data} admin={admin} refresh={refresh} t={t} />
       )}
       {data && tab === "Claims" && admin && (
-        <Claims data={data} refresh={refresh} t={t} />
+        <Claims data={data} superAdmin={superAdmin} refresh={refresh} t={t} />
       )}
       {data && tab === "Settlements" && (
         <Settlements data={data} t={t} />
@@ -228,6 +239,39 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
         {admin && (
           <Stat title={t("Received this month")} value={taka(s.received_this_month)} />
         )}
+        {admin && (
+          <Stat
+            title="Overdue claims"
+            value={`${s.overdue_claims} · ${taka(s.overdue_claim_amount)}`}
+            hint="Brand payment past expected date"
+          />
+        )}
+        {admin && (
+          <Stat
+            title="Income recognised"
+            value={taka(s.income_recognized)}
+            hint="Bank money arrived + Super Admin approved"
+          />
+        )}
+        {admin && (
+          <Stat
+            title="Income pending approval"
+            value={taka(s.income_pending_approval)}
+            hint="Received, not yet recognised as income"
+          />
+        )}
+        <Stat
+          title="SR direct from brand (pending)"
+          value={taka(s.sr_direct_pending)}
+          hint="Brand pays SR directly — not dealer cash"
+        />
+        {s.flagged_count > 0 && (
+          <Stat
+            title="Flagged accruals"
+            value={String(s.flagged_count)}
+            hint="Policy cancelled — write off or chase"
+          />
+        )}
         <Stat title={t("Written off")} value={taka(s.written_off_total)} />
         <Stat title={t("Rejected")} value={taka(s.rejected_total)} />
       </div>
@@ -263,6 +307,41 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
           ))}
         </Card>
       </div>
+      {data.policies.some(
+        (p) =>
+          p.active &&
+          ((p.ends_on && p.ends_on >= data.today) ||
+            (p.claim_deadline && p.claim_deadline <= data.today) ||
+            p.cancelled_at),
+      ) && (
+        <Card className="border-warning/50 bg-warning/10 p-4">
+          <h3 className="mb-2 font-semibold">Expiry warnings</h3>
+          {data.policies
+            .filter(
+              (p) =>
+                p.active &&
+                p.ends_on &&
+                p.ends_on >= data.today &&
+                (Date.parse(p.ends_on) - Date.parse(data.today)) /
+                  86_400_000 <=
+                  7,
+            )
+            .map((p) => (
+              <div key={`end-${p.id}`} className="py-1 text-sm">
+                {p.brand} · {p.name} ends {p.ends_on}
+              </div>
+            ))}
+          {data.policies
+            .filter(
+              (p) => p.active && p.claim_deadline && p.claim_deadline < data.today,
+            )
+            .map((p) => (
+              <div key={`dl-${p.id}`} className="py-1 text-sm text-destructive">
+                {p.brand} · {p.name} claim deadline passed {p.claim_deadline}
+              </div>
+            ))}
+        </Card>
+      )}
       {data.policies.some(
         (p) => p.active && p.claim_deadline && p.claim_deadline >= data.today,
       ) && (
@@ -348,6 +427,8 @@ type PolicyForm = {
   claimDeadline: string;
   saleTypes: string;
   note: string;
+  expectedDays: string;
+  srRoute: string;
 };
 
 const emptyPolicyForm: PolicyForm = {
@@ -371,6 +452,8 @@ const emptyPolicyForm: PolicyForm = {
   claimDeadline: "",
   saleTypes: "all",
   note: "",
+  expectedDays: "30",
+  srRoute: "via_dealer_house",
 };
 
 function Policies({
@@ -420,11 +503,28 @@ function Policies({
         claimDeadline: f.claimDeadline,
         saleTypes: [f.saleTypes],
         note: f.note,
+        expectedDays: Number(f.expectedDays) || 30,
+        srRoute: f.srRoute,
       });
     },
     onSuccess: () => {
       toast.success(t("Policy saved"));
       setForm(null);
+      refresh();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+
+  const cancel = useMutation({
+    mutationFn: (p: PolicyMaster) =>
+      cancelPolicy(
+        p.id,
+        window.prompt(
+          "Brand cancelled this policy — reason? Open accruals will be flagged.",
+        ) ?? "",
+      ),
+    onSuccess: (n) => {
+      toast.success(`Policy cancelled · ${n} accrual(s) flagged`);
       refresh();
     },
     onError: (e) => toast.error((e as Error).message),
@@ -458,6 +558,8 @@ function Policies({
       claimDeadline: p.claim_deadline ?? "",
       saleTypes: p.sale_types[0] ?? "all",
       note: p.note ?? "",
+      expectedDays: String(p.expected_days ?? 30),
+      srRoute: p.sr_route ?? "via_dealer_house",
     });
   }
 
@@ -500,6 +602,15 @@ function Policies({
                     {p.product_model ? ` · ${p.product_brand} ${p.product_model}` : ""}
                     {p.branch_name ? ` · ${p.branch_name}` : " · All branches"}
                     {p.min_qty > 1 ? ` · min ${p.min_qty}` : ""}
+                    {` · pays in ~${p.expected_days ?? 30} days`}
+                    {(p.beneficiary === "sr" || p.beneficiary === "salesman")
+                      ? p.sr_route === "direct_brand"
+                        ? " · brand pays SR directly"
+                        : " · via dealer house"
+                      : ""}
+                    {p.cancelled_at
+                      ? ` · CANCELLED: ${p.cancellation_reason ?? ""}`
+                      : ""}
                   </div>
                 </TableCell>
                 <TableCell>{label(p.policy_type)}</TableCell>
@@ -534,6 +645,15 @@ function Policies({
                       >
                         {p.active ? "Deactivate" : "Activate"}
                       </Button>
+                      {!p.cancelled_at && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => cancel.mutate(p)}
+                        >
+                          Brand cancelled
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 )}
@@ -732,6 +852,51 @@ function Policies({
                   onChange={(e) => setForm({ ...form, note: e.target.value })}
                 />
               </Field>
+              <Field label="Brand usually pays in (days)">
+                <div className="flex gap-2">
+                  {EXPECTED_DAYS_OPTIONS.map((d) => (
+                    <Button
+                      key={d}
+                      type="button"
+                      size="sm"
+                      variant={
+                        form.expectedDays === String(d) ? "default" : "outline"
+                      }
+                      onClick={() =>
+                        setForm({ ...form, expectedDays: String(d) })
+                      }
+                    >
+                      {d}
+                    </Button>
+                  ))}
+                  <Input
+                    type="number"
+                    min={1}
+                    className="w-24"
+                    value={form.expectedDays}
+                    onChange={(e) =>
+                      setForm({ ...form, expectedDays: e.target.value })
+                    }
+                    aria-label="Expected days (custom)"
+                  />
+                </div>
+              </Field>
+              {(form.beneficiary === "sr" ||
+                form.beneficiary === "salesman") && (
+                <Field label="SR payment route">
+                  <SimpleSelect
+                    value={form.srRoute}
+                    onChange={(v) => setForm({ ...form, srRoute: v })}
+                    options={SR_ROUTES.map((x) => ({
+                      value: x,
+                      label:
+                        x === "direct_brand"
+                          ? "Brand pays SR directly"
+                          : "Through dealer house",
+                    }))}
+                  />
+                </Field>
+              )}
               <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
@@ -778,6 +943,8 @@ function accrualRows(accruals: PolicyAccrual[]) {
     Policy: a.policy_name,
     Beneficiary: label(a.beneficiary),
     Who: a.sr_name ?? a.retailer_name ?? a.customer_name ?? "",
+    Customer: a.customer_name ?? "",
+    "Customer phone": a.customer_phone ?? "",
     Branch: a.branch_name ?? "",
     Funder: label(a.funder),
     Amount: a.amount,
@@ -792,11 +959,13 @@ function accrualRows(accruals: PolicyAccrual[]) {
 function Accruals({
   data,
   admin,
+  superAdmin,
   refresh,
   t,
 }: {
   data: PolicyCentre;
   admin: boolean;
+  superAdmin: boolean;
   refresh: () => void;
   t: T;
 }) {
@@ -861,6 +1030,31 @@ function Accruals({
       toast.success("Recorded");
       setRejectFor(null);
       setReason("");
+      refresh();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+
+  const approveIncome = useMutation({
+    mutationFn: (a: PolicyAccrual) =>
+      approveIncomeRecognition({ accrualId: a.id }),
+    onSuccess: () => {
+      toast.success("Income recognised");
+      refresh();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+
+  const proof = useMutation({
+    mutationFn: (a: PolicyAccrual) =>
+      setAccrualProof(
+        a.id,
+        window.prompt("Proof photo URL (optional)", a.proof_photo_url ?? "") ??
+          "",
+        window.prompt("Proof note (optional)", a.proof_note ?? "") ?? "",
+      ),
+    onSuccess: () => {
+      toast.success("Proof saved");
       refresh();
     },
     onError: (e) => toast.error((e as Error).message),
@@ -969,6 +1163,12 @@ function Accruals({
                     {a.cashback_given
                       ? ` · cashback given (${methodLabel(a.cashback_method ?? "")})`
                       : ""}
+                    {a.sr_route === "direct_brand"
+                      ? " · brand pays SR directly"
+                      : ""}
+                    {a.flagged ? ` · FLAGGED: ${a.flag_reason ?? ""}` : ""}
+                    {a.income_recognized_at ? " · income recognised" : ""}
+                    {a.proof_photo_url ? " · proof photo" : ""}
                   </div>
                 </TableCell>
                 <TableCell>
@@ -976,6 +1176,7 @@ function Accruals({
                   {(a.sr_name || a.retailer_name || a.customer_name) && (
                     <div className="text-xs text-muted-foreground">
                       {a.sr_name ?? a.retailer_name ?? a.customer_name}
+                      {a.customer_phone ? ` · ${a.customer_phone}` : ""}
                     </div>
                   )}
                 </TableCell>
@@ -988,6 +1189,29 @@ function Accruals({
                 </TableCell>
                 {admin && (
                   <TableCell className="print:hidden">
+                    <div className="flex flex-wrap gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => proof.mutate(a)}
+                      >
+                        Proof
+                      </Button>
+                      {superAdmin &&
+                        a.settled_amount > 0 &&
+                        !a.income_recognized_at &&
+                        ["partial", "received", "settled"].includes(
+                          a.status,
+                        ) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => approveIncome.mutate(a)}
+                          >
+                            Recognise income
+                          </Button>
+                        )}
+                    </div>
                     {["pending", "submitted", "approved", "partial"].includes(
                       a.status,
                     ) && (
@@ -1000,7 +1224,9 @@ function Accruals({
                             setSettleAmount(String(a.outstanding));
                           }}
                         >
-                          {t("Settle")}
+                          {a.sr_route === "direct_brand"
+                            ? "Paid by brand"
+                            : t("Settle")}
                         </Button>
                         <Button
                           size="sm"
@@ -1215,7 +1441,8 @@ function Cashback({
       <Card className="space-y-3 p-4">
         <h3 className="font-semibold">{t("Calculate for sale")}</h3>
         <p className="text-sm text-muted-foreground">
-          POS sales record accruals automatically. Use this for retailer
+          POS sales (cash, partner-financed installment and customer
+          due) record accruals automatically. Use this for retailer
           sales or any sale that was missed — calculating again never
           duplicates.
         </p>
@@ -1280,8 +1507,11 @@ function Cashback({
       <Card className="space-y-3 p-4">
         <h3 className="font-semibold">{t("Record cashback given")}</h3>
         <p className="text-sm text-muted-foreground">
-          Cashback is optional. Only when it is actually given does the
-          brand receivable enter the accounts.
+          Cashback is optional and is paid at sale time from shop cash —
+          the customer gets cash (bKash / price reduction also possible).
+          It applies to cash sales and partner-financed installment
+          sales alike. Only when it is actually given does the brand
+          receivable enter the accounts.
         </p>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Sale">
@@ -1415,10 +1645,12 @@ function Cashback({
 
 function Claims({
   data,
+  superAdmin,
   refresh,
   t,
 }: {
   data: PolicyCentre;
+  superAdmin: boolean;
   refresh: () => void;
   t: T;
 }) {
@@ -1435,6 +1667,18 @@ function Claims({
   const [receiptRef, setReceiptRef] = useState("");
   const [bankAccount, setBankAccount] = useState("");
   const [receiptDate, setReceiptDate] = useState(today);
+  const [expectedDays, setExpectedDays] = useState("30");
+  const [proofNote, setProofNote] = useState("");
+  const [attachmentUrls, setAttachmentUrls] = useState("");
+  const [receiptAccountId, setReceiptAccountId] = useState("");
+  const [accountForm, setAccountForm] = useState<{
+    id: string | null;
+    brand: string;
+    bankName: string;
+    accountName: string;
+    accountNumber: string;
+    branchName: string;
+  } | null>(null);
 
   const brands = useMemo(
     () => [...new Set(data.accruals.map((a) => a.brand))].sort(),
@@ -1448,6 +1692,12 @@ function Claims({
         periodStart,
         periodEnd,
         branchId: claimBranch || null,
+        expectedDays: Number(expectedDays) || 30,
+        proofNote,
+        attachmentUrls: attachmentUrls
+          .split("\n")
+          .map((x) => x.trim())
+          .filter(Boolean),
       }),
     onSuccess: (r) => {
       toast.success(
@@ -1478,6 +1728,60 @@ function Claims({
     onError: (e) => toast.error((e as Error).message),
   });
 
+  const approveIncome = useMutation({
+    mutationFn: (c: PolicyClaim) =>
+      approveIncomeRecognition({ claimId: c.id }),
+    onSuccess: () => {
+      toast.success("Income recognised");
+      refresh();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+
+  const proof = useMutation({
+    mutationFn: (c: PolicyClaim) =>
+      setPolicyClaimProof(
+        c.id,
+        window.prompt(
+          "Proof note (IMEI list / invoice / customer / photo — all optional)",
+          c.proof_note ?? "",
+        ) ?? "",
+        (
+          window.prompt(
+            "Attachment URLs, comma separated (optional)",
+            (c.attachment_urls ?? []).join(", "),
+          ) ?? ""
+        )
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean),
+      ),
+    onSuccess: () => {
+      toast.success("Claim proof saved");
+      refresh();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+
+  const saveAccount = useMutation({
+    mutationFn: () =>
+      upsertBrandBankAccount({
+        id: accountForm!.id,
+        brand: accountForm!.brand,
+        bankName: accountForm!.bankName,
+        accountName: accountForm!.accountName,
+        accountNumber: accountForm!.accountNumber,
+        branchName: accountForm!.branchName,
+        active: true,
+      }),
+    onSuccess: () => {
+      toast.success("Brand bank account saved");
+      setAccountForm(null);
+      refresh();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+
   const receipt = useMutation({
     mutationFn: () =>
       recordPolicyBankReceipt({
@@ -1487,6 +1791,7 @@ function Claims({
         reference: receiptRef,
         bankAccount,
         receivedOn: receiptDate,
+        bankAccountId: receiptAccountId || null,
       }),
     onSuccess: (r) => {
       toast.success(
@@ -1545,6 +1850,46 @@ function Claims({
             />
           </Field>
         </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Brand usually pays in (days)">
+            <div className="flex gap-2">
+              {EXPECTED_DAYS_OPTIONS.map((d) => (
+                <Button
+                  key={d}
+                  type="button"
+                  size="sm"
+                  variant={expectedDays === String(d) ? "default" : "outline"}
+                  onClick={() => setExpectedDays(String(d))}
+                >
+                  {d}
+                </Button>
+              ))}
+              <Input
+                type="number"
+                min={1}
+                className="w-24"
+                value={expectedDays}
+                onChange={(e) => setExpectedDays(e.target.value)}
+                aria-label="Expected days (custom)"
+              />
+            </div>
+          </Field>
+          <Field label="Proof note (optional)">
+            <Input
+              value={proofNote}
+              onChange={(e) => setProofNote(e.target.value)}
+              placeholder="IMEI list / invoice / photo sent"
+            />
+          </Field>
+          <Field label="Attachment URLs (optional, one per line)">
+            <textarea
+              className="w-full rounded-md border bg-background p-2 text-sm"
+              rows={2}
+              value={attachmentUrls}
+              onChange={(e) => setAttachmentUrls(e.target.value)}
+            />
+          </Field>
+        </div>
         <Button
           disabled={!brand.trim() || !periodStart || !periodEnd || create.isPending}
           onClick={() => create.mutate()}
@@ -1578,6 +1923,19 @@ function Claims({
                     {c.accrual_count} accrual(s)
                     {c.bank_ref ? ` · ref ${c.bank_ref}` : ""}
                     {c.note ? ` · ${c.note}` : ""}
+                    {c.due_date ? ` · due ${c.due_date}` : ""}
+                    {c.is_overdue
+                      ? ` · OVERDUE ${c.days_overdue ?? 0} days`
+                      : ""}
+                    {c.proof_note ? ` · proof: ${c.proof_note}` : ""}
+                    {(c.attachment_urls ?? []).length
+                      ? ` · ${c.attachment_urls.length} attachment(s)`
+                      : ""}
+                    {c.income_recognized_at
+                      ? " · income recognised"
+                      : c.received_amount > 0
+                        ? " · income pending Super Admin approval"
+                        : ""}
                   </div>
                 </TableCell>
                 <TableCell className="text-xs">
@@ -1690,6 +2048,27 @@ function Claims({
                     >
                       CSV
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => proof.mutate(c)}
+                    >
+                      Proof
+                    </Button>
+                    {superAdmin &&
+                      c.received_amount > 0 &&
+                      !c.income_recognized_at &&
+                      ["partial", "received", "closed"].includes(
+                        c.status,
+                      ) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => approveIncome.mutate(c)}
+                        >
+                          Recognise income
+                        </Button>
+                      )}
                   </div>
                 </TableCell>
               </TableRow>
@@ -1704,6 +2083,144 @@ function Claims({
           </TableBody>
         </Table>
       </Card>
+
+      <Card className="space-y-3 p-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">Brand bank accounts</h3>
+          <Button
+            size="sm"
+            onClick={() =>
+              setAccountForm({
+                id: null,
+                brand: "",
+                bankName: "",
+                accountName: "",
+                accountNumber: "",
+                branchName: "",
+              })
+            }
+          >
+            Add account
+          </Button>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Each brand pays into its own bank account. Account numbers are
+          masked in this list.
+        </p>
+        {data.bank_accounts.map((a: BrandBankAccount) => (
+          <div
+            key={a.id}
+            className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm last:border-0"
+          >
+            <span>
+              <span className="font-medium">{a.brand}</span> · {a.bank_name}
+              {a.account_name ? ` · ${a.account_name}` : ""} ·{" "}
+              {maskAccountNumber(a.account_number)}
+              {a.branch_name ? ` · ${a.branch_name}` : ""}
+              {!a.active ? " · inactive" : ""}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setAccountForm({
+                  id: a.id,
+                  brand: a.brand,
+                  bankName: a.bank_name,
+                  accountName: a.account_name ?? "",
+                  accountNumber: a.account_number,
+                  branchName: a.branch_name ?? "",
+                })
+              }
+            >
+              Edit
+            </Button>
+          </div>
+        ))}
+        {data.bank_accounts.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            No brand bank accounts yet.
+          </p>
+        )}
+      </Card>
+
+      <Dialog
+        open={!!accountForm}
+        onOpenChange={(o) => !o && setAccountForm(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Brand bank account</DialogTitle>
+            <DialogDescription>
+              Separate account per brand — claim receipts select it.
+            </DialogDescription>
+          </DialogHeader>
+          {accountForm && (
+            <div className="grid gap-3">
+              <Field label="Brand">
+                <Input
+                  value={accountForm.brand}
+                  onChange={(e) =>
+                    setAccountForm({ ...accountForm, brand: e.target.value })
+                  }
+                />
+              </Field>
+              <Field label="Bank name">
+                <Input
+                  value={accountForm.bankName}
+                  onChange={(e) =>
+                    setAccountForm({ ...accountForm, bankName: e.target.value })
+                  }
+                />
+              </Field>
+              <Field label="Account name">
+                <Input
+                  value={accountForm.accountName}
+                  onChange={(e) =>
+                    setAccountForm({
+                      ...accountForm,
+                      accountName: e.target.value,
+                    })
+                  }
+                />
+              </Field>
+              <Field label="Account number">
+                <Input
+                  value={accountForm.accountNumber}
+                  onChange={(e) =>
+                    setAccountForm({
+                      ...accountForm,
+                      accountNumber: e.target.value,
+                    })
+                  }
+                />
+              </Field>
+              <Field label="Bank branch">
+                <Input
+                  value={accountForm.branchName}
+                  onChange={(e) =>
+                    setAccountForm({
+                      ...accountForm,
+                      branchName: e.target.value,
+                    })
+                  }
+                />
+              </Field>
+              <Button
+                disabled={
+                  saveAccount.isPending ||
+                  !accountForm.brand.trim() ||
+                  !accountForm.bankName.trim() ||
+                  !accountForm.accountNumber.trim()
+                }
+                onClick={() => saveAccount.mutate()}
+              >
+                Save account
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={!!receiptFor}
@@ -1727,7 +2244,29 @@ function Claims({
                 onChange={(e) => setReceiptAmount(e.target.value)}
               />
             </Field>
-            <Field label="Bank account">
+            <Field label="Brand bank account">
+              <SimpleSelect
+                value={receiptAccountId || "none"}
+                onChange={(v) =>
+                  setReceiptAccountId(v === "none" ? "" : v)
+                }
+                options={[
+                  { value: "none", label: "Choose the brand's account" },
+                  ...data.bank_accounts
+                    .filter(
+                      (a) =>
+                        a.active &&
+                        a.brand.toLowerCase() ===
+                          (receiptFor?.brand ?? "").toLowerCase(),
+                    )
+                    .map((a) => ({
+                      value: a.id,
+                      label: `${a.bank_name} · ${maskAccountNumber(a.account_number)}${a.branch_name ? ` · ${a.branch_name}` : ""}`,
+                    })),
+                ]}
+              />
+            </Field>
+            <Field label="Bank account (free text, optional)">
               <Input
                 value={bankAccount}
                 onChange={(e) => setBankAccount(e.target.value)}
@@ -1980,7 +2519,8 @@ function Profit({
     ["Cost of goods", -p.cogs],
     ["Gross profit", result.grossProfit],
     [t("Retailer margin (within profit)"), result.retailerMargin],
-    ["Brand policy income", result.policyIncome],
+    ["Brand policy income (recognised)", result.policyIncome],
+    ["Policy income pending (not recognised)", p.pending_policy_income],
     ["Dealer-funded offers", -result.dealerFundedCost],
     ["Write-off loss", -result.writeoffLoss],
     ["Cashback given (brand receivable)", p.cashback_given],
@@ -2014,7 +2554,9 @@ function Profit({
         ))}
         <p className="mt-3 text-xs text-muted-foreground">
           Retailer margin is counted within profit and shown separately —
-          it is not deducted again.
+          it is not deducted again. Policy income counts only when bank
+          money has arrived and the Super Admin has approved it; pending
+          policy income is shown separately and not included.
         </p>
       </Card>
     </div>

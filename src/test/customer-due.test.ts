@@ -97,8 +97,8 @@ describe("customer due is Super Admin + Dealer House Admin only", () => {
     expect(journal.entries.find((e) => e.idx === 101)?.tag).toBe(
       "0101_customer_due_360",
     );
-    expect(BACKUP_SCHEMA_VERSION).toBe(102);
-    expect(BACKUP_TABLES).toHaveLength(89);
+    expect(BACKUP_SCHEMA_VERSION).toBe(103);
+    expect(BACKUP_TABLES).toHaveLength(90);
     for (const t of [
       "customer_collections",
       "customer_collection_allocations",

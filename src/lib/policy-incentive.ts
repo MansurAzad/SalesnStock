@@ -95,6 +95,11 @@ export const SETTLEMENT_METHODS = [
   "adjustment",
 ] as const;
 
+export const SR_ROUTES = ["via_dealer_house", "direct_brand"] as const;
+export type SrRoute = (typeof SR_ROUTES)[number];
+
+export const EXPECTED_DAYS_OPTIONS = [7, 14, 30] as const;
+
 export const POLICY_SALE_TYPES = [
   "all",
   "cash",
@@ -149,6 +154,10 @@ export type PolicyMaster = {
   active: boolean;
   claim_deadline: string | null;
   sale_types: string[];
+  expected_days: number;
+  sr_route: SrRoute;
+  cancelled_at: string | null;
+  cancellation_reason: string | null;
   note: string | null;
   created_at: string;
   updated_at: string;
@@ -174,6 +183,13 @@ export type PolicyAccrual = {
   retailer_name: string | null;
   customer_id: string | null;
   customer_name: string | null;
+  customer_phone: string | null;
+  sr_route: SrRoute;
+  flagged: boolean;
+  flag_reason: string | null;
+  proof_photo_url: string | null;
+  proof_note: string | null;
+  income_recognized_at: string | null;
   amount: number;
   settled_amount: number;
   outstanding: number;
@@ -208,8 +224,35 @@ export type PolicyClaim = {
   received_on: string | null;
   note: string | null;
   accrual_count: number;
+  expected_days: number;
+  due_date: string | null;
+  proof_note: string | null;
+  attachment_urls: string[];
+  bank_account_id: string | null;
+  income_recognized_at: string | null;
+  is_overdue: boolean;
+  days_overdue: number | null;
   created_at: string;
 };
+
+export type BrandBankAccount = {
+  id: string;
+  brand: string;
+  bank_name: string;
+  account_name: string | null;
+  account_number: string;
+  branch_name: string | null;
+  active: boolean;
+  note: string | null;
+  created_at: string;
+};
+
+/** Mask an account number for lists: only the last 4 digits show. */
+export function maskAccountNumber(accountNumber: string): string {
+  const digits = accountNumber.replace(/\s/g, "");
+  if (digits.length <= 4) return "••••";
+  return `••••${digits.slice(-4)}`;
+}
 
 export type PolicySettlement = {
   id: string;
@@ -239,6 +282,13 @@ export type PolicyRecentSale = {
   created_at: string;
   customer_id: string | null;
   customer_name: string | null;
+  customer_phone: string | null;
+  sr_route: SrRoute;
+  flagged: boolean;
+  flag_reason: string | null;
+  proof_photo_url: string | null;
+  proof_note: string | null;
+  income_recognized_at: string | null;
   retailer_id: string | null;
   retailer_name: string | null;
   accrual_count: number;
@@ -256,6 +306,12 @@ export type PolicyCentre = {
     retailer_payable: number;
     pending_count: number;
     received_this_month: number;
+    sr_direct_pending: number;
+    flagged_count: number;
+    overdue_claims: number;
+    overdue_claim_amount: number;
+    income_recognized: number;
+    income_pending_approval: number;
     written_off_total: number;
     rejected_total: number;
     ageing: {
@@ -278,6 +334,7 @@ export type PolicyCentre = {
     policy_income: number;
     dealer_funded_cost: number;
     cashback_given: number;
+    pending_policy_income: number;
     brand_received: number;
     writeoff_loss: number;
   } | null;
@@ -285,6 +342,7 @@ export type PolicyCentre = {
   accruals: PolicyAccrual[];
   claims: PolicyClaim[];
   settlements: PolicySettlement[];
+  bank_accounts: BrandBankAccount[];
   recent_sales: PolicyRecentSale[];
 };
 
@@ -315,6 +373,10 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
       sale_types: Array.isArray(p["sale_types"])
         ? (p["sale_types"] as string[])
         : ["all"],
+      expected_days: num(p["expected_days"]) || 30,
+      sr_route: (p["sr_route"] === "direct_brand"
+        ? "direct_brand"
+        : "via_dealer_house") as SrRoute,
     }),
   );
   return {
@@ -329,6 +391,12 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
       retailer_payable: num(s["retailer_payable"]),
       pending_count: num(s["pending_count"]),
       received_this_month: num(s["received_this_month"]),
+      sr_direct_pending: num(s["sr_direct_pending"]),
+      flagged_count: num(s["flagged_count"]),
+      overdue_claims: num(s["overdue_claims"]),
+      overdue_claim_amount: num(s["overdue_claim_amount"]),
+      income_recognized: num(s["income_recognized"]),
+      income_pending_approval: num(s["income_pending_approval"]),
       written_off_total: num(s["written_off_total"]),
       rejected_total: num(s["rejected_total"]),
       ageing: {
@@ -360,6 +428,7 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
           policy_income: num(profit["policy_income"]),
           dealer_funded_cost: num(profit["dealer_funded_cost"]),
           cashback_given: num(profit["cashback_given"]),
+          pending_policy_income: num(profit["pending_policy_income"]),
           brand_received: num(profit["brand_received"]),
           writeoff_loss: num(profit["writeoff_loss"]),
         }
@@ -383,12 +452,24 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
       received_amount: num(c["received_amount"]),
       outstanding: num(c["outstanding"]),
       accrual_count: num(c["accrual_count"]),
+      expected_days: num(c["expected_days"]) || 30,
+      attachment_urls: Array.isArray(c["attachment_urls"])
+        ? (c["attachment_urls"] as string[])
+        : [],
+      is_overdue: Boolean(c["is_overdue"]),
+      days_overdue:
+        c["days_overdue"] === null || c["days_overdue"] === undefined
+          ? null
+          : num(c["days_overdue"]),
     })),
     settlements: ((r["settlements"] ?? []) as Record<string, unknown>[]).map(
       (x) => ({
         ...(x as unknown as PolicySettlement),
         amount: num(x["amount"]),
       }),
+    ),
+    bank_accounts: ((r["bank_accounts"] ?? []) as BrandBankAccount[]).map(
+      (b) => ({ ...b }),
     ),
     recent_sales: (
       (r["recent_sales"] ?? []) as Record<string, unknown>[]
@@ -705,6 +786,8 @@ export type PolicyInput = {
   claimDeadline?: string;
   saleTypes: string[];
   note?: string;
+  expectedDays?: number;
+  srRoute?: string;
 };
 
 export function upsertPolicy(input: PolicyInput): Promise<string> {
@@ -729,7 +812,74 @@ export function upsertPolicy(input: PolicyInput): Promise<string> {
     _claim_deadline: orNull(input.claimDeadline),
     _sale_types: input.saleTypes.length ? input.saleTypes : ["all"],
     _note: orNull(input.note),
+    _expected_days: input.expectedDays ?? 30,
+    _sr_route: input.srRoute || "via_dealer_house",
   });
+}
+
+export function cancelPolicy(id: string, reason: string): Promise<number> {
+  return rpc<number>("cancel_policy", { _id: id, _reason: reason });
+}
+
+export function upsertBrandBankAccount(input: {
+  id?: string | null;
+  brand: string;
+  bankName: string;
+  accountName?: string;
+  accountNumber: string;
+  branchName?: string;
+  active: boolean;
+  note?: string;
+}): Promise<string> {
+  return rpc<string>("upsert_brand_bank_account", {
+    _id: input.id || null,
+    _brand: input.brand,
+    _bank_name: input.bankName,
+    _account_name: orNull(input.accountName),
+    _account_number: input.accountNumber,
+    _branch_name: orNull(input.branchName),
+    _active: input.active,
+    _note: orNull(input.note),
+  });
+}
+
+export function setPolicyClaimProof(
+  claimId: string,
+  proofNote: string,
+  attachmentUrls: string[],
+): Promise<void> {
+  return rpc<void>("set_policy_claim_proof", {
+    _claim: claimId,
+    _proof_note: orNull(proofNote),
+    _attachment_urls: attachmentUrls,
+  });
+}
+
+export function setAccrualProof(
+  accrualId: string,
+  photoUrl: string,
+  note: string,
+): Promise<void> {
+  return rpc<void>("set_accrual_proof", {
+    _accrual: accrualId,
+    _photo_url: orNull(photoUrl),
+    _note: orNull(note),
+  });
+}
+
+/** Only Super Admin may approve income recognition (server-enforced). */
+export function approveIncomeRecognition(input: {
+  claimId?: string | null;
+  accrualId?: string | null;
+}): Promise<{ recognized: number }> {
+  return rpc("approve_income_recognition", {
+    _claim: input.claimId || null,
+    _accrual: input.accrualId || null,
+  });
+}
+
+export function isSuperAdmin(roles: readonly string[]): boolean {
+  return roles.includes("super_admin");
 }
 
 export function setPolicyActive(id: string, active: boolean): Promise<void> {
@@ -802,12 +952,18 @@ export function createPolicyClaim(input: {
   periodStart: string;
   periodEnd: string;
   branchId?: string | null;
+  expectedDays?: number;
+  proofNote?: string;
+  attachmentUrls?: string[];
 }): Promise<{ id: string; claim_no: string; total: number; accruals: number }> {
   return rpc("create_policy_claim", {
     _brand: input.brand,
     _period_start: input.periodStart,
     _period_end: input.periodEnd,
     _branch: input.branchId || null,
+    _expected_days: input.expectedDays ?? 30,
+    _proof_note: orNull(input.proofNote),
+    _attachment_urls: input.attachmentUrls ?? null,
   });
 }
 
@@ -832,6 +988,7 @@ export function recordPolicyBankReceipt(input: {
   reference?: string;
   bankAccount?: string;
   receivedOn?: string;
+  bankAccountId?: string | null;
 }): Promise<{
   claim_no: string;
   received: number;
@@ -845,6 +1002,7 @@ export function recordPolicyBankReceipt(input: {
     _reference: orNull(input.reference),
     _bank_account: orNull(input.bankAccount),
     _received_on: orNull(input.receivedOn),
+    _bank_account_id: input.bankAccountId || null,
   });
 }
 
