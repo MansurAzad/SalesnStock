@@ -289,6 +289,8 @@ export type AutoBackupLocalStatus = {
   fileName: string;
   sha256: string | null;
   downloadUrl: string;
+  /** Every stored file in restore order (parts when split). */
+  files: { fileName: string; url: string }[];
   alreadySaved: boolean;
 };
 
@@ -313,6 +315,7 @@ export async function fetchAutoBackupLocalStatus(): Promise<AutoBackupLocalStatu
       detail?: { fileName?: string; sha256?: string } | null;
     } | null;
     downloadUrl?: string | null;
+    downloadUrls?: { fileName: string; url: string }[];
   };
   if (!body.settings?.localEnabled || !body.last || body.last.status !== "sent") return null;
   if (!body.downloadUrl || !body.last.detail?.fileName) return null;
@@ -323,11 +326,16 @@ export async function fetchAutoBackupLocalStatus(): Promise<AutoBackupLocalStatu
   } catch {
     /* marker is a convenience only */
   }
+  const files =
+    Array.isArray(body.downloadUrls) && body.downloadUrls.length > 0
+      ? body.downloadUrls
+      : [{ fileName: body.last.detail.fileName, url: body.downloadUrl }];
   return {
     date: body.last.date,
     fileName: body.last.detail.fileName,
     sha256: body.last.detail.sha256 ?? null,
     downloadUrl: body.downloadUrl,
+    files,
     alreadySaved,
   };
 }
@@ -361,13 +369,15 @@ export async function runBackupAutoSavePass(me: {
       ? await handle.queryPermission({ mode: "readwrite" })
       : "granted";
     if (permission !== "granted") return "pending";
-    const response = await fetch(status.downloadUrl);
-    if (!response.ok) return "pending";
-    const blob = await response.blob();
-    const fileHandle = await handle.getFileHandle(status.fileName, { create: true });
-    const writable = await fileHandle.createWritable();
-    await writable.write(blob);
-    await writable.close();
+    for (const file of status.files) {
+      const response = await fetch(file.url);
+      if (!response.ok) return "pending";
+      const blob = await response.blob();
+      const fileHandle = await handle.getFileHandle(file.fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+    }
     markBackupSaved(status);
     return "saved";
   } catch {
@@ -379,12 +389,14 @@ export async function runBackupAutoSavePass(me: {
 export async function downloadLatestAutoBackup(): Promise<boolean> {
   const status = await fetchAutoBackupLocalStatus();
   if (!status) return false;
-  const a = document.createElement("a");
-  a.href = status.downloadUrl;
-  a.download = status.fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  for (const file of status.files) {
+    const a = document.createElement("a");
+    a.href = file.url;
+    a.download = file.fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
   markBackupSaved(status);
   return true;
 }

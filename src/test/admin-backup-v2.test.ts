@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
+  AUTO_BACKUP_STORE_PART_MAX_BYTES,
   AUTO_BACKUP_TIME,
   BACKUP_BUCKETS,
   BACKUP_SCHEMA_VERSION,
@@ -25,6 +26,8 @@ import {
   parsePartFileName,
   partFileName,
   splitPlan,
+  storedBackupPaths,
+  storedBackupPlan,
   validateManifest,
   type BackupManifest,
 } from "@/lib/admin-backup";
@@ -32,6 +35,7 @@ import { extractZipEntry, readZipIndex, zipToBuffer } from "@/lib/admin-backup-z
 import {
   buildBackupZipBuffer,
   sendBackupToTelegram,
+  storeAutoBackupZip,
   validateAndStageRestore,
 } from "@/lib/admin-backup.server";
 import { dueCatchupDates, markerDecision } from "@/lib/nightly-catchup";
@@ -41,6 +45,7 @@ import mig93Raw from "../../drizzle/migrations/0093_retailer_credit_collections.
 import mig94Raw from "../../drizzle/migrations/0094_supplier_accounts.sql?raw";
 import mig95Raw from "../../drizzle/migrations/0095_stock_sr_final.sql?raw";
 import mig97Raw from "../../drizzle/migrations/0097_full_accounting.sql?raw";
+import mig100Raw from "../../drizzle/migrations/0100_admin_backups_bucket_limit.sql?raw";
 import journalRaw from "../../drizzle/migrations/meta/_journal.json?raw";
 import settingsRaw from "../routes/_authenticated/settings.tsx?raw";
 import cardRaw from "../components/AdminBackupCard.tsx?raw";
@@ -699,5 +704,105 @@ describe("stub export -> validate round-trip", () => {
     expect(validateManifest(manifest).problems).toEqual([]);
     const preview = await validateAndStageRestore(admin, "user-1", zip, {});
     expect(preview.totalStorageObjects).toBe(3);
+  });
+});
+
+describe("auto-backup store parts (2026-12-20 size failure)", () => {
+  it("part cap stays safely under the 50MB Supabase project upload cap", () => {
+    expect(AUTO_BACKUP_STORE_PART_MAX_BYTES).toBeLessThan(50_000_000);
+    // The live zip crossed 50MB after 2026-12-17 (31.0MB stored);
+    // a 62MB zip must now store as parts, never one object.
+    const plan = storedBackupPlan("salesnstock-backup-2026-12-23.zip", 62_000_000);
+    expect(plan.length).toBeGreaterThan(1);
+    for (const part of plan) {
+      expect(part.end - part.start).toBeLessThanOrEqual(AUTO_BACKUP_STORE_PART_MAX_BYTES);
+    }
+    expect(plan.map((p) => p.name)).toEqual([
+      "salesnstock-backup-2026-12-23.zip.part001-of-002",
+      "salesnstock-backup-2026-12-23.zip.part002-of-002",
+    ]);
+    // Restore already accepts exactly these names, in order.
+    expect(orderRestoreParts(plan.map((p) => ({ name: p.name }))).map((f) => f.name)).toEqual(
+      plan.map((p) => p.name),
+    );
+  });
+
+  it("a backup that fits keeps the plain single-file name and path", () => {
+    expect(storedBackupPlan("salesnstock-backup-2026-12-17.zip", 31_022_853)).toEqual([
+      {
+        name: "salesnstock-backup-2026-12-17.zip",
+        index: 1,
+        total: 1,
+        start: 0,
+        end: 31_022_853,
+      },
+    ]);
+    expect(storedBackupPaths("2026-12-17", "salesnstock-backup-2026-12-17.zip", 31_022_853)).toEqual(
+      ["auto/2026-12-17/salesnstock-backup-2026-12-17.zip"],
+    );
+  });
+
+  it("storeAutoBackupZip uploads parts under a hard object cap and reassembles exactly", async () => {
+    const cap = 1000;
+    const objects = new Map<string, Uint8Array>();
+    // Stale extra part from an earlier larger attempt for the date.
+    objects.set("auto/2026-12-23/salesnstock-backup-2026-12-23.zip.part003-of-003", new Uint8Array(5));
+    const admin = {
+      storage: {
+        from: () => ({
+          upload: async (path: string, body: Uint8Array) => {
+            if (body.length > cap) {
+              return { error: { message: "The object exceeded the maximum allowed size" } };
+            }
+            objects.set(path, new Uint8Array(body));
+            return { error: null };
+          },
+          list: async (prefix: string) => ({
+            data: [...objects.keys()]
+              .filter((path) => path.startsWith(`${prefix}/`))
+              .map((path) => ({ name: path.slice(prefix.length + 1), id: `id-${path}` })),
+            error: null,
+          }),
+          remove: async (paths: string[]) => {
+            for (const path of paths) objects.delete(path);
+            return { error: null };
+          },
+        }),
+      },
+    };
+    const zip = new Uint8Array(2500).map((_, i) => i % 251);
+    const result = await storeAutoBackupZip(
+      admin as never,
+      "2026-12-23",
+      "salesnstock-backup-2026-12-23.zip",
+      zip,
+      cap,
+    );
+    expect(result.storedParts).toBe(3);
+    expect(result.storedPath).toBe(result.storedPaths[0]);
+    const reassembled = new Uint8Array(zip.length);
+    let at = 0;
+    for (const path of result.storedPaths) {
+      const part = objects.get(path)!;
+      expect(part.length).toBeLessThanOrEqual(cap);
+      reassembled.set(part, at);
+      at += part.length;
+    }
+    expect(reassembled).toEqual(zip);
+    // Stale part from the earlier attempt is gone; only this store remains.
+    expect([...objects.keys()].sort()).toEqual([...result.storedPaths].sort());
+  });
+
+  it("migration 0100 sets the explicit bucket limit and is journal idx 100", () => {
+    const journal = JSON.parse(journalRaw) as { entries: { idx: number; tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.idx === 100);
+    expect(journal.entries[at]).toMatchObject({ idx: 100, tag: "0100_admin_backups_bucket_limit" });
+    expect(journal.entries[at - 1]).toMatchObject({ idx: 99 });
+    const mig100 = mig100Raw.toLowerCase();
+    expect(mig100).toContain("file_size_limit");
+    expect(mig100).toContain("1073741824");
+    expect(mig100).toContain("on conflict (id) do update");
+    // No schema change: backup format version stays 98.
+    expect(BACKUP_SCHEMA_VERSION).toBe(98);
   });
 });

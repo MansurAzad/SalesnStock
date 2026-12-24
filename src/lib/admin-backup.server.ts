@@ -29,7 +29,10 @@
  * (factory only, explicit opt-in) runs here after it.
  *
  * Auto-backup: nightly 22:00 Dhaka complete backup -> stored in the
- * admin-backups bucket (local-folder source, kept 7 days) and sent
+ * admin-backups bucket (local-folder source, kept 7 days; split
+ * into <=40MB .partNNN-of-NNN objects when the zip exceeds the
+ * Supabase project upload cap — see AUTO_BACKUP_STORE_PART_MAX_BYTES)
+ * and sent
  * to the configured Telegram chat as one document or <=49MB parts.
  * Idempotent per date via nightly_delivery_log kind 'auto_backup'.
  */
@@ -45,6 +48,7 @@ import {
   BACKUP_TABLES,
   backupFileName,
   partFileName,
+  storedBackupPlan,
   splitPlan,
   validateManifest,
   type BackupManifest,
@@ -750,12 +754,70 @@ export type AutoBackupResult = {
   storageObjects: number;
   telegram: "sent" | "disabled";
   telegramParts: number;
+  /** First stored object (the whole zip when storedParts is 1). */
   storedPath: string;
+  /** Every stored object in restore order (parts when split). */
+  storedPaths: string[];
+  storedParts: number;
   pruned: number;
   /** Orphan storage objects skipped (see manifest.warnings). */
   warningCount: number;
   warnings: ManifestWarning[];
 };
+
+/**
+ * Store the auto-backup zip in the admin-backups bucket, split into
+ * parts under the Supabase project upload cap when needed (the
+ * 2026-12-20 failure: one >50MB object, "The object exceeded the
+ * maximum allowed size"). Part names match the Telegram/restore
+ * convention, so the local-folder copies restore as-is. Stale
+ * objects from an earlier, larger attempt for the same date are
+ * removed after a successful store so the folder never mixes two
+ * backups. Throws on the first failed part; a retry upserts the
+ * same names.
+ */
+export async function storeAutoBackupZip(
+  admin: Admin,
+  date: string,
+  fileName: string,
+  zip: Uint8Array,
+  maxPartBytes?: number,
+): Promise<{ storedPath: string; storedPaths: string[]; storedParts: number }> {
+  const plan = storedBackupPlan(fileName, zip.length, maxPartBytes);
+  const storedPaths: string[] = [];
+  for (const part of plan) {
+    const path = `auto/${date}/${part.name}`;
+    const { error } = await admin.storage
+      .from(ADMIN_BACKUPS_BUCKET)
+      .upload(path, zip.subarray(part.start, part.end), {
+        upsert: true,
+        contentType: "application/zip",
+      });
+    if (error) {
+      throw new Error(
+        `auto-backup store: ${error.message} (part ${part.index}/${part.total}, ${part.end - part.start} bytes; is migration 0100 applied?)`,
+      );
+    }
+    storedPaths.push(path);
+  }
+  // Remove stale objects for this date that are not part of this
+  // store (e.g. extra parts from a previous larger attempt).
+  try {
+    const { data: existing } = await admin.storage
+      .from(ADMIN_BACKUPS_BUCKET)
+      .list(`auto/${date}`, { limit: 100 });
+    const keep = new Set(plan.map((part) => part.name));
+    const stale = (existing ?? [])
+      .filter((entry) => entry.id !== null && !keep.has(entry.name))
+      .map((entry) => `auto/${date}/${entry.name}`);
+    if (stale.length > 0) {
+      await admin.storage.from(ADMIN_BACKUPS_BUCKET).remove(stale);
+    }
+  } catch (e) {
+    console.error("[admin-backup] stale auto-backup cleanup failed", (e as Error).message);
+  }
+  return { storedPath: storedPaths[0]!, storedPaths, storedParts: plan.length };
+}
 
 /**
  * One nightly auto-backup: build the complete zip, store it in the
@@ -789,13 +851,12 @@ export async function runAutoBackup(
     backupDate: date,
   });
 
-  const storedPath = `auto/${date}/${fileName}`;
-  const { error: uploadError } = await admin.storage
-    .from(ADMIN_BACKUPS_BUCKET)
-    .upload(storedPath, zip, { upsert: true, contentType: "application/zip" });
-  if (uploadError) {
-    throw new Error(`auto-backup store: ${uploadError.message} (is migration 0089 applied?)`);
-  }
+  const { storedPath, storedPaths, storedParts } = await storeAutoBackupZip(
+    admin,
+    date,
+    fileName,
+    zip,
+  );
 
   // Prune stored auto-backups older than the keep window.
   let pruned = 0;
@@ -846,6 +907,8 @@ export async function runAutoBackup(
     telegram,
     telegramParts,
     storedPath,
+    storedPaths,
+    storedParts,
     pruned,
     warningCount: manifest.warnings?.length ?? 0,
     warnings: (manifest.warnings ?? []).slice(0, 20),
