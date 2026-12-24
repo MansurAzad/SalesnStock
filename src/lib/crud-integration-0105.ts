@@ -5,7 +5,8 @@ import { supabase } from "@/integrations/supabase/client";
 // Every write below is Super Admin only server-side with a required
 // reason and an audit-log row; the buttons are hidden for everyone
 // else (display only). sale_due_badges is read-only and role-gated
-// inside the RPC, so branch managers receive zero rows.
+// inside the RPC: admins/owner/auditor/accountant as before, and
+// (0108) a branch manager for their own branch only.
 
 const db = supabase as unknown as SupabaseClient;
 
@@ -19,15 +20,16 @@ export function isSuperAdminRole(roles: readonly string[] | null | undefined): b
   return !!roles && roles.includes("super_admin");
 }
 
-/** Roles that may see বাকি (customer-credit) amounts in lists. Mirrors
- * sale_due_badges / customer_dues credit visibility — branch managers
- * are deliberately absent. */
+/** Roles that may see বাকি amounts in lists. Mirrors sale_due_badges
+ * / customer_dues credit visibility — a branch manager sees only
+ * their own branch's rows (enforced in the RPC, 0108). */
 export const DUE_BADGE_ROLES = [
   "super_admin",
   "dealer_admin",
   "owner",
   "auditor",
   "accountant",
+  "branch_manager",
 ] as const;
 
 export function canSeeDueBadges(roles: readonly string[] | null | undefined): boolean {

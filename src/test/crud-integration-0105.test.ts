@@ -19,8 +19,8 @@ const journal = JSON.parse(
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
 describe("0105 lib guards", () => {
-  it("due badges never show to branch managers or sales staff", () => {
-    expect(canSeeDueBadges(["branch_manager"])).toBe(false);
+  it("due badges: manager own branch (0108), never sales staff", () => {
+    expect(canSeeDueBadges(["branch_manager"])).toBe(true);
     expect(canSeeDueBadges(["sales"])).toBe(false);
     expect(canSeeDueBadges(["sr"])).toBe(false);
     expect(canSeeDueBadges(["super_admin"])).toBe(true);

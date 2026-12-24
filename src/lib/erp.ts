@@ -210,13 +210,13 @@ export function canAccessMenu(
   // shops, dealer_admin for the dealer house). RLS (0086) scopes
   // every manager to their own branch; owner/auditor/accountant/
   // sales never qualify and it is not grantable via extra_menus.
-  // Customer Due centre (0101): Super Admin + Dealer House Admin
-  // ONLY, every branch. Branch managers and every other role never
-  // see it, and it is never granted through extra_menus. The 0101
-  // RPCs/RLS enforce the same bound server-side.
+  // Customer Due centre (0101+0108): Super Admin + Dealer House
+  // Admin every branch; branch managers their OWN branch only
+  // (user rule 2026-12-24 evening). Never granted through
+  // extra_menus; the 0108 RPCs/RLS enforce the same bound.
   if (menu === "customer-due")
     return user.roles.some((role) =>
-      ["super_admin", "dealer_admin"].includes(role),
+      ["super_admin", "dealer_admin", "branch_manager"].includes(role),
     );
   // Policy / Incentive centre (0102): Super Admin + Dealer House
   // Admin full; branch managers view/apply own-branch offers; SRs

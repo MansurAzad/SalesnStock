@@ -24,13 +24,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0104). */
-export const BACKUP_SCHEMA_VERSION = 104;
+/** Highest migration the backup format understands (0108). */
+export const BACKUP_SCHEMA_VERSION = 108;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 91 application tables in FK-safe INSERT order (parents first).
+ * All 92 application tables in FK-safe INSERT order (parents first).
  * brand_bank_accounts precedes policy_claims (claim bank_account_id FK).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
@@ -79,6 +79,7 @@ export const BACKUP_TABLES = [
   "customer_collections",
   "customer_collection_allocations",
   "customer_due_followups",
+  "customer_due_obligations",
   "policy_master",
   "brand_bank_accounts",
   "policy_claims",

@@ -91,6 +91,15 @@ const dict: Record<string, string> = {
     "কোনো কাস্টমার বাকি নেই। POS থেকে বাকি বিক্রি করুন।",
   "Customer due is for Super Admin and Dealer House Admin only.":
     "কাস্টমার বাকি শুধু Super Admin ও Dealer House Admin-এর জন্য।",
+  "Customer due is for Super Admin, Dealer House Admin and branch managers (own branch) only.":
+    "কাস্টমার বাকি শুধু Super Admin, Dealer House Admin ও ব্রাঞ্চ ম্যানেজারের (নিজের শাখা) জন্য।",
+  "Your branch only": "শুধু আপনার শাখা",
+  "Due from down payment (বাকি)": "ডাউন পেমেন্ট থেকে বাকি",
+  "Down payment due": "ডাউন পেমেন্ট বাকি",
+  "Cash due": "নগদ বিক্রির বাকি",
+  "Due base": "বাকির ভিত্তি",
+  "Credit limit exceeded or old due is overdue — only Super Admin or Dealer House Admin can approve this due sale.":
+    "ক্রেডিট লিমিট শেষ বা পুরোনো বাকি মেয়াদোত্তীর্ণ — এই বাকি বিক্রি শুধু Super Admin বা Dealer House Admin অনুমোদন করতে পারবেন।",
   "No limit": "লিমিট নেই",
   "Collect / details": "আদায় / বিস্তারিত",
   oldest: "সবচেয়ে পুরোনো",

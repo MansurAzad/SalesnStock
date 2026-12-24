@@ -29,9 +29,11 @@ import { calculatePartnerFinancing } from "@/lib/partner-financing";
 import { belowCostMessage, posDiscountNeedsApproval } from "@/lib/pos-discount";
 import { itemBelowCost } from "@/lib/cost";
 import {
-  canUseCustomerDue,
+  canAdminCustomerDue,
+  canUseCustomerDueAtBranch,
   dueNeedsOverride,
   fetchCustomerDueSummary,
+  splitDownPayment,
 } from "@/lib/customer-due";
 import {
   CASHBACK_METHODS,
@@ -72,10 +74,12 @@ function POS() {
   const [discount, setDiscount] = useState("0");
   const [reason, setReason] = useState("");
   const [saleType, setSaleType] = useState<"cash" | "installment" | "due">("cash");
-  // Customer due (বাকি, 0101) is Super Admin / Dealer House Admin
-  // only — branch managers and sales staff never see this sale type,
-  // and create_customer_credit_sale denies them server-side too.
+  // Customer due (বাকি, 0101+0108): admins any branch, a branch
+  // manager only their own branch (cash due + down-payment due on
+  // partner-financed sales). Sales staff never see it; the RPCs
+  // deny them server-side too.
   const [paidNow, setPaidNow] = useState("0");
+  const [downDue, setDownDue] = useState("0");
   const [dueDate, setDueDate] = useState(() =>
     new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
   );
@@ -100,7 +104,8 @@ function POS() {
       (me.branch_id === branch &&
         me.roles.some((r) => ["branch_manager", "sales", "accountant"].includes(r))));
 
-  const canGiveDue = !!me && canUseCustomerDue(me.roles);
+  const canGiveDue = canUseCustomerDueAtBranch(me, branch);
+  const isDueAdmin = !!me && canAdminCustomerDue(me.roles);
   const box = useOutbox(me?.id);
   const { data: allStock = [] } = useQuery({
     queryKey: ["inventory", branch, "in_stock", "pos"],
@@ -302,12 +307,19 @@ function POS() {
   const duePaidNow =
     saleType === "due" ? Math.min(Math.max(num(paidNow), 0), total) : 0;
   const dueAmount = saleType === "due" ? Math.max(0, total - duePaidNow) : 0;
+  const downSplit = splitDownPayment({
+    subtotal,
+    baseDownPayment,
+    discount: discountAmount,
+    due: saleType === "installment" ? Math.max(num(downDue), 0) : 0,
+  });
+  const downDueAmount = saleType === "installment" ? downSplit.due : 0;
   const dueOverrideNeeded =
-    saleType === "due" &&
+    (saleType === "due" || downDueAmount > 0) &&
     dueNeedsOverride({
       existingDue: dueSummary?.due ?? 0,
       overdueDue: dueSummary?.overdue ?? 0,
-      newDue: dueAmount,
+      newDue: saleType === "due" ? dueAmount : downDueAmount,
       creditLimit: dueSummary?.credit_limit ?? null,
     });
 
@@ -448,6 +460,28 @@ function POS() {
               _discount_reason: reason.trim() || null,
               _override_reason: overrideReason.trim() || null,
             })
+          : saleType === "installment" && downDueAmount > 0
+          ? await (supabase as unknown as {
+              rpc: (
+                name: string,
+                args: Record<string, unknown>,
+              ) => Promise<{ data: string | null; error: Error | null }>;
+            }).rpc("create_partner_financed_sale_with_due", {
+              _branch: branch,
+              _customer: customerId as string,
+              _items: cart.map((c) => ({ item_id: c.item_id, price: c.price })),
+              _down_payment: baseDownPayment,
+              _down_payment_discount: discountAmount,
+              _paid_now: downSplit.paidNow,
+              _due_amount: downDueAmount,
+              _due_date: dueDate,
+              _method: method,
+              _partner: financePartner,
+              _payer_name: payerName.trim() || null,
+              _ref: null,
+              _discount_reason: reason.trim() || null,
+              _override_reason: overrideReason.trim() || null,
+            })
           : saleType === "installment"
           ? await supabase.rpc("create_partner_financed_sale", {
               _branch: branch,
@@ -489,6 +523,7 @@ function POS() {
       setDiscount("0");
       setReason("");
       setDown("0");
+      setDownDue("0");
       setPaidNow("0");
       setOverrideReason("");
       setPhone("");
@@ -738,7 +773,14 @@ function POS() {
                   />
                 </div>
               </div>
-              {dueOverrideNeeded && (
+              {dueOverrideNeeded && !isDueAdmin && (
+                <p className="text-xs text-destructive">
+                  {t(
+                    "Credit limit exceeded or old due is overdue — only Super Admin or Dealer House Admin can approve this due sale.",
+                  )}
+                </p>
+              )}
+              {dueOverrideNeeded && isDueAdmin && (
                 <div>
                   <Label className="text-xs" htmlFor="pos-override">
                     {t(
@@ -791,6 +833,68 @@ function POS() {
                   onChange={(e) => setDown(e.target.value)}
                 />
               </div>
+              {canGiveDue && (
+                <div className="space-y-2">
+                  {dueSummary && dueSummary.due > 0 && (
+                    <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm">
+                      {t("Existing due")} {taka(dueSummary.due)}
+                      {dueSummary.overdue > 0 &&
+                        ` · ${t("Overdue")} ${taka(dueSummary.overdue)}`}
+                      {dueSummary.credit_limit !== null &&
+                        ` · ${t("Credit limit")} ${taka(dueSummary.credit_limit)}`}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label className="text-xs" htmlFor="pos-down-due">
+                        {t("Due from down payment (বাকি)")}
+                      </Label>
+                      <Input
+                        id="pos-down-due"
+                        type="number"
+                        min={0}
+                        value={downDue}
+                        onChange={(e) => setDownDue(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs" htmlFor="pos-down-due-date">
+                        {t("Due date")}
+                      </Label>
+                      <Input
+                        id="pos-down-due-date"
+                        type="date"
+                        value={dueDate}
+                        onChange={(e) => setDueDate(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  {downDueAmount > 0 && !downSplit.valid && (
+                    <p className="text-xs text-destructive">{downSplit.error}</p>
+                  )}
+                  {downDueAmount > 0 && dueOverrideNeeded && isDueAdmin && (
+                    <div>
+                      <Label className="text-xs" htmlFor="pos-down-override">
+                        {t(
+                          "Credit limit exceeded or old due overdue — override reason (required)",
+                        )}
+                      </Label>
+                      <Input
+                        id="pos-down-override"
+                        value={overrideReason}
+                        onChange={(e) => setOverrideReason(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {downDueAmount > 0 && dueOverrideNeeded && !isDueAdmin && (
+                    <p className="text-xs text-destructive">
+                      {t(
+                        "Credit limit exceeded or old due is overdue — only Super Admin or Dealer House Admin can approve this due sale.",
+                      )}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
           {offerPreview.length > 0 && (
@@ -854,7 +958,13 @@ function POS() {
             )}
             {saleType === "installment" && (
               <>
-                <Row l="Actual down payment received" v={taka(downPayment)} />
+                <Row
+                  l="Actual down payment received"
+                  v={taka(downDueAmount > 0 ? downSplit.paidNow : downPayment)}
+                />
+                {downDueAmount > 0 && (
+                  <Row l={t("Due from down payment (বাকি)")} v={taka(downDueAmount)} />
+                )}
                 <Row l="Receivable from financial partner" v={taka(financed)} />
               </>
             )}
@@ -874,7 +984,13 @@ function POS() {
               (saleType === "installment" &&
                 (!/^01\d{9}$/.test(phone) ||
                   financed <= 0 ||
-                  downPayment <= 0 ||
+                  (downDueAmount > 0
+                    ? !canGiveDue ||
+                      !downSplit.valid ||
+                      !dueDate ||
+                      (dueOverrideNeeded &&
+                        (!isDueAdmin || !overrideReason.trim()))
+                    : downPayment <= 0) ||
                   !financePartner ||
                   (!matchedExisting && !custName.trim()))) ||
               (saleType === "due" &&
@@ -882,7 +998,8 @@ function POS() {
                   !/^01\d{9}$/.test(phone) ||
                   dueAmount <= 0 ||
                   !dueDate ||
-                  (dueOverrideNeeded && !overrideReason.trim()) ||
+                  (dueOverrideNeeded &&
+                    (!isDueAdmin || !overrideReason.trim())) ||
                   (!matchedExisting && !custName.trim())))
             }
             onClick={checkout}
@@ -893,7 +1010,9 @@ function POS() {
                 ? total
                 : saleType === "due"
                   ? duePaidNow
-                  : downPayment,
+                  : downDueAmount > 0
+                    ? downSplit.paidNow
+                    : downPayment,
             )}
           </Button>
           {!canSell && (

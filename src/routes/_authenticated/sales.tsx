@@ -400,14 +400,12 @@ function Sales() {
   // owner are NOT admitted (unlike canWriteHq, which covers both HQ
   // admin roles). The server RPC enforces the same gate.
   const isSuperAdmin = !!me && me.roles.includes("super_admin");
-  // 0105: বাকি due + policy/cashback badges on the sales list. Due rows
-  // come from a role-gated RPC (branch managers get none); policy rows
-  // are RLS-scoped. Both are display-only and never block the list.
+  // 0105+0108: বাকি due + policy/cashback badges on the sales list.
+  // Due rows come from a role-gated RPC (manager: own branch only,
+  // cash due + down-payment due); policy rows are RLS-scoped. Both
+  // are display-only and never block the list.
   const showDueBadges = canSeeDueBadges(me?.roles);
-  const creditSaleIds = useMemo(
-    () => data.filter((x) => x.sale_type === "customer_credit").map((x) => x.id),
-    [data],
-  );
+  const creditSaleIds = useMemo(() => data.map((x) => x.id), [data]);
   const { data: dueBadges } = useQuery({
     queryKey: ["sale-due-badges", creditSaleIds],
     enabled: showDueBadges && creditSaleIds.length > 0,
@@ -1263,7 +1261,6 @@ function Sales() {
                       </div>
                     )}
                     {showDueBadges &&
-                      s.sale_type === "customer_credit" &&
                       dueBadges?.get(s.id) &&
                       dueBadges.get(s.id)!.due_amount > 0 && (
                         <div className="mt-1">

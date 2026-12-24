@@ -494,8 +494,8 @@ describe("migration 0102", () => {
     expect(journal.entries.find((e) => e.idx === 102)?.tag).toBe(
       "0102_policy_incentive_360",
     );
-    expect(BACKUP_SCHEMA_VERSION).toBe(104);
-    expect(BACKUP_TABLES).toHaveLength(91);
+    expect(BACKUP_SCHEMA_VERSION).toBe(108);
+    expect(BACKUP_TABLES).toHaveLength(92);
     for (const t of [
       "policy_master",
       "policy_claims",
@@ -542,8 +542,8 @@ describe("migration 0103 follow-up answers", () => {
     expect(journal.entries.find((e) => e.idx === 103)?.tag).toBe(
       "0103_policy_answers",
     );
-    expect(BACKUP_SCHEMA_VERSION).toBe(104);
-    expect(BACKUP_TABLES).toHaveLength(91);
+    expect(BACKUP_SCHEMA_VERSION).toBe(108);
+    expect(BACKUP_TABLES).toHaveLength(92);
     expect(BACKUP_TABLES).toContain("brand_bank_accounts");
     expect(mig103).toContain("backup allowlist is not 90 tables");
     expect(mig103).not.toContain("daily_cash_reconciliation");
