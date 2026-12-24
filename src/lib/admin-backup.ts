@@ -562,6 +562,56 @@ export const AUTO_BACKUP_KEEP_DAYS = 7;
  * heavy and the catch-up pass runs every few minutes.
  */
 export const AUTO_BACKUP_RETRY_MS = 30 * 60 * 1000;
+/**
+ * Max bytes per object stored in the admin-backups bucket. The
+ * bucket itself has no file_size_limit (migration 0089), so the
+ * Supabase project-global upload cap applies — 50MB on the current
+ * plan. The complete zip crossed that on 2026-12-20 (storage
+ * objects are embedded, nightly-reports alone was ~55MB) and every
+ * nightly store failed with "The object exceeded the maximum
+ * allowed size". Stored auto-backups are therefore split into
+ * parts safely under the cap, using the same .partNNN-of-NNN naming
+ * restore already accepts for Telegram parts; a backup that fits
+ * keeps its plain single-file name exactly as before. Migration
+ * 0100 also sets an explicit bucket limit so a future plan/global
+ * raise is not blocked by the bucket, but the parts are what make
+ * the store work under today's cap and as data keeps growing.
+ */
+export const AUTO_BACKUP_STORE_PART_MAX_BYTES = 40_000_000;
+
+export type StoredBackupPart = {
+  /** File name inside auto/<date>/ (plain zip name when one part). */
+  name: string;
+  index: number;
+  total: number;
+  start: number;
+  end: number;
+};
+
+/** How a backup zip is stored in the admin-backups bucket. */
+export function storedBackupPlan(
+  fileName: string,
+  totalBytes: number,
+  maxPartBytes: number = AUTO_BACKUP_STORE_PART_MAX_BYTES,
+): StoredBackupPart[] {
+  const plan = splitPlan(totalBytes, maxPartBytes);
+  return plan.map((part) => ({
+    name: plan.length === 1 ? fileName : partFileName(fileName, part.index, part.total),
+    ...part,
+  }));
+}
+
+/** Bucket paths for a stored auto-backup, in restore order. */
+export function storedBackupPaths(
+  date: string,
+  fileName: string,
+  totalBytes: number,
+  maxPartBytes: number = AUTO_BACKUP_STORE_PART_MAX_BYTES,
+): string[] {
+  return storedBackupPlan(fileName, totalBytes, maxPartBytes).map(
+    (part) => `auto/${date}/${part.name}`,
+  );
+}
 
 /** Supabase storage "object listed but gone" error (orphan metadata). */
 export function isMissingStorageObject(message: string): boolean {

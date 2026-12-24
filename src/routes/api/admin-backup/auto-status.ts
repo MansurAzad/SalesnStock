@@ -52,20 +52,32 @@ async function status(request: Request): Promise<Response> {
   if (auth instanceof Response) return auth;
   try {
     const result = await latestAutoBackupStatus(auth.admin);
-    let downloadUrl: string | null = null;
+    // Stored auto-backups may be split into .partNNN-of-NNN objects
+    // (zip over the Supabase upload cap); sign every part in restore
+    // order. Older single-file backups only have storedPath.
+    const detailPaths = result.last?.detail?.["storedPaths"];
     const storedPath = result.last?.detail?.["storedPath"];
-    const fileName = result.last?.detail?.["fileName"];
-    if (typeof storedPath === "string" && result.last?.status === "sent") {
-      const { data } = await auth.admin.storage
-        .from(ADMIN_BACKUPS_BUCKET)
-        .createSignedUrl(
-          storedPath,
-          3600,
-          typeof fileName === "string" ? { download: fileName } : undefined,
-        );
-      downloadUrl = data?.signedUrl ?? null;
+    const paths =
+      Array.isArray(detailPaths) && detailPaths.every((p) => typeof p === "string")
+        ? (detailPaths as string[])
+        : typeof storedPath === "string"
+          ? [storedPath]
+          : [];
+    const downloadUrls: { fileName: string; url: string }[] = [];
+    if (result.last?.status === "sent") {
+      for (const path of paths) {
+        const name = path.split("/").pop() ?? path;
+        const { data } = await auth.admin.storage
+          .from(ADMIN_BACKUPS_BUCKET)
+          .createSignedUrl(path, 3600, { download: name });
+        if (data?.signedUrl) downloadUrls.push({ fileName: name, url: data.signedUrl });
+      }
     }
-    return Response.json({ ...result, downloadUrl });
+    return Response.json({
+      ...result,
+      downloadUrl: downloadUrls[0]?.url ?? null,
+      downloadUrls,
+    });
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 502 });
   }
