@@ -47,6 +47,7 @@ import {
   MessageSquare,
   MoonStar,
   Handshake,
+  Gift,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -95,6 +96,10 @@ const nav = [
   { key: "customer-due", to: "/customer-due", label: "Customer Due", icon: Wallet },
   // Retailers: approvers/readers see all, an SR only their own (RLS).
   { key: "retailers", to: "/retailers", label: "Retailers", icon: Handshake },
+  // Policy / Incentive (0102): canAccessMenu gates it to admins
+  // (full), branch managers (view/apply own branch) and SRs (own
+  // accruals only).
+  { key: "policy-incentive", to: "/policy-incentive", label: "Policy & Incentive", icon: Gift },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },
