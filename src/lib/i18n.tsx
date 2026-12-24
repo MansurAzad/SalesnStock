@@ -1870,6 +1870,22 @@ const dict: Record<string, string> = {
   "General ledger": "সাধারণ খতিয়ান",
   "Trial balance": "রেওয়ামিল",
   "Balance sheet balanced": "ব্যালান্স শিট মিলেছে",
+  // 0107: historical (as-of date) balance sheet.
+  "Balance sheet (as of date)": "ব্যালান্স শিট (তারিখ অনুযায়ী)",
+  "Balance sheet as of": "ব্যালান্স শিট, তারিখ",
+  "Compare with (optional)": "তুলনা করুন (ঐচ্ছিক)",
+  "Clear compare": "তুলনা মুছুন",
+  "compared with": "তুলনা",
+  "Change": "পরিবর্তন",
+  "Item": "খাত",
+  "Liabilities + Equity": "দেনা + মূলধন",
+  "Cumulative net profit up to date": "ওই তারিখ পর্যন্ত মোট নিট লাভ",
+  "Opening / balancing retained earnings (residual)":
+    "প্রারম্ভিক / ব্যালান্সিং সংরক্ষিত আয় (অবশিষ্ট)",
+  "Approximations / undated items — read before relying on this date":
+    "আনুমানিক / তারিখহীন খাত — এই তারিখের উপর নির্ভর করার আগে পড়ুন",
+  "Computed from dated transactions up to the chosen date for the branch selected above (or all branches). The Reports tab keeps the current snapshot.":
+    "উপরে নির্বাচিত শাখার (বা সব শাখার) ওই তারিখ পর্যন্ত তারিখযুক্ত লেনদেন থেকে হিসাব করা। Reports ট্যাবে বর্তমান স্ন্যাপশট আগের মতোই আছে।",
   "Balance sheet does not balance": "ব্যালান্স শিট মেলেনি",
   Assets: "সম্পদ",
   "Total assets": "মোট সম্পদ",
