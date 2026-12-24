@@ -165,7 +165,7 @@ function Finance() {
     if (!c.sale_id) return;
     const { data, error } = await supabase
       .from("sales")
-      .select("id,invoice_no,subtotal,paid,down_payment_discount,discount_reason")
+      .select("id,invoice_no,subtotal,total,paid,down_payment_discount,discount_reason")
       .eq("id", c.sale_id)
       .maybeSingle();
     if (error || !data) {

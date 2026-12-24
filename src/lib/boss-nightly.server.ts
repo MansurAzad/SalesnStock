@@ -127,7 +127,7 @@ export async function fetchBranchDailySummaries(
       fetchAllPages(
         admin
           .from("finance_cases")
-          .select("id,amount,status")
+          .select("id,amount,status,sale_id")
           .eq("branch_id", branch.id)
           .eq("status", "pending"),
       ),
@@ -142,6 +142,37 @@ export async function fetchBranchDailySummaries(
 
     const daySales = sales ?? [];
     const totalSales = daySales.reduce((sum, s) => sum + Number(s.total), 0);
+    // 0106: partner receivable capped per sale at total - paid and
+    // excluding returned sales (owner-reports C-M2 definition).
+    const caseSaleIds = [
+      ...new Set((cases ?? []).map((c) => c.sale_id).filter(Boolean)),
+    ] as string[];
+    const linkedSales =
+      caseSaleIds.length > 0
+        ? await fetchAllPages(
+            admin
+              .from("sales")
+              .select("id,total,paid,status")
+              .in("id", caseSaleIds),
+          )
+        : [];
+    const capLeft = new Map<string, number>();
+    for (const s of linkedSales ?? []) {
+      capLeft.set(
+        s.id,
+        s.status === "returned"
+          ? 0
+          : Math.max(Number(s.total) - Number(s.paid), 0),
+      );
+    }
+    let partnerReceivable = 0;
+    for (const c of cases ?? []) {
+      if (!c.sale_id) continue;
+      const left = capLeft.get(c.sale_id) ?? 0;
+      const take = Math.min(Math.max(Number(c.amount), 0), left);
+      capLeft.set(c.sale_id, left - take);
+      partnerReceivable += take;
+    }
     const tx = transactions ?? [];
     summaries.push({
       branchId: branch.id,
@@ -154,7 +185,7 @@ export async function fetchBranchDailySummaries(
       cashCollected: tx
         .filter((t) => t.kind === "income")
         .reduce((sum, t) => sum + Number(t.amount), 0),
-      partnerReceivable: (cases ?? []).reduce((sum, c) => sum + Number(c.amount), 0),
+      partnerReceivable,
       expenses: tx
         .filter((t) => t.kind === "expense" && t.category !== "HQ deposit")
         .reduce((sum, t) => sum + Number(t.amount), 0),
@@ -422,24 +453,29 @@ export async function sendNightlyEmail(
 export type NightlyBranchDelivery = {
   branchId: string;
   branchName: string;
-  telegram: NightlyDeliveryResult | "disabled";
-  email: NightlyDeliveryResult | "disabled";
+  telegram: NightlyDeliveryResult | "disabled" | "already-sent";
+  email: NightlyDeliveryResult | "disabled" | "already-sent";
 };
 
 /** Deliver one branch summary through every channel the settings enable. */
 export async function deliverNightlyBranch(
   summary: BranchDailySummary,
   settings: NightlySettings,
+  // 0106: per-leg retry — legs already sent on a previous partial
+  // attempt are skipped, never duplicated.
+  skipLegs?: { telegram?: boolean; email?: boolean },
 ): Promise<NightlyBranchDelivery> {
-  const telegram =
-    settings.telegramEnabled && settings.telegramChatId
+  const telegram = skipLegs?.telegram
+    ? ("already-sent" as const)
+    : settings.telegramEnabled && settings.telegramChatId
       ? await sendNightlyTelegram(summary, {
           token: process.env["TELEGRAM_BOT_TOKEN"],
           chatId: settings.telegramChatId,
         })
       : "disabled";
-  const email =
-    settings.emailEnabled && settings.email
+  const email = skipLegs?.email
+    ? ("already-sent" as const)
+    : settings.emailEnabled && settings.email
       ? await sendNightlyEmail(summary, {
           apiKey: process.env["RESEND_API_KEY"],
           from: process.env["REMINDER_EMAIL_FROM"],

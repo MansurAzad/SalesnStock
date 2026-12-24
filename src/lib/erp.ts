@@ -295,6 +295,9 @@ export function isHqUser(roles: string[], branchId: string | null) {
     // The owner reads every branch (SQL is_hq, migration 0060) — HQ-read
     // regardless of branch, exactly like the HQ writers.
     roles.includes("owner") ||
+    // 0106: dealer_manager is house-wide server-side (is_hq);
+    // client must agree or menus/POS were a dead end.
+    roles.includes("dealer_manager") ||
     (!branchId && roles.some((role) => ["accountant", "auditor"].includes(role)))
   );
 }

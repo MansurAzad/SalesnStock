@@ -149,6 +149,11 @@ export function BossDuesCard({
         <span className="text-muted-foreground">{t("Overdue")}</span>
         <span className="font-semibold tabular">{taka(dues.overdue)}</span>
       </div>
+      {dues.truncated && (
+        <p className="py-1 text-xs text-amber-600">
+          {t("Showing first 500 customers only — due total may be higher")}
+        </p>
+      )}
       <div className="flex items-baseline justify-between gap-3 py-1 text-sm">
         <span className="text-muted-foreground">
           {t("Partner owes us")} ({partnerPending.count})

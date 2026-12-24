@@ -114,6 +114,25 @@ export async function claimDelivery(
   return (data ?? []).length > 0 ? "claimed" : "skip";
 }
 
+/** 0106: per-leg delivery state from the marker detail, so a
+ * partial retry never re-sends a leg that already went out. */
+export async function readDeliveryLegs(
+  admin: Admin,
+  kind: CatchupKind,
+  date: string,
+): Promise<Record<string, string>> {
+  const { data } = await admin
+    .from(TABLE as never)
+    .select("detail")
+    .eq("kind", kind)
+    .eq("report_date", date)
+    .maybeSingle();
+  const detail = (data as { detail?: { legs?: unknown } } | null)?.detail;
+  return detail && typeof detail.legs === "object" && detail.legs
+    ? (detail.legs as Record<string, string>)
+    : {};
+}
+
 export async function finishDelivery(
   admin: Admin,
   kind: CatchupKind,
@@ -139,7 +158,13 @@ export async function finishDelivery(
 export async function sendBossSummaryForDate(
   admin: Admin,
   date: string,
-): Promise<{ sent: number; failed: number; skipped?: string }> {
+  previousLegs: Record<string, string> = {},
+): Promise<{
+  sent: number;
+  failed: number;
+  skipped?: string;
+  legs: Record<string, string>;
+}> {
   const { data: row, error } = await admin
     .from("app_settings")
     .select(
@@ -154,22 +179,35 @@ export async function sendBossSummaryForDate(
     settings,
     Boolean(process.env["TELEGRAM_BOT_TOKEN"]),
   );
-  if (!emailReady && !telegramReady) return { sent: 0, failed: 0, skipped: "no_channels_enabled" };
+  if (!emailReady && !telegramReady)
+    return { sent: 0, failed: 0, skipped: "no_channels_enabled", legs: previousLegs };
 
   const { fetchBranchDailySummaries, deliverNightlyBranch } =
     await import("@/lib/boss-nightly.server");
   const summaries = await fetchBranchDailySummaries(admin, date);
   let sent = 0;
   let failed = 0;
+  const legs: Record<string, string> = { ...previousLegs };
   for (const summary of summaries) {
-    const delivery = await deliverNightlyBranch(summary, settings);
-    for (const channel of [delivery.telegram, delivery.email]) {
+    const delivery = await deliverNightlyBranch(summary, settings, {
+      telegram: legs[`${summary.branchId}:telegram`] === "sent",
+      email: legs[`${summary.branchId}:email`] === "sent",
+    });
+    for (const [name, channel] of [
+      ["telegram", delivery.telegram],
+      ["email", delivery.email],
+    ] as const) {
       if (channel === "disabled") continue;
+      if (channel === "already-sent") {
+        sent += 1;
+        continue;
+      }
+      legs[`${summary.branchId}:${name}`] = channel.success ? "sent" : "failed";
       if (channel.success) sent += 1;
       else failed += 1;
     }
   }
-  return { sent, failed };
+  return { sent, failed, legs };
 }
 
 function isMonthEnd(date: string): boolean {
@@ -251,7 +289,8 @@ export async function runNightlyCatchup(
     // One heavy job per call; the rest stay pending for next pass.
     try {
       if (job.kind === "boss_summary") {
-        const r = await sendBossSummaryForDate(admin, job.date);
+        const previousLegs = await readDeliveryLegs(admin, job.kind, job.date);
+        const r = await sendBossSummaryForDate(admin, job.date, previousLegs);
         if (r.skipped) {
           // Channel toggled off: not a failure, but do not retry
           // every open — mark sent with the reason. Turning the
@@ -261,7 +300,11 @@ export async function runNightlyCatchup(
           continue;
         }
         const ok = r.sent > 0 && r.failed === 0;
-        await finishDelivery(admin, job.kind, job.date, ok, { sent: r.sent, failed: r.failed });
+        await finishDelivery(admin, job.kind, job.date, ok, {
+          sent: r.sent,
+          failed: r.failed,
+          legs: r.legs,
+        });
         if (ok) result.done.push(job);
         else result.errors.push(`boss_summary ${job.date}: all deliveries failed`);
       } else if (job.kind === "auto_backup") {

@@ -1358,7 +1358,9 @@ export function SwapPartnerSaleItemDialog({
   const preview =
     sale && line && candidate && oldCandidate
       ? previewPartnerSaleItemSwap({
-          subtotal: Number(sale.subtotal),
+          // 0106: actual base (total + dp discount), not stored
+          // subtotal — see EditPartnerSaleDialog.
+          subtotal: Number(sale.total) + Number(sale.down_payment_discount),
           downPaymentDiscount: Number(sale.down_payment_discount),
           baseDownPayment: Number(sale.paid) + Number(sale.down_payment_discount),
           oldListPrice: oldCandidate.listPrice,

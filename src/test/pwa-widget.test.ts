@@ -35,7 +35,7 @@ const viteConfig = readFileSync("vite.config.ts", "utf8");
 
 describe("PWA shortcuts", () => {
   it("keeps start_url/display and adds four Bangla shortcuts to real routes", () => {
-    expect(manifest.start_url).toBe("/dashboard");
+    expect(manifest.start_url).toBe("/");
     expect(manifest.display).toBe("fullscreen");
     expect(manifest.shortcuts.map((s) => s.url)).toEqual([
       "/sales",

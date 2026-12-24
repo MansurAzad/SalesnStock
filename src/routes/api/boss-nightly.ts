@@ -96,7 +96,8 @@ export const Route = createFileRoute("/api/boss-nightly")({
 
         // Claim today's marker so cron + app-open catch-up can never
         // double-send. Pre-0088 (table missing) keeps old behaviour.
-        const { claimDelivery, finishDelivery } = await import("@/lib/nightly-catchup.server");
+        const { claimDelivery, finishDelivery, readDeliveryLegs } =
+          await import("@/lib/nightly-catchup.server");
         const claim = force ? "claimed" : await claimDelivery(supabaseAdmin, "boss_summary", day);
         if (claim === "skip") {
           const autoBackup = await runAutoBackupLeg(supabaseAdmin, day);
@@ -118,10 +119,29 @@ export const Route = createFileRoute("/api/boss-nightly")({
         const results = [];
         let sent = 0;
         let failed = 0;
+        // 0106: per-leg state — partial retry skips sent legs, and
+        // the marker is only "sent" when no leg failed.
+        const legs: Record<string, string> =
+          claim === "claimed"
+            ? await readDeliveryLegs(supabaseAdmin, "boss_summary", day)
+            : {};
         for (const summary of summaries) {
-          const delivery = await deliverNightlyBranch(summary, settings);
-          for (const channel of [delivery.telegram, delivery.email]) {
+          const delivery = await deliverNightlyBranch(summary, settings, {
+            telegram: legs[`${summary.branchId}:telegram`] === "sent",
+            email: legs[`${summary.branchId}:email`] === "sent",
+          });
+          for (const [name, channel] of [
+            ["telegram", delivery.telegram],
+            ["email", delivery.email],
+          ] as const) {
             if (channel === "disabled") continue;
+            if (channel === "already-sent") {
+              sent += 1;
+              continue;
+            }
+            legs[`${summary.branchId}:${name}`] = channel.success
+              ? "sent"
+              : "failed";
             if (channel.success) sent += 1;
             else {
               failed += 1;
@@ -135,11 +155,13 @@ export const Route = createFileRoute("/api/boss-nightly")({
           results.push(delivery);
         }
         if (claim === "claimed") {
-          await finishDelivery(supabaseAdmin, "boss_summary", day, sent > 0, {
-            sent,
-            failed,
-            via: "cron",
-          });
+          await finishDelivery(
+            supabaseAdmin,
+            "boss_summary",
+            day,
+            sent > 0 && failed === 0,
+            { sent, failed, legs, via: "cron" },
+          );
         }
         const autoBackup = await runAutoBackupLeg(supabaseAdmin, day);
         return Response.json({

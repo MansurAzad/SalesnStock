@@ -53,8 +53,8 @@ describe("0105 lib guards", () => {
       { sale_id: "s2", amount: 100, status: "rejected", cashback_given: false },
       { sale_id: null, amount: 100, status: "pending", cashback_given: false },
     ]);
-    expect(map.get("s1")).toEqual({ count: 2, total: 800, cashbackGiven: true });
-    expect(map.has("s2")).toBe(false);
+    expect(map["s1"]).toEqual({ count: 2, total: 800, cashbackGiven: true });
+    expect(map["s2"]).toBeUndefined();
   });
 
   it("only pending unclaimed manual accruals are editable", () => {

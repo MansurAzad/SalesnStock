@@ -102,7 +102,7 @@ export function ChatComposer({
 
   if (recording) {
     return (
-      <div className="border-t px-3 py-2">
+      <div className="border-t px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <VoiceRecorder
           sending={sending}
           onSend={(blob, seconds) => void sendVoice(blob, seconds)}
@@ -114,7 +114,7 @@ export function ChatComposer({
   }
 
   return (
-    <div className="border-t px-3 py-2">
+    <div className="border-t px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
       {replyTo && (
         <div className="mb-2 flex items-center gap-2 rounded-md bg-accent/60 px-3 py-1.5 text-xs">
           <span className="min-w-0 flex-1 truncate">
@@ -145,7 +145,7 @@ export function ChatComposer({
           placeholder={t("Type a message")}
           aria-label={t("Type a message")}
           disabled={disabled || sending}
-          className="max-h-32 min-h-10 flex-1 resize-none rounded-md border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          className="max-h-32 min-h-10 flex-1 resize-none rounded-md border bg-background px-3 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         />
         {onSendMedia && (
           <span className="relative shrink-0">

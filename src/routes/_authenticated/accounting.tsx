@@ -382,7 +382,9 @@ function AccountingPage() {
           <BranchPicker value={branchId || "all"} onChange={setBranchId} allowAll />
         </div>
         <p className="w-full text-xs text-muted-foreground">
-          {t("Stock, receivable and payable balances are current sub-ledger balances.")}
+          {t(
+            "Stock, receivable and payable balances are current sub-ledger balances. For a past date the balance sheet is a current snapshot, not a historical one — profit & loss and cash flow follow the chosen period.",
+          )}
         </p>
       </Card>
 
@@ -484,7 +486,12 @@ function AccountingPage() {
                 "Profit & loss",
                 [
                   { label: "Sales revenue", amount: reports.profitLoss.revenue },
+                  { label: "Accessory sales", amount: reports.profitLoss.accessoryRevenue },
                   { label: "Cost of goods sold", amount: -reports.profitLoss.cogs },
+                  {
+                    label: "Accessory cost of goods sold",
+                    amount: -reports.profitLoss.accessoryCogs,
+                  },
                   { label: "Gross profit", amount: reports.profitLoss.grossProfit },
                   { label: "Other income", amount: reports.profitLoss.otherIncome },
                   ...reports.profitLoss.expenses.map((e) => ({
@@ -507,6 +514,14 @@ function AccountingPage() {
                   { label: "Net investing", amount: reports.cashFlow.investingNet },
                   ...reports.cashFlow.financing,
                   { label: "Net financing", amount: reports.cashFlow.financingNet },
+                  {
+                    label: "Cash-book change in period",
+                    amount: reports.cashFlow.cashBookChange,
+                  },
+                  {
+                    label: "Reconciliation difference (non-cash entries)",
+                    amount: reports.cashFlow.reconciliationDifference,
+                  },
                 ],
                 "Net change in cash",
                 reports.cashFlow.netChange,
@@ -519,8 +534,8 @@ function AccountingPage() {
                   { label: "Drawings", amount: -reports.equity.drawings },
                   { label: "Net profit", amount: reports.equity.netProfit },
                   {
-                    label: "Opening / balancing retained earnings",
-                    amount: reports.equity.balancingRetained,
+                    label: "Opening / balancing & other equity movements",
+                    amount: reports.equity.otherEquityMovements,
                   },
                 ],
                 "Closing equity",

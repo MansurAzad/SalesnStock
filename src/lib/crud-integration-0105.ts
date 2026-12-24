@@ -36,13 +36,26 @@ export function canSeeDueBadges(roles: readonly string[] | null | undefined): bo
 
 export type SaleDueBadge = { sale_id: string; due_amount: number; overdue: boolean };
 
+// 0106: badge queries feed the persisted (IndexedDB) query cache, so
+// they must return a plain JSON-safe record — a Map JSON-round-trips to
+// {} and crashed the sales page on reload (dueBadges.get is not a
+// function). Callers rebuild the Map in useQuery's select step.
 export async function fetchSaleDueBadges(
   saleIds: readonly string[],
-): Promise<Map<string, SaleDueBadge>> {
+): Promise<Record<string, SaleDueBadge>> {
   const creditIds = [...new Set(saleIds)].filter(Boolean);
-  if (creditIds.length === 0) return new Map();
+  if (creditIds.length === 0) return {};
   const rows = await rpc<SaleDueBadge[]>("sale_due_badges", { _sales: creditIds });
-  return new Map((rows ?? []).map((r) => [r.sale_id, { ...r, due_amount: Number(r.due_amount) }]));
+  return Object.fromEntries(
+    (rows ?? []).map((r) => [r.sale_id, { ...r, due_amount: Number(r.due_amount) }]),
+  );
+}
+
+/** Rebuild a badge Map from the persisted record. Tolerates the
+ * corrupted {} a pre-0106 persisted Map left behind (and null). */
+export function badgeRecordToMap<T>(record: Record<string, T> | null | undefined): Map<string, T> {
+  if (!record || typeof record !== "object") return new Map();
+  return new Map(Object.entries(record));
 }
 
 export type PolicyBadge = { count: number; total: number; cashbackGiven: boolean };
@@ -56,24 +69,24 @@ export function aggregatePolicyBadges(
     status: string;
     cashback_given: boolean;
   }[],
-): Map<string, PolicyBadge> {
-  const map = new Map<string, PolicyBadge>();
+): Record<string, PolicyBadge> {
+  const record: Record<string, PolicyBadge> = {};
   for (const r of rows) {
     if (!r.sale_id || r.status === "reversed" || r.status === "rejected") continue;
-    const cur = map.get(r.sale_id) ?? { count: 0, total: 0, cashbackGiven: false };
+    const cur = record[r.sale_id] ?? { count: 0, total: 0, cashbackGiven: false };
     cur.count += 1;
     cur.total += Number(r.amount) || 0;
     cur.cashbackGiven = cur.cashbackGiven || !!r.cashback_given;
-    map.set(r.sale_id, cur);
+    record[r.sale_id] = cur;
   }
-  return map;
+  return record;
 }
 
 export async function fetchPolicyBadges(
   saleIds: readonly string[],
-): Promise<Map<string, PolicyBadge>> {
+): Promise<Record<string, PolicyBadge>> {
   const ids = [...new Set(saleIds)].filter(Boolean);
-  if (ids.length === 0) return new Map();
+  if (ids.length === 0) return {};
   const { data, error } = await db
     .from("policy_accruals")
     .select("sale_id, amount, status, cashback_given")

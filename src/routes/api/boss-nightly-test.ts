@@ -85,7 +85,7 @@ export const Route = createFileRoute("/api/boss-nightly-test")({
         for (const summary of summaries) {
           const delivery = await deliverNightlyBranch(summary, settings);
           for (const channel of [delivery.telegram, delivery.email]) {
-            if (channel === "disabled") continue;
+            if (channel === "disabled" || channel === "already-sent") continue;
             if (channel.success) sent += 1;
             else {
               failed += 1;

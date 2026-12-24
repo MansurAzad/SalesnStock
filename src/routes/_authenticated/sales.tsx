@@ -70,6 +70,7 @@ import { isPaidDeleteRefusal, paidAmountFromRefusal } from "@/lib/force-delete";
 import { deleteSaleReturn } from "@/lib/full-crud-phase6";
 import {
   canSeeDueBadges,
+  badgeRecordToMap,
   fetchPolicyBadges,
   fetchSaleDueBadges,
   updateCustomerCreditSale,
@@ -411,12 +412,14 @@ function Sales() {
     queryKey: ["sale-due-badges", creditSaleIds],
     enabled: showDueBadges && creditSaleIds.length > 0,
     queryFn: () => fetchSaleDueBadges(creditSaleIds),
+    select: badgeRecordToMap,
   });
   const allSaleIds = useMemo(() => data.map((x) => x.id), [data]);
   const { data: policyBadges } = useQuery({
     queryKey: ["sale-policy-badges", allSaleIds],
     enabled: allSaleIds.length > 0,
     queryFn: () => fetchPolicyBadges(allSaleIds),
+    select: badgeRecordToMap,
   });
   const [editingCreditSale, setEditingCreditSale] = useState<{
     id: string;
@@ -434,6 +437,7 @@ function Sales() {
     id: string;
     invoice_no: string;
     subtotal: number;
+    total: number;
     paid: number;
     down_payment_discount: number;
     discount_reason: string | null;
