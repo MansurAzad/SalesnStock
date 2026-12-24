@@ -21,9 +21,9 @@ describe("video calls migration (0098)", () => {
     const at = journal.entries.findIndex((e) => e.idx === 98);
     expect(journal.entries[at]).toMatchObject({ idx: 98, tag: "0098_video_calls" });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 97, tag: "0097_full_accounting" });
-    expect(BACKUP_SCHEMA_VERSION).toBe(98);
+    expect(BACKUP_SCHEMA_VERSION).toBe(101);
     expect(BACKUP_TABLES).toContain("chat_calls");
-    expect(BACKUP_TABLES).toHaveLength(82);
+    expect(BACKUP_TABLES).toHaveLength(85);
   });
 
   it("kind column NOT NULL DEFAULT 'audio' with audio/video CHECK, idempotent", () => {

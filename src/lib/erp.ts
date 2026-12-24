@@ -95,7 +95,8 @@ export type MenuKey =
   | "boss"
   | "accounting"
   | "my-shop-report"
-  | "nightly-reports";
+  | "nightly-reports"
+  | "customer-due";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -208,6 +209,14 @@ export function canAccessMenu(
   // shops, dealer_admin for the dealer house). RLS (0086) scopes
   // every manager to their own branch; owner/auditor/accountant/
   // sales never qualify and it is not grantable via extra_menus.
+  // Customer Due centre (0101): Super Admin + Dealer House Admin
+  // ONLY, every branch. Branch managers and every other role never
+  // see it, and it is never granted through extra_menus. The 0101
+  // RPCs/RLS enforce the same bound server-side.
+  if (menu === "customer-due")
+    return user.roles.some((role) =>
+      ["super_admin", "dealer_admin"].includes(role),
+    );
   if (menu === "nightly-reports")
     return user.roles.some((role) =>
       ["super_admin", "branch_manager", "dealer_admin"].includes(role),
@@ -251,6 +260,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
       "accounting",
       "my-shop-report",
       "nightly-reports",
+      "customer-due",
     ] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;
