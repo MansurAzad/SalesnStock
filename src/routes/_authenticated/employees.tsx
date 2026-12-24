@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dialog";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
+import { deleteEmployeeRecord, isSuperAdminRole } from "@/lib/crud-integration-0105";
 
 export const Route = createFileRoute("/_authenticated/employees")({
   head: () => ({
@@ -137,6 +138,7 @@ function Employees() {
               !!me &&
               (me.canWriteHq || (me.roles.includes("branch_manager") && me.branch_id === bid))
             }
+            isSuperAdmin={isSuperAdminRole(me?.roles)}
           />
         </TabsContent>
         <TabsContent value="monthly">
@@ -344,11 +346,13 @@ function Staff({
   branch,
   bname,
   canManage,
+  isSuperAdmin,
 }: {
   emps: Emp[];
   branch: string;
   bname: (id: string) => string;
   canManage: (branchId: string) => boolean;
+  isSuperAdmin: boolean;
 }) {
   const qc = useQueryClient();
   const [f, setF] = useState({ name: "", phone: "", designation: "", salary: "" });
@@ -391,6 +395,20 @@ function Staff({
     }
     setF({ name: "", phone: "", designation: "", salary: "" });
     qc.invalidateQueries({ queryKey: ["employees"] });
+  }
+  // 0105: Super Admin delete (reason + audit server-side); refused
+  // while attendance/payroll history exists — deactivate instead.
+  async function remove(e: Emp) {
+    if (!window.confirm(`Delete employee ${e.name} permanently?`)) return;
+    const reason = window.prompt("Reason for deleting this employee?");
+    if (!reason?.trim()) return;
+    try {
+      await deleteEmployeeRecord(e.id, reason);
+      toast.success("Employee deleted");
+      qc.invalidateQueries({ queryKey: ["employees"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
   }
   async function toggle(e: Emp) {
     const { error } = await supabase.from("employees").update({ active: !e.active }).eq("id", e.id);
@@ -489,6 +507,16 @@ function Staff({
                       <Button size="sm" variant="ghost" onClick={() => toggle(e)}>
                         {e.active ? "Deactivate" : "Activate"}
                       </Button>
+                      {isSuperAdmin && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive"
+                          onClick={() => void remove(e)}
+                        >
+                          Delete
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 )}

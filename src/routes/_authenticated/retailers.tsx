@@ -5,6 +5,7 @@ import { Handshake, MapPin, Pencil, Phone, Plus, UserRound } from "lucide-react"
 import { toast } from "sonner";
 import { PageHeader } from "@/components/BranchPicker";
 import { taka, useMe } from "@/lib/erp";
+import { deleteRetailerRecord, isSuperAdminRole } from "@/lib/crud-integration-0105";
 import { useT } from "@/lib/i18n";
 import {
   assignRetailerSr,
@@ -554,6 +555,33 @@ function RetailersPage() {
                     <Button size="sm" variant="outline" onClick={() => setAssignFor(r)}>
                       <Handshake className="mr-1 h-3.5 w-3.5" /> {t("Assignments")}
                     </Button>
+                    {isSuperAdminRole(roles) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-destructive"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          if (
+                            !window.confirm(
+                              `${t("Delete this retailer permanently?")} ${r.shop_name}`,
+                            )
+                          )
+                            return;
+                          const reason = window.prompt(
+                            t("Reason for deleting this retailer"),
+                          );
+                          if (!reason?.trim()) return;
+                          void run(
+                            `delete-${r.id}`,
+                            () => deleteRetailerRecord(r.id, reason),
+                            "Retailer deleted",
+                          );
+                        }}
+                      >
+                        {t("Delete")}
+                      </Button>
+                    )}
                   </div>
                 )}
               </Card>

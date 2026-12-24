@@ -68,6 +68,13 @@ import {
 } from "@/lib/return-sale";
 import { isPaidDeleteRefusal, paidAmountFromRefusal } from "@/lib/force-delete";
 import { deleteSaleReturn } from "@/lib/full-crud-phase6";
+import {
+  canSeeDueBadges,
+  fetchPolicyBadges,
+  fetchSaleDueBadges,
+  updateCustomerCreditSale,
+  validateCreditSaleEdit,
+} from "@/lib/crud-integration-0105";
 import { invalidateAfterCrud } from "@/lib/full-crud-phase1";
 import { downloadCsv } from "@/lib/csv";
 import { localDate, localDayEndIso, localDayStartIso } from "@/lib/date";
@@ -392,6 +399,37 @@ function Sales() {
   // owner are NOT admitted (unlike canWriteHq, which covers both HQ
   // admin roles). The server RPC enforces the same gate.
   const isSuperAdmin = !!me && me.roles.includes("super_admin");
+  // 0105: বাকি due + policy/cashback badges on the sales list. Due rows
+  // come from a role-gated RPC (branch managers get none); policy rows
+  // are RLS-scoped. Both are display-only and never block the list.
+  const showDueBadges = canSeeDueBadges(me?.roles);
+  const creditSaleIds = useMemo(
+    () => data.filter((x) => x.sale_type === "customer_credit").map((x) => x.id),
+    [data],
+  );
+  const { data: dueBadges } = useQuery({
+    queryKey: ["sale-due-badges", creditSaleIds],
+    enabled: showDueBadges && creditSaleIds.length > 0,
+    queryFn: () => fetchSaleDueBadges(creditSaleIds),
+  });
+  const allSaleIds = useMemo(() => data.map((x) => x.id), [data]);
+  const { data: policyBadges } = useQuery({
+    queryKey: ["sale-policy-badges", allSaleIds],
+    enabled: allSaleIds.length > 0,
+    queryFn: () => fetchPolicyBadges(allSaleIds),
+  });
+  const [editingCreditSale, setEditingCreditSale] = useState<{
+    id: string;
+    invoice_no: string;
+    subtotal: number;
+    discount: number;
+    paid: number;
+    due_date: string | null;
+  } | null>(null);
+  const [creditDiscount, setCreditDiscount] = useState("");
+  const [creditDueDate, setCreditDueDate] = useState("");
+  const [creditReason, setCreditReason] = useState("");
+  const [creditSaving, setCreditSaving] = useState(false);
   const [editingPartnerSale, setEditingPartnerSale] = useState<{
     id: string;
     invoice_no: string;
@@ -1220,6 +1258,27 @@ function Sales() {
                         −{taka(s.discount)} {s.discount_reason}
                       </div>
                     )}
+                    {showDueBadges &&
+                      s.sale_type === "customer_credit" &&
+                      dueBadges?.get(s.id) &&
+                      dueBadges.get(s.id)!.due_amount > 0 && (
+                        <div className="mt-1">
+                          <Badge
+                            variant={dueBadges.get(s.id)!.overdue ? "destructive" : "secondary"}
+                          >
+                            {t("Due")} {taka(dueBadges.get(s.id)!.due_amount)}
+                            {dueBadges.get(s.id)!.overdue ? ` · ${t("Overdue")}` : ""}
+                          </Badge>
+                        </div>
+                      )}
+                    {policyBadges?.get(s.id) && (
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        {t("Policy")} {taka(policyBadges.get(s.id)!.total)}
+                        {policyBadges.get(s.id)!.cashbackGiven
+                          ? ` · ${t("Cashback given")}`
+                          : ""}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="text-right tabular">{taka(s.total)}</TableCell>
                   <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
@@ -1284,6 +1343,30 @@ function Sales() {
                         {t("Edit")}
                       </Button>
                     )}
+                    {isSuperAdmin &&
+                      s.sale_type === "customer_credit" &&
+                      s.status !== "returned" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="ml-3"
+                          onClick={() => {
+                            setEditingCreditSale({
+                              id: s.id,
+                              invoice_no: s.invoice_no,
+                              subtotal: Number(s.subtotal),
+                              discount: Number(s.discount),
+                              paid: Number(s.paid),
+                              due_date: (s as { due_date?: string | null }).due_date ?? null,
+                            });
+                            setCreditDiscount(String(Number(s.discount)));
+                            setCreditDueDate((s as { due_date?: string | null }).due_date ?? "");
+                            setCreditReason("");
+                          }}
+                        >
+                          {t("Edit")}
+                        </Button>
+                      )}
                   </TableCell>
                 </TableRow>
                 {expanded.has(s.id) && (
@@ -1581,6 +1664,93 @@ function Sales() {
         line={swappingLine?.line ?? null}
         onClose={() => setSwappingLine(null)}
       />
+      <Dialog
+        open={!!editingCreditSale}
+        onOpenChange={(open) => {
+          if (!open) setEditingCreditSale(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {t("Edit due sale")} {editingCreditSale?.invoice_no}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                "Super Admin edit — discount and due date only. Collected money never changes; a reason is recorded in the audit log.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label>{t("Discount (৳)")}</Label>
+              <Input
+                type="number"
+                min={0}
+                value={creditDiscount}
+                onChange={(e) => setCreditDiscount(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>{t("Due date")}</Label>
+              <Input
+                type="date"
+                value={creditDueDate}
+                onChange={(e) => setCreditDueDate(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>{t("Reason for edit")}</Label>
+              <Textarea
+                value={creditReason}
+                onChange={(e) => setCreditReason(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setEditingCreditSale(null)}>
+                {t("Cancel")}
+              </Button>
+              <Button
+                disabled={creditSaving || !creditReason.trim()}
+                onClick={async () => {
+                  if (!editingCreditSale) return;
+                  const discount = Number(creditDiscount || 0);
+                  const problem = validateCreditSaleEdit({
+                    subtotal: editingCreditSale.subtotal,
+                    discount,
+                    paid: editingCreditSale.paid,
+                  });
+                  if (problem) {
+                    toast.error(problem);
+                    return;
+                  }
+                  setCreditSaving(true);
+                  try {
+                    await updateCustomerCreditSale({
+                      saleId: editingCreditSale.id,
+                      discount,
+                      dueDate: creditDueDate || null,
+                      reason: creditReason,
+                    });
+                    toast.success(t("Due sale updated"));
+                    setEditingCreditSale(null);
+                    void invalidateMoneyQueries(qc);
+                    qc.invalidateQueries({ queryKey: ["sales"] });
+                    qc.invalidateQueries({ queryKey: ["sale-due-badges"] });
+                    qc.invalidateQueries({ queryKey: ["customer-due-centre"] });
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setCreditSaving(false);
+                  }
+                }}
+              >
+                {creditSaving ? t("Saving…") : t("Save")}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
