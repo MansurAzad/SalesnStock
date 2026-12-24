@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useT } from "@/lib/i18n";
-import { ADMIN_BACKUPS_BUCKET, BACKUP_FORMAT_V1 } from "@/lib/admin-backup";
+import { ADMIN_BACKUPS_BUCKET, BACKUP_FORMAT_V1, planRestoreUpload } from "@/lib/admin-backup";
 import {
   downloadLatestAutoBackup,
   pickAutoSaveFolder,
@@ -229,8 +229,28 @@ export function AdminBackupCard() {
     }
     setRestoreStage(t("Checking files…"));
     try {
-      const meta = [];
+      // M3: a single zip over the storage cap is sliced into parts
+      // in the browser before upload (restore accepts parts).
+      const uploadFiles: File[] = [];
       for (const file of list) {
+        const plan = planRestoreUpload(file.name, file.size);
+        if (plan.length === 1) {
+          uploadFiles.push(file);
+        } else {
+          toast.info(
+            t("Large backup file — splitting into parts for upload"),
+          );
+          for (const part of plan) {
+            uploadFiles.push(
+              new File([file.slice(part.start, part.end)], part.name, {
+                type: "application/zip",
+              }),
+            );
+          }
+        }
+      }
+      const meta = [];
+      for (const file of uploadFiles) {
         meta.push({ name: file.name, size: file.size, sha256: await sha256OfFile(file) });
       }
       const prepared = await apiJson<{
@@ -239,7 +259,7 @@ export function AdminBackupCard() {
       }>("/api/admin-backup/restore-prepare", { files: meta });
       for (const [index, upload] of prepared.uploads.entries()) {
         setRestoreStage(`${t("Uploading backup file")} ${index + 1}/${prepared.uploads.length}…`);
-        const file = list.find((f) => f.name === upload.name);
+        const file = uploadFiles.find((f) => f.name === upload.name);
         if (!file) throw new Error(`${t("File not found")}: ${upload.name}`);
         const { error } = await supabase.storage
           .from(ADMIN_BACKUPS_BUCKET)

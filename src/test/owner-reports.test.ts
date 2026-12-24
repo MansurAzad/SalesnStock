@@ -292,6 +292,7 @@ describe("owner reports Excel export", () => {
     },
     customerDues: [],
     customerDueTotal: 0,
+    customerCreditDueTotal: 0,
     customerOverdueTotal: 0,
     partnerGroups: [],
     partnerTotal: 0,

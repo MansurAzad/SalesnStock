@@ -216,20 +216,27 @@ export async function saveFilesToFolder(
   }
   if (permission !== "granted") return 0;
   let saved = 0;
-  for (const file of files) {
-    const blob = await fetchFileBlob(file, branchName);
-    const name = nightlyReportFileName({
-      branchName,
-      date: file.report_date,
-      kind: file.kind as NightlyReportKind,
-    });
-    const fileHandle = await handle.getFileHandle(name, { create: true });
-    const writable = await fileHandle.createWritable();
-    await writable.write(blob);
-    await writable.close();
-    saved += 1;
+  try {
+    for (const file of files) {
+      const blob = await fetchFileBlob(file, branchName);
+      const name = nightlyReportFileName({
+        branchName,
+        date: file.report_date,
+        kind: file.kind as NightlyReportKind,
+      });
+      const fileHandle = await handle.getFileHandle(name, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      saved += 1;
+      // Mark each file as it lands: a partial failure must not
+      // silently re-save or lose track of what did save (M1).
+      markFilesSaved([file]);
+    }
+  } catch (e) {
+    console.error("[nightly-auto-save] partial save", saved, "of", files.length, e);
+    throw e;
   }
-  if (saved > 0) markFilesSaved(files.slice(0, saved));
   return saved;
 }
 
@@ -275,7 +282,8 @@ export async function runAutoSavePass(me: {
     const files = unsavedFiles(await fetchLatestAutoSaveFiles(me));
     if (files.length === 0) return 0;
     return await saveFilesToFolder(files, me.branchName ?? null, { requestPermission: false });
-  } catch {
+  } catch (e) {
+    console.error("[nightly-auto-save] pass failed", e);
     return 0;
   }
 }
@@ -317,7 +325,13 @@ export async function fetchAutoBackupLocalStatus(): Promise<AutoBackupLocalStatu
     downloadUrl?: string | null;
     downloadUrls?: { fileName: string; url: string }[];
   };
-  if (!body.settings?.localEnabled || !body.last || body.last.status !== "sent") return null;
+  const legs = (body.last?.detail as { legs?: { local?: string } } | null | undefined)?.legs;
+  if (
+    !body.settings?.localEnabled ||
+    !body.last ||
+    (body.last.status !== "sent" && legs?.local !== "stored")
+  )
+    return null;
   if (!body.downloadUrl || !body.last.detail?.fileName) return null;
   const marker = `${body.last.date}:${body.last.detail.sha256 ?? ""}`;
   let alreadySaved = false;
@@ -380,8 +394,11 @@ export async function runBackupAutoSavePass(me: {
     }
     markBackupSaved(status);
     return "saved";
-  } catch {
-    return "none";
+  } catch (e) {
+    // Partial save stays pending (never silently "none") so the
+    // one-tap download remains available (M1).
+    console.error("[nightly-auto-save] backup save failed", e);
+    return "pending";
   }
 }
 
@@ -396,6 +413,9 @@ export async function downloadLatestAutoBackup(): Promise<boolean> {
     document.body.appendChild(a);
     a.click();
     a.remove();
+    // Gap between parts so the browser does not swallow rapid
+    // downloads (M2).
+    await new Promise((resolve) => setTimeout(resolve, 450));
   }
   markBackupSaved(status);
   return true;

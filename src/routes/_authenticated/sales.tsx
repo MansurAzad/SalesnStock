@@ -437,7 +437,8 @@ function Sales() {
   const canReturn = (s: { branch_id: string }) =>
     !!me &&
     (me.canWriteHq || (me.branch_id === s.branch_id && me.roles.includes("branch_manager")));
-  const canDelete = (s: { branch_id: string }) => canDeleteBranchRecord(me, s.branch_id);
+  // Server delete_sale is Super Admin only (0087) — button matches.
+  const canDelete = (_s: { branch_id: string }) => isSuperAdmin;
   async function deleteSale(s: { id: string; invoice_no: string; status: string; paid: number }) {
     if (
       !window.confirm(

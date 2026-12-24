@@ -34,6 +34,7 @@ import { downloadCsv } from "@/lib/csv";
 import { productLabel, taka, useBranches, useMe, useProducts } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { methodLabel } from "@/lib/payment-methods";
+import { supabase } from "@/integrations/supabase/client";
 import {
   ACCRUAL_STATUSES,
   CASHBACK_METHODS,
@@ -57,7 +58,9 @@ import {
   recordCashbackGiven,
   recordManualPolicyAccrual,
   recordPolicyAccrualsForSale,
+  reclaimRejectedAccrual,
   recordPolicyBankReceipt,
+  releasePolicyClaimRemainder,
   rejectOrWriteoffAccrual,
   reversePolicyAccrualsForSale,
   setAccrualProof,
@@ -234,28 +237,36 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat title={t("Brand receivable")} value={taka(s.brand_receivable)} hint={`${s.pending_count} open`} />
         <Stat title={t("Cashback outstanding")} value={taka(s.cashback_outstanding)} />
-        <Stat title={t("SR / salesman payable")} value={taka(s.sr_payable)} />
+        <Stat
+          title={t("SR / salesman payable")}
+          value={taka(s.sr_payable)}
+          hint={
+            s.sr_payable_unfunded > 0
+              ? `+ ${taka(s.sr_payable_unfunded)} waiting for brand money`
+              : "Brand money received, ready to pay"
+          }
+        />
         <Stat title={t("Retailer payable")} value={taka(s.retailer_payable)} />
         {admin && (
           <Stat title={t("Received this month")} value={taka(s.received_this_month)} />
         )}
         {admin && (
           <Stat
-            title="Overdue claims"
+            title={t("Overdue claims")}
             value={`${s.overdue_claims} · ${taka(s.overdue_claim_amount)}`}
             hint="Brand payment past expected date"
           />
         )}
         {admin && (
           <Stat
-            title="Income recognised"
+            title={t("Income recognised")}
             value={taka(s.income_recognized)}
             hint="Bank money arrived + Super Admin approved"
           />
         )}
         {admin && (
           <Stat
-            title="Income pending approval"
+            title={t("Income pending approval")}
             value={taka(s.income_pending_approval)}
             hint="Received, not yet recognised as income"
           />
@@ -1131,6 +1142,13 @@ function Accruals({
           {t("Export Excel")}
         </Button>
       </div>
+      {data.accruals_truncated && (
+        <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          Showing the newest {data.accruals.length} of {data.accruals_total}{" "}
+          accruals — narrow the date range or branch for the full statement.
+          Totals below cover the shown rows only.
+        </p>
+      )}
       <Card className="overflow-x-auto">
         <Table>
           <TableHeader>
@@ -1168,6 +1186,9 @@ function Accruals({
                       : ""}
                     {a.flagged ? ` · FLAGGED: ${a.flag_reason ?? ""}` : ""}
                     {a.income_recognized_at ? " · income recognised" : ""}
+                    {a.brand_received_amount > 0 || a.paid_out_amount > 0
+                      ? ` · brand received ${taka(a.brand_received_amount)} · paid out ${taka(a.paid_out_amount)}`
+                      : ""}
                     {a.proof_photo_url ? " · proof photo" : ""}
                   </div>
                 </TableCell>
@@ -1197,9 +1218,26 @@ function Accruals({
                       >
                         Proof
                       </Button>
+                      {a.status === "rejected" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            try {
+                              await reclaimRejectedAccrual(a.id);
+                              toast.success("Accrual back for a new claim");
+                              refresh();
+                            } catch (e) {
+                              toast.error((e as Error).message);
+                            }
+                          }}
+                        >
+                          {t("Re-claim")}
+                        </Button>
+                      )}
                       {superAdmin &&
-                        a.settled_amount > 0 &&
-                        !a.income_recognized_at &&
+                        a.brand_received_amount >
+                          a.income_recognized_amount &&
                         ["partial", "received", "settled"].includes(
                           a.status,
                         ) && (
@@ -1212,16 +1250,27 @@ function Accruals({
                           </Button>
                         )}
                     </div>
-                    {["pending", "submitted", "approved", "partial"].includes(
+                    {(["pending", "submitted", "approved", "partial"].includes(
                       a.status,
-                    ) && (
+                    ) ||
+                      a.payable_outstanding > 0) &&
+                      a.status !== "rejected" &&
+                      a.status !== "reversed" && (
                       <div className="flex flex-wrap gap-1">
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => {
                             setSettleFor(a);
-                            setSettleAmount(String(a.outstanding));
+                            setSettleAmount(
+                              String(
+                                a.beneficiary === "sr" ||
+                                  a.beneficiary === "salesman" ||
+                                  a.beneficiary === "retailer"
+                                  ? a.payable_outstanding
+                                  : a.outstanding,
+                              ),
+                            );
                           }}
                         >
                           {a.sr_route === "direct_brand"
@@ -1374,6 +1423,27 @@ function Cashback({
   const [manualAmount, setManualAmount] = useState("");
   const [manualImei, setManualImei] = useState("");
   const [manualNote, setManualNote] = useState("");
+  const [manualBeneficiaryId, setManualBeneficiaryId] = useState("");
+  const manualPolicyObj = data.policies.find((p) => p.id === manualPolicy);
+  const beneficiaryOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const a of data.accruals) {
+      if (
+        (manualPolicyObj?.beneficiary === "sr" ||
+          manualPolicyObj?.beneficiary === "salesman") &&
+        a.sr_user_id
+      )
+        seen.set(a.sr_user_id, a.sr_name ?? a.sr_user_id);
+      if (manualPolicyObj?.beneficiary === "retailer" && a.retailer_id)
+        seen.set(a.retailer_id, a.retailer_name ?? a.retailer_id);
+      if (manualPolicyObj?.beneficiary === "customer" && a.customer_id)
+        seen.set(a.customer_id, a.customer_name ?? a.customer_id);
+    }
+    return [...seen].map(([value, label]) => ({ value, label }));
+  }, [data.accruals, manualPolicyObj]);
+  const needsBeneficiary = ["sr", "salesman", "retailer", "customer"].includes(
+    manualPolicyObj?.beneficiary ?? "",
+  );
 
   const sales = useMemo(() => {
     const needle = saleSearch.trim().toLowerCase();
@@ -1422,6 +1492,19 @@ function Cashback({
         branchId: manualBranch,
         amount: Number(manualAmount),
         imei: manualImei,
+        srId:
+          manualPolicyObj?.beneficiary === "sr" ||
+          manualPolicyObj?.beneficiary === "salesman"
+            ? manualBeneficiaryId
+            : null,
+        retailerId:
+          manualPolicyObj?.beneficiary === "retailer"
+            ? manualBeneficiaryId
+            : null,
+        customerId:
+          manualPolicyObj?.beneficiary === "customer"
+            ? manualBeneficiaryId
+            : null,
         note: manualNote,
       }),
     onSuccess: () => {
@@ -1446,12 +1529,34 @@ function Cashback({
           sales or any sale that was missed — calculating again never
           duplicates.
         </p>
-        <Input
-          className="max-w-sm"
-          placeholder="Search invoice, customer, retailer"
-          value={saleSearch}
-          onChange={(e) => setSaleSearch(e.target.value)}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            className="max-w-sm"
+            placeholder="Search invoice, customer, retailer"
+            value={saleSearch}
+            onChange={(e) => setSaleSearch(e.target.value)}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!saleSearch.trim() || calc.isPending}
+            onClick={async () => {
+              const { data: found, error } = await supabase
+                .from("sales")
+                .select("id, invoice_no, status")
+                .ilike("invoice_no", `%${saleSearch.trim()}%`)
+                .order("created_at", { ascending: false })
+                .limit(1);
+              if (error || !found?.length) {
+                toast.error("No sale found with that invoice number");
+                return;
+              }
+              calc.mutate(found[0]!.id);
+            }}
+          >
+            Find invoice &amp; calculate
+          </Button>
+        </div>
         <div className="max-h-80 overflow-y-auto">
           <Table>
             <TableHeader>
@@ -1582,7 +1687,7 @@ function Cashback({
 
       {admin && (
         <Card className="space-y-3 p-4">
-          <h3 className="font-semibold">Manual accrual</h3>
+          <h3 className="font-semibold">{t("Manual accrual")}</h3>
           <p className="text-sm text-muted-foreground">
             Price-drop protection on stock, target bonus, or any brand
             promise with no single sale behind it.
@@ -1621,6 +1726,18 @@ function Cashback({
                 onChange={(e) => setManualImei(e.target.value)}
               />
             </Field>
+            {needsBeneficiary && (
+              <Field
+                label={`${label(manualPolicyObj!.beneficiary)} (required)`}
+              >
+                <SimpleSelect
+                  value={manualBeneficiaryId}
+                  onChange={setManualBeneficiaryId}
+                  placeholder="Choose beneficiary"
+                  options={beneficiaryOptions}
+                />
+              </Field>
+            )}
             <Field label="Note">
               <Input
                 value={manualNote}
@@ -1630,7 +1747,10 @@ function Cashback({
           </div>
           <Button
             disabled={
-              !manualPolicy || !manualBranch || !(Number(manualAmount) > 0) ||
+              !manualPolicy ||
+              !manualBranch ||
+              !(Number(manualAmount) > 0) ||
+              (needsBeneficiary && !manualBeneficiaryId) ||
               manual.isPending
             }
             onClick={() => manual.mutate()}
@@ -1738,6 +1858,20 @@ function Claims({
     onError: (e) => toast.error((e as Error).message),
   });
 
+  const remainder = useMutation({
+    mutationFn: (input: {
+      claim: PolicyClaim;
+      mode: "release" | "reject" | "writeoff";
+      reason: string;
+    }) =>
+      releasePolicyClaimRemainder(input.claim.id, input.mode, input.reason),
+    onSuccess: () => {
+      toast.success("Claim remainder settled");
+      refresh();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+
   const proof = useMutation({
     mutationFn: (c: PolicyClaim) =>
       setPolicyClaimProof(
@@ -1764,8 +1898,12 @@ function Claims({
   });
 
   const saveAccount = useMutation({
-    mutationFn: () =>
-      upsertBrandBankAccount({
+    mutationFn: () => {
+      if (accountForm!.accountNumber.includes("·"))
+        throw new Error(
+          "Account number is masked for safety — re-type the full number to save",
+        );
+      return upsertBrandBankAccount({
         id: accountForm!.id,
         brand: accountForm!.brand,
         bankName: accountForm!.bankName,
@@ -1773,7 +1911,8 @@ function Claims({
         accountNumber: accountForm!.accountNumber,
         branchName: accountForm!.branchName,
         active: true,
-      }),
+      });
+    },
     onSuccess: () => {
       toast.success("Brand bank account saved");
       setAccountForm(null);
@@ -1792,6 +1931,11 @@ function Claims({
         bankAccount,
         receivedOn: receiptDate,
         bankAccountId: receiptAccountId || null,
+        overrideReason: receiptAccountId
+          ? undefined
+          : (window.prompt(
+              "No brand bank account selected — type the override reason (required)",
+            ) ?? undefined),
       }),
     onSuccess: (r) => {
       toast.success(
@@ -1815,7 +1959,15 @@ function Claims({
           <Field label="Brand">
             <Input
               value={brand}
-              onChange={(e) => setBrand(e.target.value)}
+              onChange={(e) => {
+                setBrand(e.target.value);
+                const p = data.policies.find(
+                  (x) =>
+                    x.brand.toLowerCase() === e.target.value.toLowerCase() &&
+                    x.expected_days,
+                );
+                if (p?.expected_days) setExpectedDays(String(p.expected_days));
+              }}
               list="claim-brands"
               placeholder="Brand"
             />
@@ -2034,6 +2186,64 @@ function Claims({
                           Close
                         </Button>
                       )}
+                    {["submitted", "approved", "partial", "received"].includes(
+                      c.status,
+                    ) &&
+                      c.outstanding > 0 && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              const reason = window.prompt(
+                                "Release the unreceived remainder back for a new claim — reason",
+                              );
+                              if (reason)
+                                remainder.mutate({
+                                  claim: c,
+                                  mode: "release",
+                                  reason,
+                                });
+                            }}
+                          >
+                            {t("Release remainder")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              const reason = window.prompt(
+                                "Brand rejected the remainder — reason",
+                              );
+                              if (reason)
+                                remainder.mutate({
+                                  claim: c,
+                                  mode: "reject",
+                                  reason,
+                                });
+                            }}
+                          >
+                            {t("Reject remainder")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              const reason = window.prompt(
+                                "Write off the remainder as a loss — reason",
+                              );
+                              if (reason)
+                                remainder.mutate({
+                                  claim: c,
+                                  mode: "writeoff",
+                                  reason,
+                                });
+                            }}
+                          >
+                            {t("Write off remainder")}
+                          </Button>
+                        </>
+                      )}
                     <Button
                       size="sm"
                       variant="ghost"
@@ -2056,8 +2266,8 @@ function Claims({
                       Proof
                     </Button>
                     {superAdmin &&
-                      c.received_amount > 0 &&
-                      !c.income_recognized_at &&
+                      c.received_amount >
+                        (c.income_recognized_amount ?? 0) &&
                       ["partial", "received", "closed"].includes(
                         c.status,
                       ) && (

@@ -104,6 +104,9 @@ export type RawCustomerDueRow = {
   overdue_count: number | string;
   overdue_amount: number | string;
   oldest_due_date: string | null;
+  /** বাকি (customer_credit) portion of due_amount, when labelled. */
+  credit_amount?: number | string | null;
+  truncated?: boolean | null;
 };
 
 export type RawFinanceCaseRow = {
@@ -187,6 +190,8 @@ export type CustomerDueReportRow = {
   due: number;
   overdue: number;
   oldestDueDate: string;
+  /** বাকি portion of `due`. */
+  creditDue: number;
 };
 
 export type PartnerReceivableRow = {
@@ -233,6 +238,7 @@ export type OwnerReports = {
   };
   customerDues: CustomerDueReportRow[];
   customerDueTotal: number;
+  customerCreditDueTotal: number;
   customerOverdueTotal: number;
   partnerGroups: PartnerGroup[];
   partnerTotal: number;
@@ -275,6 +281,7 @@ const dhakaParts = (iso: string) => {
 export function shapeSalesRegister(
   rows: readonly RawSaleRow[],
   branchName: (id: string) => string,
+  writeoffsBySale: ReadonlyMap<string, number> = new Map(),
 ): { rows: SalesRegisterRow[]; totals: OwnerReports["salesTotals"] } {
   const shaped = rows.map((r) => {
     const { date, time } = dhakaParts(r.created_at);
@@ -297,7 +304,8 @@ export function shapeSalesRegister(
       discount: num(r.discount),
       total,
       paid,
-      due: Math.max(total - paid, 0),
+      // Write-off reduces due without moving paid (M6).
+      due: Math.max(total - paid - (writeoffsBySale.get(r.id) ?? 0), 0),
       status: r.status,
     };
   });
@@ -417,7 +425,12 @@ export function shapeStockDetails(rows: readonly RawStockRow[]): {
 export function shapeCustomerDues(
   rows: readonly RawCustomerDueRow[],
   branchName: (id: string) => string,
-): { rows: CustomerDueReportRow[]; total: number; overdueTotal: number } {
+): {
+  rows: CustomerDueReportRow[];
+  total: number;
+  overdueTotal: number;
+  creditTotal: number;
+} {
   // One row per customer even when the RPC returns one per branch
   // (all-branches view calls it per branch and merges here).
   const byCustomer = new Map<string, CustomerDueReportRow>();
@@ -431,6 +444,7 @@ export function shapeCustomerDues(
     if (existing) {
       existing.dueCount += num(r.due_count);
       existing.due += num(r.due_amount);
+      existing.creditDue += num(r.credit_amount);
       existing.overdue += num(r.overdue_amount);
       if (
         r.oldest_due_date &&
@@ -446,6 +460,7 @@ export function shapeCustomerDues(
         branch: branchName(r.branch_id),
         dueCount: num(r.due_count),
         due: num(r.due_amount),
+        creditDue: num(r.credit_amount),
         overdue: num(r.overdue_amount),
         oldestDueDate: r.oldest_due_date ?? "",
       });
@@ -462,6 +477,7 @@ export function shapeCustomerDues(
     rows: shaped,
     total: shaped.reduce((a, r) => a + r.due, 0),
     overdueTotal: shaped.reduce((a, r) => a + r.overdue, 0),
+    creditTotal: shaped.reduce((a, r) => a + r.creditDue, 0),
   };
 }
 
@@ -600,7 +616,7 @@ export async function fetchOwnerReports(
     .eq("status", "pending")
     .order("created_at", { ascending: true });
 
-  const [saleRows, purchaseRows, caseRows, partnerRows, stockResults, dueResults] =
+  const [saleRows, purchaseRows, caseRows, partnerRows, stockResults, dueResults, writeoffResults] =
     await Promise.all([
       fetchAllPages(
         selection.branchId === "all" ? salesQuery : salesQuery.eq("branch_id", selection.branchId),
@@ -616,6 +632,16 @@ export async function fetchOwnerReports(
       fetchAllPages(supabase.from("finance_partners").select("id,name")),
       Promise.all(branchIds.map((id) => supabase.rpc("stock_on_hand", { _branch: id }))),
       Promise.all(branchIds.map((id) => supabase.rpc("customer_dues", { _branch: id }))),
+      Promise.all(
+        branchIds.map((id) =>
+          (supabase as unknown as {
+            rpc: (n: string, a: Record<string, unknown>) => Promise<{
+              data: { sale_id: string; written_off: number | string }[] | null;
+              error: Error | null;
+            }>;
+          }).rpc("customer_credit_writeoffs", { _branch: id }),
+        ),
+      ),
     ]);
   for (const r of [...stockResults, ...dueResults]) {
     if (r.error) throw r.error;
@@ -624,7 +650,17 @@ export async function fetchOwnerReports(
   const partnerName = (id: string) =>
     (partnerRows as { id: string; name: string }[]).find((p) => p.id === id)?.name ?? "—";
 
-  const sales = shapeSalesRegister(saleRows as unknown as RawSaleRow[], branchName);
+  const writeoffsBySale = new Map<string, number>();
+  for (const r of writeoffResults) {
+    if (r.error) continue; // manager scope: no বাকি visibility
+    for (const row of r.data ?? [])
+      writeoffsBySale.set(row.sale_id, Number(row.written_off ?? 0));
+  }
+  const sales = shapeSalesRegister(
+    saleRows as unknown as RawSaleRow[],
+    branchName,
+    writeoffsBySale,
+  );
   const purchases = shapePurchaseRegister(purchaseRows as unknown as RawPurchaseRow[], branchName);
   const stock = shapeStockDetails(
     stockResults.flatMap((r) => (r.data ?? []) as unknown as RawStockRow[]),
@@ -648,6 +684,7 @@ export async function fetchOwnerReports(
     stockTotals: stock.totals,
     customerDues: dues.rows,
     customerDueTotal: dues.total,
+    customerCreditDueTotal: dues.creditTotal,
     customerOverdueTotal: dues.overdueTotal,
     partnerGroups: partners.groups,
     partnerTotal: partners.total,
@@ -683,6 +720,7 @@ export function buildExportSheets(
       ["Purchases paid", data.purchaseTotals.paid],
       ["Purchases due", data.purchaseTotals.due],
       ["Customer due (current)", data.customerDueTotal],
+      ["of which বাকি (customer credit)", data.customerCreditDueTotal],
       ["Partner company receivable (current)", data.partnerTotal],
       ["Stock qty (current)", data.stockTotals.qty],
       ["Stock value at cost (current)", data.stockTotals.costValue],
@@ -705,7 +743,7 @@ export function buildExportSheets(
   ];
   for (const r of data.customerDues) {
     dueRows.push([
-      "Customer due",
+      r.creditDue > 0 ? "Customer due (incl. বাকি)" : "Customer due",
       r.name,
       r.phone,
       r.branch,

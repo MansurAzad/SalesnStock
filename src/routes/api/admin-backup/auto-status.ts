@@ -64,7 +64,8 @@ async function status(request: Request): Promise<Response> {
           ? [storedPath]
           : [];
     const downloadUrls: { fileName: string; url: string }[] = [];
-    if (result.last?.status === "sent") {
+    const legs = result.last?.detail?.["legs"] as { local?: string } | undefined;
+    if (result.last?.status === "sent" || legs?.local === "stored") {
       for (const path of paths) {
         const name = path.split("/").pop() ?? path;
         const { data } = await auth.admin.storage

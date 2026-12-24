@@ -423,7 +423,7 @@ function BossDashboard() {
             <SummaryCard
               label={t("Customer due")}
               value={taka(data.customerDueTotal)}
-              sub={`${t("Partner receivable")} ${taka(data.partnerTotal)}`}
+              sub={`${t("Partner receivable")} ${taka(data.partnerTotal)}${data.customerCreditDueTotal > 0 ? ` · বাকি ${taka(data.customerCreditDueTotal)}` : ""}`}
             />
             <SummaryCard
               label={t("Stock value (cost)")}
@@ -462,7 +462,7 @@ function BossDashboard() {
                 r.oldestDueDate || "—",
                 String(r.dueCount),
                 r.overdue > 0 ? taka(r.overdue) : "—",
-                taka(r.due),
+                r.creditDue > 0 ? `${taka(r.due)} (বাকি ${taka(r.creditDue)})` : taka(r.due),
               ])}
             />
             {data.partnerGroups.map((g) => (

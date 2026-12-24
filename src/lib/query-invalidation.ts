@@ -66,6 +66,8 @@ export const MONEY_QUERY_KEY_PREFIXES = [
   "installment", // ["installment-plans", ...], ["installment-plan-rows", ...], ["installment-partner-map", ...] — the legacy kisti list (0078); also covers any future ["installments", ...] key
   "expenses", // no such key yet — future-proofing
   "service-case", // ["service-cases", ...], ["service-case-events", ...]
+  "policy", // ["policy-centre", ...], ["pos-active-policies", ...] is pos- (short-lived anyway)
+  "pos-active-policies",
 ] as const;
 
 /** True when the query holds money data (a sale/customer/stock/purchase/cash list or aggregate). */

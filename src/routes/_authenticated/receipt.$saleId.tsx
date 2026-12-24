@@ -179,7 +179,16 @@ function ReceiptPage() {
           <b>{T("Invoice no")}:</b> {sale.invoice_no}
         </div>
         <div>
-          <b>{T("Type")}:</b> {T(sale.sale_type === "cash" ? "Cash sale" : "Partner-financed sale")}{" "}
+          <b>{T("Type")}:</b>{" "}
+          {T(
+            sale.sale_type === "cash"
+              ? "Cash sale"
+              : sale.sale_type === "customer_credit"
+                ? "Due (বাকি) sale"
+                : sale.sale_type === "retailer_credit"
+                  ? "Retailer credit sale"
+                  : "Partner-financed sale",
+          )}{" "}
           <span>· {sale.payment_method}</span>
         </div>
         {financeCase?.finance_partners?.name && (
@@ -280,7 +289,15 @@ function ReceiptPage() {
       ))}
       <div className="flex justify-between">
         <span>
-          {T(sale.sale_type === "cash" ? "Paid" : "Down payment")} ({sale.payment_method})
+          {T(
+            sale.sale_type === "cash"
+              ? "Paid"
+              : sale.sale_type === "customer_credit" ||
+                  sale.sale_type === "retailer_credit"
+                ? "Paid now"
+                : "Down payment",
+          )}{" "}
+          ({sale.payment_method})
         </span>
         <span>{taka(sale.paid)}</span>
       </div>

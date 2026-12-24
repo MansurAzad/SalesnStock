@@ -21,6 +21,7 @@ import {
 import { X } from "lucide-react";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { matchesImei } from "@/lib/imei";
+import { dhakaDate } from "@/lib/date";
 import { SALE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
@@ -177,6 +178,8 @@ function POS() {
     queryKey: ["pos-active-policies", branch],
     enabled: !!branch,
     retry: false,
+    staleTime: 60_000,
+    refetchOnMount: "always",
     queryFn: async (): Promise<PolicyMaster[]> => {
       const { data, error } = await (supabase as unknown as SupabaseClient)
         .from("policy_master")
@@ -191,7 +194,7 @@ function POS() {
       ? computeAccrualPreview(activePolicies, {
           branch_id: branch,
           sale_type: saleType === "due" ? "customer_credit" : saleType,
-          date: new Date().toISOString().slice(0, 10),
+          date: dhakaDate(),
           items: cart.map((c) => ({
             imei: c.imei,
             product_id: c.product_id,
@@ -355,6 +358,8 @@ function POS() {
         sale_type: saleType,
         months: "",
         discount_reason: reason.trim(),
+        cashback_given: cashbackGiven && cashbackOffers.length > 0,
+        cashback_method: cashbackMethod,
       },
       `Sale ${taka(total)} · ${cart.length} pcs${phone ? " · " + phone : ""}`,
       me?.id,

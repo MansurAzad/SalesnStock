@@ -98,7 +98,7 @@ async function fetchBranchReport(
 ): Promise<BranchNightlyReport> {
   const startIso = dhakaDayStartIso(date);
   const endIso = dhakaDayEndIso(date);
-  const [sales, expenses, cases, stock, dues] = await Promise.all([
+  const [sales, expenses, cases, stock, dues, managerDues] = await Promise.all([
     fetchAllPages(
       admin
         .from("sales")
@@ -129,6 +129,9 @@ async function fetchBranchReport(
         .order("created_at", { ascending: true }),
     ),
     admin.rpc("nightly_stock_on_hand", { _branch: branch.id }),
+    // Combined (owner) dues include বাকি; manager branch files use
+    // the legacy dues below and never show customer credit.
+    admin.rpc("nightly_customer_dues_v2" as never, { _branch: branch.id } as never),
     admin.rpc("nightly_customer_dues", { _branch: branch.id }),
   ]);
   if (stock.error) throw new Error(`stock: ${stock.error.message}`);
@@ -140,6 +143,7 @@ async function fetchBranchReport(
     stock: (stock.data ?? []) as unknown as RawStockRow[],
     expenses: expenses as unknown as RawExpenseRow[],
     customerDues: (dues.data ?? []) as unknown as RawCustomerDueRow[],
+    managerCustomerDues: (managerDues.data ?? []) as unknown as RawCustomerDueRow[],
     financeCases: cases as unknown as RawFinanceCaseRow[],
     partnerName,
   });
@@ -196,8 +200,17 @@ async function storeFile(
 }
 
 async function branchFiles(
-  b: BranchNightlyReport,
+  input: BranchNightlyReport,
 ): Promise<{ kind: NightlyReportKind; bytes: Uint8Array }[]> {
+  // Manager branch files never show বাকি (customer credit).
+  const b: BranchNightlyReport = input.managerCustomerDues
+    ? {
+        ...input,
+        customerDues: input.managerCustomerDues,
+        customerDueTotal: input.managerCustomerDueTotal ?? 0,
+        customerCreditDueTotal: 0,
+      }
+    : input;
   const { renderBranchPdf, renderBranchImage } = await loadRender();
   const files: { kind: NightlyReportKind; bytes: Uint8Array }[] = [
     { kind: "pdf", bytes: await renderBranchPdf(b) },
@@ -363,7 +376,8 @@ async function fetchBranchMonthlyReport(
   const { from, to } = monthRange(month);
   const startIso = dhakaDayStartIso(from);
   const endIso = dhakaDayEndIso(to);
-  const [sales, purchases, expenses, transactions, opening, cases, stock, dues] = await Promise.all(
+  const [sales, purchases, expenses, transactions, opening, cases, stock, dues, managerDues] =
+    await Promise.all(
     [
       fetchAllPages(
         admin
@@ -422,9 +436,10 @@ async function fetchBranchMonthlyReport(
           .order("created_at", { ascending: true }),
       ),
       admin.rpc("nightly_stock_on_hand", { _branch: branch.id }),
+      admin.rpc("nightly_customer_dues_v2" as never, { _branch: branch.id } as never),
       admin.rpc("nightly_customer_dues", { _branch: branch.id }),
     ],
-  );
+    );
   if (opening.error) throw new Error(`opening cash: ${opening.error.message}`);
   if (stock.error) throw new Error(`stock: ${stock.error.message}`);
   if (dues.error) throw new Error(`dues: ${dues.error.message}`);
@@ -445,6 +460,7 @@ async function fetchBranchMonthlyReport(
     ),
     stock: (stock.data ?? []) as unknown as RawStockRow[],
     customerDues: (dues.data ?? []) as unknown as RawCustomerDueRow[],
+    managerCustomerDues: (managerDues.data ?? []) as unknown as RawCustomerDueRow[],
     financeCases: cases as unknown as RawFinanceCaseRow[],
     partnerName,
   });
@@ -506,7 +522,16 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
         date: to,
         branchId: branch.id,
         kind: "monthly_pdf",
-        bytes: await (await loadRender()).renderBranchMonthlyPdf(report),
+        bytes: await (await loadRender()).renderBranchMonthlyPdf(
+          report.managerCustomerDues
+            ? {
+                ...report,
+                customerDues: report.managerCustomerDues,
+                customerDueTotal: report.managerCustomerDueTotal ?? 0,
+                customerCreditDueTotal: 0,
+              }
+            : report,
+        ),
         periodType: "monthly",
       });
       entry.files = 1;

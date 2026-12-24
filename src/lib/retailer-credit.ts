@@ -886,6 +886,18 @@ export function createRetailerCreditSale(input: {
     _method: input.method,
     _override_reason: orNull(input.overrideReason),
     _note: orNull(input.note),
+  }).then(async (result) => {
+    // Policy hook (H5), best-effort: retailer credit sales earn
+    // policy accruals like any sale; failure never undoes the sale.
+    try {
+      const { recordPolicyAccrualsForSale } = await import(
+        "@/lib/policy-incentive"
+      );
+      await recordPolicyAccrualsForSale(result.sale_id, false, null);
+    } catch (e) {
+      console.error("[retailer-credit] policy accruals failed", e);
+    }
+    return result;
   });
 }
 

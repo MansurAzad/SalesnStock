@@ -192,7 +192,11 @@ export type PolicyAccrual = {
   income_recognized_at: string | null;
   amount: number;
   settled_amount: number;
+  brand_received_amount: number;
+  paid_out_amount: number;
+  income_recognized_amount: number;
   outstanding: number;
+  payable_outstanding: number;
   status: string;
   cashback_given: boolean;
   cashback_method: string | null;
@@ -225,6 +229,7 @@ export type PolicyClaim = {
   note: string | null;
   accrual_count: number;
   expected_days: number;
+  income_recognized_amount?: number;
   due_date: string | null;
   proof_note: string | null;
   attachment_urls: string[];
@@ -303,6 +308,7 @@ export type PolicyCentre = {
     brand_receivable: number;
     cashback_outstanding: number;
     sr_payable: number;
+    sr_payable_unfunded: number;
     retailer_payable: number;
     pending_count: number;
     received_this_month: number;
@@ -340,6 +346,8 @@ export type PolicyCentre = {
   } | null;
   policies: PolicyMaster[];
   accruals: PolicyAccrual[];
+  accruals_truncated: boolean;
+  accruals_total: number;
   claims: PolicyClaim[];
   settlements: PolicySettlement[];
   bank_accounts: BrandBankAccount[];
@@ -388,6 +396,7 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
       brand_receivable: num(s["brand_receivable"]),
       cashback_outstanding: num(s["cashback_outstanding"]),
       sr_payable: num(s["sr_payable"]),
+      sr_payable_unfunded: num(s["sr_payable_unfunded"]),
       retailer_payable: num(s["retailer_payable"]),
       pending_count: num(s["pending_count"]),
       received_this_month: num(s["received_this_month"]),
@@ -434,12 +443,18 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
         }
       : null,
     policies,
+    accruals_truncated: r["accruals_truncated"] === true,
+    accruals_total: num(r["accruals_total"]),
     accruals: ((r["accruals"] ?? []) as Record<string, unknown>[]).map(
       (a) => ({
         ...(a as unknown as PolicyAccrual),
         amount: num(a["amount"]),
         settled_amount: num(a["settled_amount"]),
+        brand_received_amount: num(a["brand_received_amount"]),
+        paid_out_amount: num(a["paid_out_amount"]),
+        income_recognized_amount: num(a["income_recognized_amount"]),
         outstanding: num(a["outstanding"]),
+        payable_outstanding: num(a["payable_outstanding"]),
       }),
     ),
     claims: ((r["claims"] ?? []) as Record<string, unknown>[]).map((c) => ({
@@ -601,7 +616,12 @@ export function computeAccrualPreview(
     if (line.stacking) continue;
     const key = `${line.sale_item_id ?? line.imei ?? ""}|${line.beneficiary}`;
     const prev = bestNonStacking.get(key);
-    if (prev === undefined || line.amount > (lines[prev]?.amount ?? 0))
+    const prevLine = prev === undefined ? undefined : lines[prev];
+    if (
+      prevLine === undefined ||
+      line.amount > prevLine.amount ||
+      (line.amount === prevLine.amount && line.policy_id < prevLine.policy_id)
+    )
       bestNonStacking.set(key, lines.indexOf(line));
   }
   return lines
@@ -703,14 +723,14 @@ export function statementRows(
       outstanding: 0,
       cashback_given: 0,
     };
-    row.accruals += 1;
     if (a.status !== "reversed" && a.status !== "rejected") {
+      row.accruals += 1;
       row.total = round2(row.total + a.amount);
       row.settled = round2(row.settled + a.settled_amount);
       row.outstanding = round2(row.outstanding + a.outstanding);
+      if (a.cashback_given)
+        row.cashback_given = round2(row.cashback_given + a.amount);
     }
-    if (a.cashback_given)
-      row.cashback_given = round2(row.cashback_given + a.amount);
     rows.set(key, row);
   }
   return [...rows.values()].sort((x, y) => y.outstanding - x.outstanding);
@@ -989,6 +1009,7 @@ export function recordPolicyBankReceipt(input: {
   bankAccount?: string;
   receivedOn?: string;
   bankAccountId?: string | null;
+  overrideReason?: string | undefined;
 }): Promise<{
   claim_no: string;
   received: number;
@@ -1003,7 +1024,26 @@ export function recordPolicyBankReceipt(input: {
     _bank_account: orNull(input.bankAccount),
     _received_on: orNull(input.receivedOn),
     _bank_account_id: input.bankAccountId || null,
+    _override_reason: orNull(input.overrideReason),
   });
+}
+
+export function releasePolicyClaimRemainder(
+  claimId: string,
+  mode: "release" | "reject" | "writeoff",
+  reason: string,
+): Promise<Record<string, unknown>> {
+  return rpc("release_policy_claim_remainder", {
+    _claim: claimId,
+    _mode: mode,
+    _reason: reason,
+  });
+}
+
+export function reclaimRejectedAccrual(
+  accrualId: string,
+): Promise<Record<string, unknown>> {
+  return rpc("reclaim_rejected_accrual", { _accrual: accrualId });
 }
 
 export function settlePolicyAccrual(input: {

@@ -138,6 +138,11 @@ export type SubledgerTotals = {
   inventory_phones: number;
   accessory_cost: number;
   customer_receivable: number;
+  customer_credit_receivable?: number;
+  customer_writeoff_expense?: number;
+  policy_brand_receivable?: number;
+  policy_payable?: number;
+  policy_income_recognized?: number;
   partner_receivable: number;
   retailer_receivable: number;
   supplier_payable: number;
@@ -451,9 +456,11 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
   add("1210", data.allTime.partner_receivable);
   add("1220", Math.max(0, data.allTime.retailer_receivable));
   add("1230", data.allTime.supplier_advance);
+  add("1240", data.allTime.policy_brand_receivable ?? 0);
   add("1300", assetCost);
   add("1310", -accumDep);
   add("2000", -data.allTime.supplier_payable);
+  add("2210", -(data.allTime.policy_payable ?? 0));
   add("2100", -loanBalanceTotal);
   add("3000", -introducedTo);
   add("3010", drawingsTo);
