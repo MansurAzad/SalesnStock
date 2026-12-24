@@ -96,7 +96,8 @@ export type MenuKey =
   | "accounting"
   | "my-shop-report"
   | "nightly-reports"
-  | "customer-due";
+  | "customer-due"
+  | "policy-incentive";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -217,6 +218,16 @@ export function canAccessMenu(
     return user.roles.some((role) =>
       ["super_admin", "dealer_admin"].includes(role),
     );
+  // Policy / Incentive centre (0102): Super Admin + Dealer House
+  // Admin full; branch managers view/apply own-branch offers; SRs
+  // see only their own accruals. Never granted through extra_menus;
+  // the 0102 RPCs/RLS enforce the same bounds server-side.
+  if (menu === "policy-incentive")
+    return user.roles.some((role) =>
+      ["super_admin", "dealer_admin", "branch_manager", "sr"].includes(
+        role,
+      ),
+    );
   if (menu === "nightly-reports")
     return user.roles.some((role) =>
       ["super_admin", "branch_manager", "dealer_admin"].includes(role),
@@ -261,6 +272,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
       "my-shop-report",
       "nightly-reports",
       "customer-due",
+      "policy-incentive",
     ] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;

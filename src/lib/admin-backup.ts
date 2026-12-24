@@ -6,7 +6,7 @@
  * and the auto-backup schedule live here so the Settings UI, the
  * server routes and the tests all share ONE definition. The server
  * half (zip, snapshot RPC, storage transfer) is admin-backup.server.ts;
- * the database half is migration 0089 (extended by 0092-0098), whose allowlist must match
+ * the database half is migration 0089 (extended by 0092-0102), whose allowlist must match
  * BACKUP_TABLES below (a completeness test parses every migration's
  * CREATE TABLE and fails if a public table is unclassified).
  *
@@ -24,13 +24,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0101). */
-export const BACKUP_SCHEMA_VERSION = 101;
+/** Highest migration the backup format understands (0102). */
+export const BACKUP_SCHEMA_VERSION = 102;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 85 application tables in FK-safe INSERT order (parents first).
+ * All 89 application tables in FK-safe INSERT order (parents first).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
  * chat_messages.reply_to is a self-FK handled two-pass by 0089.
@@ -78,6 +78,10 @@ export const BACKUP_TABLES = [
   "customer_collections",
   "customer_collection_allocations",
   "customer_due_followups",
+  "policy_master",
+  "policy_claims",
+  "policy_accruals",
+  "policy_settlements",
   "sr_commission_payouts",
   "sr_commission_accruals",
   "sr_collection_targets",

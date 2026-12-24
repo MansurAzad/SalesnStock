@@ -32,6 +32,13 @@ import {
   dueNeedsOverride,
   fetchCustomerDueSummary,
 } from "@/lib/customer-due";
+import {
+  CASHBACK_METHODS,
+  computeAccrualPreview,
+  recordPolicyAccrualsForSale,
+  type PolicyMaster,
+} from "@/lib/policy-incentive";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const Route = createFileRoute("/_authenticated/pos")({
   head: () => ({ meta: [{ title: "POS — Dealer ERP" }] }),
@@ -42,6 +49,10 @@ type CartLine = {
   item_id: string;
   imei: string;
   label: string;
+  // Brand/model/product for the policy-offer preview (0102).
+  brand: string;
+  model: string;
+  product_id: string | null;
   price: number;
   list_price: number;
   // No cost field: purchase_price is not readable by the client at all
@@ -76,6 +87,10 @@ function POS() {
   const [custName, setCustName] = useState("");
   const [nid, setNid] = useState("");
   const [busy, setBusy] = useState(false);
+  // Optional cashback (0102): only when ticked does the cashback
+  // enter the accounts as a brand receivable after the sale.
+  const [cashbackGiven, setCashbackGiven] = useState(false);
+  const [cashbackMethod, setCashbackMethod] = useState("cash");
   const busyRef = useRef(false);
   const canSell =
     !!me &&
@@ -96,7 +111,7 @@ function POS() {
       return fetchAllPages(
         supabase
           .from("inventory_items")
-          .select("id,imei,imei2,products(brand,model,variant,sale_price)")
+          .select("id,imei,imei2,products(id,brand,model,variant,sale_price)")
           .eq("branch_id", branch)
           .eq("status", "in_stock")
           .order("created_at", { ascending: true }),
@@ -154,6 +169,39 @@ function POS() {
     enabled: canGiveDue && !!matchedExisting,
     queryFn: () => fetchCustomerDueSummary(matchedExisting!.id),
   });
+
+  // Active policies for the offer preview (0102). RLS shows admins
+  // everything and branch staff only active own/all-branch policies;
+  // a failed read simply hides the offers, never blocks the sale.
+  const { data: activePolicies = [] } = useQuery({
+    queryKey: ["pos-active-policies", branch],
+    enabled: !!branch,
+    retry: false,
+    queryFn: async (): Promise<PolicyMaster[]> => {
+      const { data, error } = await (supabase as unknown as SupabaseClient)
+        .from("policy_master")
+        .select("*")
+        .eq("active", true);
+      if (error) return [];
+      return (data ?? []) as PolicyMaster[];
+    },
+  });
+  const offerPreview =
+    branch && cart.length > 0
+      ? computeAccrualPreview(activePolicies, {
+          branch_id: branch,
+          sale_type: saleType === "due" ? "customer_credit" : saleType,
+          date: new Date().toISOString().slice(0, 10),
+          items: cart.map((c) => ({
+            imei: c.imei,
+            product_id: c.product_id,
+            brand: c.brand,
+            model: c.model,
+            price: c.price,
+          })),
+        })
+      : [];
+  const cashbackOffers = offerPreview.filter((l) => l.is_cashback);
 
   const num = (v: string) => {
     const n = Number(v);
@@ -279,6 +327,9 @@ function POS() {
               item_id: it.id,
               imei: it.imei,
               label: productLabel(it.products),
+              brand: it.products?.brand ?? "",
+              model: it.products?.model ?? "",
+              product_id: it.products?.id ?? null,
               price: Number(it.products?.sale_price ?? 0),
               list_price: Number(it.products?.sale_price ?? 0),
             },
@@ -408,6 +459,27 @@ function POS() {
           : await supabase.rpc("create_sale", saleArgs);
       if (error) throw error;
       toast.success("Sale completed");
+      // Policy accruals (0102): additive and best-effort — a failure
+      // here warns but never undoes or blocks the completed sale;
+      // the sale can be calculated later from Policy & Incentive.
+      if (saleId) {
+        try {
+          const recorded = await recordPolicyAccrualsForSale(
+            saleId,
+            cashbackGiven && cashbackOffers.length > 0,
+            cashbackMethod,
+          );
+          if (recorded.created > 0)
+            toast.success(
+              `Policy accruals recorded: ${recorded.created} · ${taka(recorded.total)}`,
+            );
+        } catch {
+          toast.warning(
+            "Sale saved, but policy accruals could not be recorded — calculate this sale from Policy & Incentive.",
+          );
+        }
+      }
+      setCashbackGiven(false);
       setCart([]);
       setDiscount("0");
       setReason("");
@@ -714,6 +786,49 @@ function POS() {
                   onChange={(e) => setDown(e.target.value)}
                 />
               </div>
+            </div>
+          )}
+          {offerPreview.length > 0 && (
+            <div className="space-y-2 rounded-md bg-accent/10 px-3 py-2 text-sm">
+              <div className="font-medium">{t("Active offers")}</div>
+              {offerPreview.map((l, i) => (
+                <div key={i} className="flex justify-between gap-2">
+                  <span>
+                    {l.policy_name} · {l.beneficiary.replace(/_/g, " ")}
+                    {l.imei ? ` · ${l.imei}` : ""}
+                  </span>
+                  <span className="tabular">{taka(l.amount)}</span>
+                </div>
+              ))}
+              {cashbackOffers.length > 0 && (
+                <div className="space-y-2 border-t pt-2">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={cashbackGiven}
+                      onChange={(e) => setCashbackGiven(e.target.checked)}
+                    />
+                    {t("Cashback given to customer")} (
+                    {taka(cashbackOffers.reduce((a, l) => a + l.amount, 0))})
+                  </label>
+                  {cashbackGiven && (
+                    <Select value={cashbackMethod} onValueChange={setCashbackMethod}>
+                      <SelectTrigger aria-label="Cashback method">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {CASHBACK_METHODS.map((m) => (
+                          <SelectItem key={m} value={m}>
+                            {m === "price_reduction"
+                              ? "Price reduction"
+                              : methodLabel(m)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+              )}
             </div>
           )}
           <div className="space-y-1 border-t pt-3 text-sm tabular">
