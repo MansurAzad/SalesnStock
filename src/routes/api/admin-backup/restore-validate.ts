@@ -64,14 +64,11 @@ export const Route = createFileRoute("/api/admin-backup/restore-validate")({
             zip.set(chunk, at);
             at += chunk.length;
           }
-          // Keep the assembled zip for the storage phase of apply.
-          const zipPath = `restore/${sessionId}/assembled.zip`;
-          const { error: storeError } = await auth.admin.storage
-            .from(ADMIN_BACKUPS_BUCKET)
-            .upload(zipPath, zip, { upsert: true, contentType: "application/zip" });
-          if (storeError) throw new Error(`restore staging store: ${storeError.message}`);
+          // H1: keep only the uploaded part paths — never re-upload
+          // one assembled object (it can exceed the storage cap).
+          // Apply reassembles from these parts.
           const preview = await validateAndStageRestore(auth.admin, auth.actor, zip, {
-            zipPath,
+            zipPaths: ordered.map((f) => f.path),
           });
           return Response.json(preview);
         } catch (e) {

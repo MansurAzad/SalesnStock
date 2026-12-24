@@ -49,6 +49,7 @@ import {
 import { taka, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { methodLabel } from "@/lib/payment-methods";
+import { invalidateMoneyQueries } from "@/lib/query-invalidation";
 
 // Customer Due centre (বাকি দেওয়া + বাকি আদায়), migration 0101.
 // ADMIN-ONLY: Super Admin + Dealer House Admin, every branch.
@@ -104,6 +105,7 @@ function CustomerDuePage() {
   );
 
   function refresh() {
+    void invalidateMoneyQueries(qc);
     qc.invalidateQueries({ queryKey: ["customer-due-centre"] });
     qc.invalidateQueries({ queryKey: ["customer-dues"] });
   }
@@ -292,6 +294,7 @@ function CustomerDuePage() {
 
         {selected && data && (
           <CustomerPanel
+            key={selected.customer_id}
             customer={selected}
             invoices={selectedInvoices}
             collections={selectedCollections}
@@ -319,8 +322,34 @@ function CustomerDuePage() {
         )}
       </div>
 
+      {/* Print-only receipt (when a receipt is open, Print prints
+          the receipt, not the statement — H6) */}
+      {receipt && (
+        <div className="hidden print:block">
+          <h1 className="mb-1 text-xl font-bold">
+            {t("Collection receipt")} {receipt.result.receipt_no}
+          </h1>
+          <p className="mb-2 text-sm">
+            {receipt.customer.name} · {receipt.customer.phone} ·{" "}
+            {receipt.customer.branch_name}
+          </p>
+          <p className="text-sm">
+            {t("Received")}: {taka(receipt.result.amount)} (
+            {methodLabel(receipt.result.method ?? "")})
+          </p>
+          {(receipt.result.allocations ?? []).map((a) => (
+            <p key={a.sale_id} className="text-sm">
+              {a.invoice_no}: {taka(a.amount)}
+            </p>
+          ))}
+          <p className="text-sm">
+            {t("Remaining due")}: {taka(receipt.result.remaining_due)}
+          </p>
+        </div>
+      )}
+
       {/* Print-only statement */}
-      <div className="hidden print:block">
+      <div className={receipt ? "hidden" : "hidden print:block"}>
         <h1 className="mb-1 text-xl font-bold">
           {t("Customer Due")} — {t("statement")}
         </h1>

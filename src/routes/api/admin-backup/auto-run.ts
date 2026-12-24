@@ -21,7 +21,7 @@ export const Route = createFileRoute("/api/admin-backup/auto-run")({
             {
               kind: AUTO_BACKUP_KIND,
               report_date: date,
-              status: "sent",
+              status: result.telegramError || result.localError ? "failed" : "sent",
               detail: { ...result, via: "manual" },
               updated_at: new Date().toISOString(),
             } as never,

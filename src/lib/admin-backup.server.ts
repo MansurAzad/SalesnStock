@@ -394,7 +394,13 @@ export async function validateAndStageRestore(
   admin: Admin,
   actor: string,
   zip: Uint8Array,
-  opts: { expectedZipSha256?: string | null; zipPath?: string | null },
+  opts: {
+    expectedZipSha256?: string | null;
+    zipPath?: string | null;
+    /** Uploaded part paths in restore order (H1: never re-upload
+     *  one assembled object; apply reassembles from these). */
+    zipPaths?: string[] | null;
+  },
 ): Promise<RestorePreview> {
   if (zip.length > RESTORE_MAX_ZIP_BYTES) {
     throw new Error(
@@ -491,7 +497,13 @@ export async function validateAndStageRestore(
     id: importId,
     actor,
     label: manifest.label,
-    manifest: opts.zipPath ? { ...manifest, _restore: { zipPath: opts.zipPath } } : manifest,
+    manifest:
+      opts.zipPaths?.length || opts.zipPath
+        ? {
+            ...manifest,
+            _restore: { zipPath: opts.zipPath ?? null, zipPaths: opts.zipPaths ?? null },
+          }
+        : manifest,
     status: "validated",
   } as never);
   if (importError) throw new Error(`restore staging: ${importError.message}`);
@@ -752,8 +764,11 @@ export type AutoBackupResult = {
   sha256: string;
   totalRows: number;
   storageObjects: number;
-  telegram: "sent" | "disabled";
+  telegram: "sent" | "disabled" | "failed";
   telegramParts: number;
+  telegramError?: string;
+  localError?: string;
+  legs: { local: string; telegram: string };
   /** First stored object (the whole zip when storedParts is 1). */
   storedPath: string;
   /** Every stored object in restore order (parts when split). */
@@ -836,12 +851,16 @@ export async function runAutoBackup(
   if (!settings.telegramEnabled && !settings.localEnabled) {
     throw new Error("auto_backup_disabled");
   }
+  // H5: legs are decoupled — a Telegram config/send failure must
+  // never block the local store, and vice versa. Each leg reports
+  // its own outcome in `legs`; the caller marks the delivery row
+  // failed (retryable) when any enabled leg failed.
+  let telegramError: string | undefined;
   if (settings.telegramEnabled) {
     if (!settings.telegramTokenSet) {
-      throw new Error("TELEGRAM_BOT_TOKEN is not set on the server");
-    }
-    if (!settings.telegramChatId) {
-      throw new Error("Telegram chat id is not set in Settings (Nightly summary)");
+      telegramError = "TELEGRAM_BOT_TOKEN is not set on the server";
+    } else if (!settings.telegramChatId) {
+      telegramError = "Telegram chat id is not set in Settings (Nightly summary)";
     }
   }
   const actor = await findSuperAdminActor(admin);
@@ -851,12 +870,22 @@ export async function runAutoBackup(
     backupDate: date,
   });
 
-  const { storedPath, storedPaths, storedParts } = await storeAutoBackupZip(
-    admin,
-    date,
-    fileName,
-    zip,
-  );
+  let storedPath = "";
+  let storedPaths: string[] = [];
+  let storedParts = 0;
+  let localError: string | undefined;
+  if (settings.localEnabled) {
+    try {
+      ({ storedPath, storedPaths, storedParts } = await storeAutoBackupZip(
+        admin,
+        date,
+        fileName,
+        zip,
+      ));
+    } catch (e) {
+      localError = (e as Error).message;
+    }
+  }
 
   // Prune stored auto-backups older than the keep window.
   let pruned = 0;
@@ -882,19 +911,31 @@ export async function runAutoBackup(
     console.error("[admin-backup] auto-backup prune failed", (e as Error).message);
   }
 
-  let telegram: "sent" | "disabled" = "disabled";
+  let telegram: "sent" | "disabled" | "failed" = settings.telegramEnabled
+    ? "failed"
+    : "disabled";
   let telegramParts = 0;
-  if (settings.telegramEnabled) {
-    const sent = await sendBackupToTelegram(zip, {
+  if (settings.telegramEnabled && !telegramError) {
+    try {
+      const sent = await sendBackupToTelegram(zip, {
       token: process.env["TELEGRAM_BOT_TOKEN"]!,
       chatId: settings.telegramChatId!,
       fileName,
       date,
       zipSha256: sha256,
-      ...(opts?.fetchFn ? { fetchFn: opts.fetchFn } : {}),
-    });
-    telegram = "sent";
-    telegramParts = sent.parts;
+        ...(opts?.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+      });
+      telegram = "sent";
+      telegramParts = sent.parts;
+    } catch (e) {
+      telegramError = (e as Error).message;
+    }
+  }
+  if (localError && telegram !== "sent") {
+    throw new Error(
+      `auto-backup failed: local: ${localError}` +
+        (telegramError ? `; telegram: ${telegramError}` : ""),
+    );
   }
 
   return {
@@ -910,6 +951,12 @@ export async function runAutoBackup(
     storedPaths,
     storedParts,
     pruned,
+    ...(telegramError ? { telegramError } : {}),
+    ...(localError ? { localError } : {}),
+    legs: {
+      local: !settings.localEnabled ? "disabled" : localError ? "failed" : "stored",
+      telegram,
+    },
     warningCount: manifest.warnings?.length ?? 0,
     warnings: (manifest.warnings ?? []).slice(0, 20),
   };

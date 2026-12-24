@@ -487,6 +487,23 @@ export async function syncNow(): Promise<SyncResult> {
         );
         conflicts++;
       } else {
+        // Policy accruals / offline cashback (H5): record against
+        // the synced sale, best-effort — the sale itself applied.
+        const saleId = (data as { result?: { sale_id?: string } })?.result?.sale_id;
+        if (op.kind === "sale" && saleId) {
+          try {
+            const { recordPolicyAccrualsForSale } = await import("@/lib/policy-incentive");
+            await recordPolicyAccrualsForSale(
+              saleId,
+              op.payload["cashback_given"] === true,
+              typeof op.payload["cashback_method"] === "string"
+                ? op.payload["cashback_method"]
+                : null,
+            );
+          } catch (e) {
+            console.error("[offline] policy accruals after sync failed", e);
+          }
+        }
         ops = ops.filter((o) => o.client_ref !== op.client_ref);
         applied++;
       }

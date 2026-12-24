@@ -24,13 +24,14 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0103). */
-export const BACKUP_SCHEMA_VERSION = 103;
+/** Highest migration the backup format understands (0104). */
+export const BACKUP_SCHEMA_VERSION = 104;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 90 application tables in FK-safe INSERT order (parents first).
+ * All 91 application tables in FK-safe INSERT order (parents first).
+ * brand_bank_accounts precedes policy_claims (claim bank_account_id FK).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
  * chat_messages.reply_to is a self-FK handled two-pass by 0089.
@@ -79,10 +80,11 @@ export const BACKUP_TABLES = [
   "customer_collection_allocations",
   "customer_due_followups",
   "policy_master",
+  "brand_bank_accounts",
   "policy_claims",
   "policy_accruals",
   "policy_settlements",
-  "brand_bank_accounts",
+  "policy_income_recognitions",
   "sr_commission_payouts",
   "sr_commission_accruals",
   "sr_collection_targets",
@@ -132,6 +134,55 @@ export const BACKUP_TABLES = [
 ] as const;
 
 export type BackupTable = (typeof BACKUP_TABLES)[number];
+
+/** Migration that introduced each post-0089 table. A backup whose
+ *  schemaVersion predates a table legitimately does not list it;
+ *  restore treats the missing table as empty (H2). */
+export const BACKUP_TABLE_SINCE: Record<string, number> = {
+  retailers: 92, sr_profiles: 92, sr_brands: 92,
+  retailer_sr_assignments: 92,
+  retailer_collections: 93, retailer_collection_allocations: 93,
+  retailer_ledger: 93, sr_commission_accruals: 93,
+  supplier_account_entries: 94, supplier_entry_allocations: 94,
+  accessory_stock: 95, accessory_movements: 95, stock_counts: 95,
+  stock_count_lines: 95, sr_collection_targets: 95,
+  sr_commission_payouts: 95,
+  chart_of_accounts: 97, capital_entries: 97, fixed_assets: 97,
+  loans: 97, loan_payments: 97, bank_accounts: 97,
+  bank_reconciliations: 97, journal_entries: 97, journal_lines: 97,
+  customer_collections: 101, customer_collection_allocations: 101,
+  customer_due_followups: 101,
+  policy_master: 102, policy_claims: 102, policy_accruals: 102,
+  policy_settlements: 102,
+  brand_bank_accounts: 103,
+  policy_income_recognitions: 104,
+};
+
+/** Tables a backup of this schemaVersion must list. */
+export function requiredBackupTables(schemaVersion: number): string[] {
+  return BACKUP_TABLES.filter(
+    (t) =>
+      !(t in LEGACY_LIVE_ONLY_TABLES) &&
+      (BACKUP_TABLE_SINCE[t] ?? 89) <= schemaVersion,
+  );
+}
+
+/** Client-side split plan for a manual restore upload: a single zip
+ *  over the storage object cap is sliced into .partNNN-of-NNN parts
+ *  in the browser (M3), exactly like Telegram parts. */
+export function planRestoreUpload(
+  name: string,
+  size: number,
+  maxPartBytes: number = TELEGRAM_PART_MAX_BYTES,
+): { name: string; start: number; end: number }[] {
+  if (size <= maxPartBytes) return [{ name, start: 0, end: size }];
+  const total = Math.ceil(size / maxPartBytes);
+  return Array.from({ length: total }, (_, i) => ({
+    name: partFileName(name, i + 1, total),
+    start: i * maxPartBytes,
+    end: Math.min(size, (i + 1) * maxPartBytes),
+  }));
+}
 
 /**
  * Tables that exist on the production database but are created by no
@@ -287,11 +338,9 @@ export function validateManifest(raw: unknown): {
     problems.push("tables must be an array");
   } else {
     const names = tables.map((t) => t["name"]);
-    for (const expected of BACKUP_TABLES) {
-      // Legacy live-only tables may be absent from backups made
-      // before they were classified (2026-12-15); every other
-      // allowlisted table must be listed exactly once.
-      if (expected in LEGACY_LIVE_ONLY_TABLES) continue;
+    const schemaVersion =
+      typeof m["schemaVersion"] === "number" ? m["schemaVersion"] : 89;
+    for (const expected of requiredBackupTables(schemaVersion)) {
       if (!names.includes(expected)) problems.push(`manifest is missing table ${expected}`);
     }
     for (const t of tables) {

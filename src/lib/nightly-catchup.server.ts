@@ -260,7 +260,7 @@ export async function runNightlyCatchup(
           await finishDelivery(admin, job.kind, job.date, true, { skipped: r.skipped });
           continue;
         }
-        const ok = r.sent > 0;
+        const ok = r.sent > 0 && r.failed === 0;
         await finishDelivery(admin, job.kind, job.date, ok, { sent: r.sent, failed: r.failed });
         if (ok) result.done.push(job);
         else result.errors.push(`boss_summary ${job.date}: all deliveries failed`);
@@ -268,8 +268,13 @@ export async function runNightlyCatchup(
         const { runAutoBackup } = await import("@/lib/admin-backup.server");
         try {
           const r = await runAutoBackup(admin, job.date);
-          await finishDelivery(admin, job.kind, job.date, true, { ...r, via: "catchup" });
-          result.done.push(job);
+          const legsOk = !r.telegramError && !r.localError;
+          await finishDelivery(admin, job.kind, job.date, legsOk, { ...r, via: "catchup" });
+          if (legsOk) result.done.push(job);
+          else
+            result.errors.push(
+              `auto_backup ${job.date}: ${r.telegramError ?? r.localError ?? "a leg failed"}`,
+            );
         } catch (e) {
           if ((e as Error).message === "auto_backup_disabled") {
             // Both toggles off: not a failure, do not retry every
@@ -306,7 +311,8 @@ export async function runNightlyCatchup(
       } else {
         const { runMonthlyReports } = await import("@/lib/nightly-reports.server");
         const r = await runMonthlyReports(admin, job.date.slice(0, 7));
-        const ok = r.branches.some((b) => !b.error) || r.combinedFiles > 0;
+        const ok =
+          r.branches.length > 0 && r.branches.every((b) => !b.error) && r.combinedFiles > 0;
         const firstError = r.branches.find((b) => b.error)?.error ?? r.combinedError;
         await finishDelivery(admin, job.kind, job.date, ok, {
           branches: r.branches.length,

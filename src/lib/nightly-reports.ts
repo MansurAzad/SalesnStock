@@ -177,7 +177,14 @@ export type BranchNightlyReport = {
   pendingExpenseTotal: number;
   customerDues: CustomerDueReportRow[];
   customerDueTotal: number;
+  /** বাকি portion — combined (owner) files only; branch/manager
+   *  shaping passes legacy dues so this stays 0 there. */
+  customerCreditDueTotal: number;
   customerOverdueTotal: number;
+  /** Legacy (manager-safe) dues for branch files; combined uses
+   *  customerDues which includes বাকি. */
+  managerCustomerDues?: CustomerDueReportRow[];
+  managerCustomerDueTotal?: number;
   partnerGroups: PartnerGroup[];
   partnerTotal: number;
 };
@@ -199,6 +206,7 @@ export type CombinedNightlyReport = {
     stockCostValue: number;
     stockRetailValue: number;
     customerDueTotal: number;
+    customerCreditDueTotal: number;
     partnerTotal: number;
   };
 };
@@ -245,6 +253,7 @@ export type BranchReportRaw = {
   stock: readonly RawStockRow[];
   expenses: readonly RawExpenseRow[];
   customerDues: readonly RawCustomerDueRow[];
+  managerCustomerDues?: readonly RawCustomerDueRow[];
   financeCases: readonly RawFinanceCaseRow[];
   partnerName: (id: string) => string;
 };
@@ -272,7 +281,17 @@ export function shapeBranchReport(raw: BranchReportRaw): BranchNightlyReport {
     pendingExpenseTotal: expenses.pendingTotal,
     customerDues: dues.rows,
     customerDueTotal: dues.total,
+    customerCreditDueTotal: dues.creditTotal,
     customerOverdueTotal: dues.overdueTotal,
+    ...(raw.managerCustomerDues
+      ? (() => {
+          const m = shapeCustomerDues(raw.managerCustomerDues, branchName);
+          return {
+            managerCustomerDues: m.rows,
+            managerCustomerDueTotal: m.total,
+          };
+        })()
+      : {}),
     partnerGroups: partners.groups,
     partnerTotal: partners.total,
   };
@@ -300,6 +319,7 @@ export function combineBranchReports(
       stockCostValue: sum((b) => b.stockTotals.costValue),
       stockRetailValue: sum((b) => b.stockTotals.retailValue),
       customerDueTotal: sum((b) => b.customerDueTotal),
+      customerCreditDueTotal: sum((b) => b.customerCreditDueTotal),
       partnerTotal: sum((b) => b.partnerTotal),
     },
   };
@@ -575,7 +595,12 @@ export type BranchMonthlyReport = {
   stockTotals: BranchNightlyReport["stockTotals"];
   customerDues: CustomerDueReportRow[];
   customerDueTotal: number;
+  customerCreditDueTotal: number;
   customerOverdueTotal: number;
+  /** Legacy (manager-safe) dues for branch files; combined uses
+   *  customerDues which includes বাকি. */
+  managerCustomerDues?: CustomerDueReportRow[];
+  managerCustomerDueTotal?: number;
   partnerGroups: PartnerGroup[];
   partnerTotal: number;
 };
@@ -599,6 +624,7 @@ export type CombinedMonthlyReport = {
     stockQty: number;
     stockCostValue: number;
     customerDueTotal: number;
+    customerCreditDueTotal: number;
     partnerTotal: number;
   };
 };
@@ -613,6 +639,7 @@ export type BranchMonthlyRaw = {
   openingCash: number;
   stock: readonly RawStockRow[];
   customerDues: readonly RawCustomerDueRow[];
+  managerCustomerDues?: readonly RawCustomerDueRow[];
   financeCases: readonly RawFinanceCaseRow[];
   partnerName: (id: string) => string;
 };
@@ -646,7 +673,17 @@ export function shapeBranchMonthlyReport(raw: BranchMonthlyRaw): BranchMonthlyRe
     stockTotals: stock.totals,
     customerDues: dues.rows,
     customerDueTotal: dues.total,
+    customerCreditDueTotal: dues.creditTotal,
     customerOverdueTotal: dues.overdueTotal,
+    ...(raw.managerCustomerDues
+      ? (() => {
+          const m = shapeCustomerDues(raw.managerCustomerDues, branchName);
+          return {
+            managerCustomerDues: m.rows,
+            managerCustomerDueTotal: m.total,
+          };
+        })()
+      : {}),
     partnerGroups: partners.groups,
     partnerTotal: partners.total,
   };
@@ -678,6 +715,7 @@ export function combineMonthlyReports(
       stockQty: sum((b) => b.stockTotals.qty),
       stockCostValue: sum((b) => b.stockTotals.costValue),
       customerDueTotal: sum((b) => b.customerDueTotal),
+      customerCreditDueTotal: sum((b) => b.customerCreditDueTotal),
       partnerTotal: sum((b) => b.partnerTotal),
     },
   };

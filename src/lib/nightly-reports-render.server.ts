@@ -154,7 +154,7 @@ function dueTable(b: BranchNightlyReport): Table {
   const rows: string[][] = [];
   for (const d of b.customerDues) {
     rows.push([
-      `গ্রাহক: ${d.name}`,
+      `গ্রাহক: ${d.name}${d.creditDue > 0 ? ` (বাকি ${formatTaka(d.creditDue)})` : ""}`,
       [d.phone, d.oldestDueDate ? `সবচেয়ে পুরনো ${d.oldestDueDate}` : ""]
         .filter(Boolean)
         .join(" · ") || "—",
@@ -215,6 +215,9 @@ function branchSummaryLines(b: BranchNightlyReport, includeCost: boolean): [stri
   if (includeCost) lines.push(["স্টক ক্রয়মূল্য", formatTaka(b.stockTotals.costValue)]);
   lines.push(
     ["গ্রাহক বকেয়া", formatTaka(b.customerDueTotal)],
+    ...(includeCost && b.customerCreditDueTotal > 0
+      ? [["এর মধ্যে বাকি", formatTaka(b.customerCreditDueTotal)] as [string, string]]
+      : []),
     ["পার্টনার পাওনা", formatTaka(b.partnerTotal)],
   );
   return lines;
@@ -517,6 +520,9 @@ export async function renderCombinedPdf(c: CombinedNightlyReport): Promise<Uint8
           ["মোট খরচ", formatTaka(t.expenseTotal)],
           ["মোট স্টক", `${t.stockQty}টি · ক্রয়মূল্য ${formatTaka(t.stockCostValue)}`],
           ["গ্রাহক বকেয়া", formatTaka(t.customerDueTotal)],
+          ...(t.customerCreditDueTotal > 0
+            ? [["এর মধ্যে বাকি", formatTaka(t.customerCreditDueTotal)] as [string, string]]
+            : []),
           ["পার্টনার পাওনা", formatTaka(t.partnerTotal)],
         ],
         tables: [summaryTable],
@@ -880,6 +886,7 @@ function monthlyAsDaily(b: BranchMonthlyReport): BranchNightlyReport {
     pendingExpenseTotal: b.pendingExpenseTotal,
     customerDues: b.customerDues,
     customerDueTotal: b.customerDueTotal,
+    customerCreditDueTotal: b.customerCreditDueTotal,
     customerOverdueTotal: b.customerOverdueTotal,
     partnerGroups: b.partnerGroups,
     partnerTotal: b.partnerTotal,

@@ -56,7 +56,16 @@ export const Route = createFileRoute("/api/admin-backup/restore-apply")({
               { status: 403 },
             );
           }
-          const zipPath = (row.manifest["_restore"] as { zipPath?: string } | undefined)?.zipPath;
+          const restoreMeta = row.manifest["_restore"] as
+            | { zipPath?: string | null; zipPaths?: string[] | null }
+            | undefined;
+          const zipPaths =
+            restoreMeta?.zipPaths?.length
+              ? restoreMeta.zipPaths
+              : restoreMeta?.zipPath
+                ? [restoreMeta.zipPath]
+                : [];
+          const zipPath = zipPaths[0];
           const { _restore, ...manifestRaw } = row.manifest;
           void _restore;
           const { manifest, problems } = validateManifest(manifestRaw);
@@ -128,13 +137,26 @@ export const Route = createFileRoute("/api/admin-backup/restore-apply")({
             );
           }
 
-          const { data: zipBlob, error: zipError } = await auth.admin.storage
-            .from(ADMIN_BACKUPS_BUCKET)
-            .download(zipPath);
-          if (zipError || !zipBlob) {
-            throw new Error("Staged backup file could not be read for the storage phase");
+          // Reassemble from the uploaded parts (H1).
+          const chunks: Uint8Array[] = [];
+          let zipTotal = 0;
+          for (const partPath of zipPaths) {
+            const { data: partBlob, error: partError } = await auth.admin.storage
+              .from(ADMIN_BACKUPS_BUCKET)
+              .download(partPath);
+            if (partError || !partBlob) {
+              throw new Error("Staged backup file could not be read for the storage phase");
+            }
+            const bytes = new Uint8Array(await partBlob.arrayBuffer());
+            chunks.push(bytes);
+            zipTotal += bytes.length;
           }
-          const zip = new Uint8Array(await zipBlob.arrayBuffer());
+          const zip = new Uint8Array(zipTotal);
+          let zipAt = 0;
+          for (const chunk of chunks) {
+            zip.set(chunk, zipAt);
+            zipAt += chunk.length;
+          }
           const storage = await restoreStorageObjects(auth.admin, zip, manifest, { mirror });
           const ok = storage.failures.length === 0;
           await auth.admin
@@ -144,7 +166,7 @@ export const Route = createFileRoute("/api/admin-backup/restore-apply")({
           if (ok) {
             // Clean the session uploads; the backup file itself is
             // the user's downloaded copy / Telegram parts.
-            const folder = zipPath.split("/").slice(0, 2).join("/");
+            const folder = zipPath!.split("/").slice(0, 2).join("/");
             const { data: files } = await auth.admin.storage
               .from(ADMIN_BACKUPS_BUCKET)
               .list(folder, { limit: 100 });
