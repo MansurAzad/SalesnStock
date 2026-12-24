@@ -2,27 +2,98 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { whatsappLink } from "@/lib/retailer-credit";
 
-// Customer due 360 (বাকি দেওয়া + বাকি আদায়), migration 0101.
+// Customer due 360 (বাকি দেওয়া + বাকি আদায়), migrations 0101+0108.
 //
-// ADMIN-ONLY (user rule 2026-12-24): only Super Admin and Dealer
-// House Admin (dealer_admin) may give customer due, open the Due
-// Centre, collect, clear/bounce cheques, write off, void, set
-// credit limits or record follow-ups — for EVERY branch. Branch
-// managers and every other role are denied server-side in the
-// 0101 RPCs/RLS; the client gates here only hide the UI from them.
+// User rule 2026-12-24 evening (supersedes the same-day admin-only
+// rule): Super Admin and Dealer House Admin (dealer_admin) keep
+// every branch and full control (credit-limit override, write-off,
+// void, credit limits). A branch manager may give due (cash sale
+// and down-payment due on partner-financed sales), collect it and
+// open the Due Centre for THEIR OWN BRANCH ONLY. The 0108 RPCs/RLS
+// enforce the scope server-side; the client gates here only hide
+// the UI from everyone else.
 // The generated Database type does not include the 0101 RPCs yet,
 // so the untyped handle is used (same pattern as retailer-credit).
 const db = supabase as unknown as SupabaseClient;
 
 export const CUSTOMER_CREDIT_SALE_TYPE = "customer_credit";
 
-/** The only roles that may use customer due at all. */
+/** Full-control roles: every branch, override/write-off/void/limit. */
 export const CUSTOMER_DUE_ADMIN_ROLES = ["super_admin", "dealer_admin"] as const;
 
-export function canUseCustomerDue(roles: readonly string[]): boolean {
+/** Roles that may use customer due at all (manager = own branch). */
+export const CUSTOMER_DUE_ROLES = [
+  "super_admin",
+  "dealer_admin",
+  "branch_manager",
+] as const;
+
+export function canAdminCustomerDue(roles: readonly string[]): boolean {
   return roles.some((r) =>
     (CUSTOMER_DUE_ADMIN_ROLES as readonly string[]).includes(r),
   );
+}
+
+export function canUseCustomerDue(roles: readonly string[]): boolean {
+  return roles.some((r) =>
+    (CUSTOMER_DUE_ROLES as readonly string[]).includes(r),
+  );
+}
+
+/** May this user give/collect due at `branchId`? Admins: any branch.
+ *  Branch manager: only their own branch. Mirrors the 0108 RPCs. */
+export function canUseCustomerDueAtBranch(
+  me: { roles: readonly string[]; branch_id: string | null } | null | undefined,
+  branchId: string | null | undefined,
+): boolean {
+  if (!me || !branchId) return false;
+  if (canAdminCustomerDue(me.roles)) return true;
+  return me.roles.includes("branch_manager") && me.branch_id === branchId;
+}
+
+export type DownPaymentSplit = {
+  baseDownPayment: number;
+  discount: number;
+  due: number;
+  paidNow: number;
+  partnerReceivable: number;
+  valid: boolean;
+  error: string | null;
+};
+
+/**
+ * Split a partner-financed down payment into paid now + discount +
+ * due (0108). Partner receivable stays subtotal - base down payment;
+ * the due is a customer receivable, never a discount.
+ */
+export function splitDownPayment(opts: {
+  subtotal: number;
+  baseDownPayment: number;
+  discount: number;
+  due: number;
+}): DownPaymentSplit {
+  const base = Math.max(0, opts.baseDownPayment);
+  const discount = Math.max(0, opts.discount);
+  const due = Math.max(0, opts.due);
+  const paidNow = base - discount - due;
+  const partnerReceivable = Math.max(0, opts.subtotal - base);
+  let error: string | null = null;
+  if (!(base > 0) || base >= opts.subtotal)
+    error = "Down payment must be greater than zero and less than the subtotal.";
+  else if (discount > base) error = "Discount cannot exceed the down payment.";
+  else if (due > base - discount)
+    error = "Due cannot exceed the down payment after discount.";
+  else if (paidNow < 0)
+    error = "Paid now + discount + due must equal the down payment.";
+  return {
+    baseDownPayment: base,
+    discount,
+    due,
+    paidNow: Math.max(0, paidNow),
+    partnerReceivable,
+    valid: error === null,
+    error,
+  };
 }
 
 export const CUSTOMER_DUE_METHODS = [
@@ -61,6 +132,12 @@ export type CustomerDueInvoice = {
   invoice_no: string;
   customer_id: string;
   branch_id: string;
+  /** 'customer_credit' (cash due) or 'installment' (down-payment due). */
+  sale_type: string;
+  due_kind: "cash_due" | "down_payment";
+  /** Amount the due is measured against: sale total, or the
+   *  down-payment obligation amount. */
+  due_base: number;
   total: number;
   paid: number;
   due: number;
@@ -169,6 +246,9 @@ export function shapeCustomerDueCentre(raw: unknown): CustomerDueCentre {
     })),
     invoices: (r.invoices ?? []).map((i) => ({
       ...i,
+      sale_type: i.sale_type ?? "customer_credit",
+      due_kind: i.due_kind ?? "cash_due",
+      due_base: num(i.due_base ?? i.total),
       total: num(i.total),
       paid: num(i.paid),
       due: num(i.due),

@@ -114,13 +114,41 @@ function ReceiptPage() {
         .select("amount, payer_name, finance_partners(name)")
         .eq("sale_id", saleId)
         .maybeSingle();
-      return { sale, financeCase };
+      // Down-payment due (0108): RLS shows the obligation only to
+      // admins and the own-branch manager; everyone else gets none
+      // and the receipt keeps its previous shape.
+      const { data: obligation } = await (
+        supabase as unknown as {
+          from: (t: string) => {
+            select: (c: string) => {
+              eq: (
+                c: string,
+                v: string,
+              ) => {
+                maybeSingle: () => Promise<{
+                  data: {
+                    amount: number;
+                    due_date: string;
+                    paid_now_amount: number;
+                  } | null;
+                }>;
+              };
+            };
+          };
+        }
+      )
+        .from("customer_due_obligations")
+        .select("amount, due_date, paid_now_amount")
+        .eq("sale_id", saleId)
+        .maybeSingle();
+      return { sale, financeCase, obligation };
     },
   });
   if (isLoading) return <p className="p-8 text-sm text-muted-foreground">Loading receipt…</p>;
   const sale = data?.sale;
   if (!sale) return <p>Sale not found.</p>;
   const financeCase = data?.financeCase;
+  const obligation = data?.obligation;
   const branch = branches.find((b) => b.id === sale.branch_id);
   const due = Number(sale.total) - Number(sale.paid);
   const f = FORMATS[fmt];
@@ -301,11 +329,28 @@ function ReceiptPage() {
         </span>
         <span>{taka(sale.paid)}</span>
       </div>
-      {due > 0 && (
-        <div className="flex justify-between font-semibold">
-          <span>{T(financeCase ? "Partner receivable" : "Due")}</span>
-          <span>{taka(due)}</span>
-        </div>
+      {obligation ? (
+        <>
+          <div className="flex justify-between font-semibold">
+            <span>
+              {T("Due from down payment (বাকি)")} · {obligation.due_date}
+            </span>
+            <span>{taka(obligation.amount)}</span>
+          </div>
+          {financeCase && (
+            <div className="flex justify-between font-semibold">
+              <span>{T("Partner receivable")}</span>
+              <span>{taka(financeCase.amount)}</span>
+            </div>
+          )}
+        </>
+      ) : (
+        due > 0 && (
+          <div className="flex justify-between font-semibold">
+            <span>{T(financeCase ? "Partner receivable" : "Due")}</span>
+            <span>{taka(due)}</span>
+          </div>
+        )
       )}
     </div>
   );

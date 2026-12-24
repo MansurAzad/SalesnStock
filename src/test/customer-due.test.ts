@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ageingBucket,
+  canAdminCustomerDue,
   canUseCustomerDue,
+  canUseCustomerDueAtBranch,
   customerDueWhatsapp,
   dueNeedsOverride,
   fifoAllocations,
@@ -30,17 +32,36 @@ const me = (roles: string[]) => ({
   menuGrants: [] as string[],
 });
 
-describe("customer due is Super Admin + Dealer House Admin only", () => {
-  it("allows super_admin and dealer_admin (every branch)", () => {
+describe("customer due: admins every branch, manager own branch (0108)", () => {
+  it("allows super_admin and dealer_admin (every branch, full control)", () => {
     for (const role of ["super_admin", "dealer_admin"]) {
       expect(canUseCustomerDue([role])).toBe(true);
+      expect(canAdminCustomerDue([role])).toBe(true);
       expect(canAccessMenu("customer-due", me([role]))).toBe(true);
+      expect(
+        canUseCustomerDueAtBranch({ roles: [role], branch_id: null }, "b9"),
+      ).toBe(true);
     }
   });
 
-  it("hides the menu from branch managers and every other role", () => {
+  it("allows a branch manager for the own branch only", () => {
+    expect(canUseCustomerDue(["branch_manager"])).toBe(true);
+    expect(canAdminCustomerDue(["branch_manager"])).toBe(false);
+    expect(canAccessMenu("customer-due", me(["branch_manager"]))).toBe(true);
+    const mgr = { roles: ["branch_manager"], branch_id: "b1" };
+    expect(canUseCustomerDueAtBranch(mgr, "b1")).toBe(true);
+    expect(canUseCustomerDueAtBranch(mgr, "b2")).toBe(false);
+    expect(canUseCustomerDueAtBranch(mgr, null)).toBe(false);
+    expect(
+      canUseCustomerDueAtBranch(
+        { roles: ["branch_manager"], branch_id: null },
+        "b1",
+      ),
+    ).toBe(false);
+  });
+
+  it("hides the menu from every other role", () => {
     for (const role of [
-      "branch_manager",
       "sales",
       "accountant",
       "auditor",
@@ -54,7 +75,7 @@ describe("customer due is Super Admin + Dealer House Admin only", () => {
     // Not grantable through extra_menus either.
     expect(
       canAccessMenu("customer-due", {
-        roles: ["branch_manager"],
+        roles: ["sales"],
         canWriteHq: false,
         menuGrants: ["customer-due"],
       }),
@@ -62,33 +83,12 @@ describe("customer due is Super Admin + Dealer House Admin only", () => {
     expect(menuKeyForPath("/customer-due")).toBe("customer-due");
   });
 
-  it("migration denies non-admins server-side in every RPC and RLS", () => {
-    // The single admin predicate is super_admin + dealer_admin only.
+  it("0101 migration keeps its original admin-only contract on record", () => {
     expect(mig).toContain("ARRAY['super_admin','dealer_admin']");
-    expect(mig).not.toContain("'dealer_manager','branch_manager'");
-    expect(mig).not.toContain(
-      "ARRAY[\n           'super_admin','dealer_admin','dealer_manager'",
-    );
-    for (const msg of [
-      "Only Super Admin or Dealer House Admin can give customer due",
-      "Only Super Admin or Dealer House Admin can collect customer due",
-      "Only Super Admin or Dealer House Admin can write off customer due",
-      "Only Super Admin or Dealer House Admin can void a collection",
-      "Only Super Admin or Dealer House Admin can set a credit limit",
-      "Customer Due centre is for Super Admin and Dealer House Admin only",
-      "Only Super Admin or Dealer House Admin can view customer due",
-    ]) {
-      expect(mig).toContain(msg);
-    }
-    // RLS read policies go through the admin-only branch check.
     expect(mig).toContain("customer_due_can_view_branch");
     expect(mig).toContain(
       "REVOKE ALL ON public.customer_collections",
     );
-    // Existing customer_dues: credit portion only for admin callers,
-    // so branch managers keep seeing exactly the legacy kisti dues.
-    expect(mig).toContain("public.customer_due_is_admin(auth.uid())");
-    // Accounts / Daily Cash untouched by the migration.
     expect(mig).not.toContain("daily_cash_reconciliation");
     expect(mig).not.toContain("accounts.tsx");
   });
@@ -97,14 +97,21 @@ describe("customer due is Super Admin + Dealer House Admin only", () => {
     expect(journal.entries.find((e) => e.idx === 101)?.tag).toBe(
       "0101_customer_due_360",
     );
-    expect(BACKUP_SCHEMA_VERSION).toBe(104);
-    expect(BACKUP_TABLES).toHaveLength(91);
+    expect(BACKUP_SCHEMA_VERSION).toBe(108);
+    expect(BACKUP_TABLES).toHaveLength(92);
+    for (const t of [
+      "customer_collections",
+      "customer_collection_allocations",
+      "customer_due_followups",
+      "customer_due_obligations",
+    ]) {
+      expect(BACKUP_TABLES).toContain(t);
+    }
     for (const t of [
       "customer_collections",
       "customer_collection_allocations",
       "customer_due_followups",
     ]) {
-      expect(BACKUP_TABLES).toContain(t);
       expect(mig).toContain(`'${t}'`);
     }
     expect(mig).toContain("backup allowlist is not 85 tables");
@@ -118,6 +125,9 @@ const inv = (
   invoice_no: "INV-1",
   customer_id: "c1",
   branch_id: "b1",
+  sale_type: "customer_credit",
+  due_kind: "cash_due",
+  due_base: 1000,
   total: 1000,
   paid: 0,
   due: 1000,

@@ -757,6 +757,13 @@
       "when": 1766900000000,
       "tag": "0107_balance_sheet_as_of",
       "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1767000000000,
+      "tag": "0108_manager_customer_due_down_payment",
+      "breakpoints": true
     }
   ]
 }

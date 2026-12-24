@@ -33,6 +33,7 @@ import {
 import { downloadCsv } from "@/lib/csv";
 import {
   CUSTOMER_DUE_METHODS,
+  canAdminCustomerDue,
   canUseCustomerDue,
   customerDueWhatsapp,
   fetchCustomerDueCentre,
@@ -56,10 +57,11 @@ import {
   updateCustomerDueFollowup,
 } from "@/lib/crud-integration-0105";
 
-// Customer Due centre (বাকি দেওয়া + বাকি আদায়), migration 0101.
-// ADMIN-ONLY: Super Admin + Dealer House Admin, every branch.
-// Branch managers and all other roles never see this page (menu
-// gate in erp.ts + the guard below) and are denied server-side.
+// Customer Due centre (বাকি দেওয়া + বাকি আদায়), migrations
+// 0101+0108. Admins: every branch + override/write-off/void/limit.
+// Branch manager: own branch only — collect, cheque clear/bounce,
+// follow-ups, statement; the admin-only sections are hidden and
+// the RPCs deny them server-side.
 export const Route = createFileRoute("/_authenticated/customer-due")({
   head: () => ({ meta: [{ title: "Customer Due — Dealer ERP" }] }),
   component: CustomerDuePage,
@@ -79,10 +81,17 @@ function CustomerDuePage() {
   } | null>(null);
 
   const allowed = !!me && canUseCustomerDue(me.roles);
+  const isAdmin = !!me && canAdminCustomerDue(me.roles);
+  const managerBranch =
+    !isAdmin && me?.roles.includes("branch_manager") ? me.branch_id : null;
+  const effectiveBranch = isAdmin ? branch : (managerBranch ?? "all");
   const { data, isLoading, error } = useQuery({
-    queryKey: ["customer-due-centre", branch],
-    enabled: allowed,
-    queryFn: () => fetchCustomerDueCentre(branch === "all" ? null : branch),
+    queryKey: ["customer-due-centre", effectiveBranch],
+    enabled: allowed && (isAdmin || !!managerBranch),
+    queryFn: () =>
+      fetchCustomerDueCentre(
+        effectiveBranch === "all" ? null : effectiveBranch,
+      ),
   });
 
   const customers = useMemo(() => {
@@ -120,7 +129,9 @@ function CustomerDuePage() {
       <Card className="mx-auto mt-16 max-w-md p-8 text-center">
         <h2 className="text-xl font-semibold">{t("Customer Due")}</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          {t("Customer due is for Super Admin and Dealer House Admin only.")}
+          {t(
+            "Customer due is for Super Admin, Dealer House Admin and branch managers (own branch) only.",
+          )}
         </p>
       </Card>
     );
@@ -131,7 +142,13 @@ function CustomerDuePage() {
     <div>
       <div className="print:hidden">
         <PageHeader title={t("Customer Due")}>
-          <BranchPicker value={branch} onChange={setBranch} allowAll />
+          {isAdmin ? (
+            <BranchPicker value={branch} onChange={setBranch} allowAll />
+          ) : (
+            <span className="text-sm text-muted-foreground">
+              {t("Your branch only")}
+            </span>
+          )}
         </PageHeader>
 
         <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -305,6 +322,7 @@ function CustomerDuePage() {
             collections={selectedCollections}
             followups={selectedFollowups}
             isSuperAdmin={isSuperAdminRole(me?.roles)}
+            isAdmin={isAdmin}
             onDone={refresh}
             onReceipt={(result) => setReceipt({ result, customer: selected })}
           />
@@ -548,6 +566,7 @@ function CustomerPanel({
   collections,
   followups,
   isSuperAdmin,
+  isAdmin,
   onDone,
   onReceipt,
 }: {
@@ -556,6 +575,8 @@ function CustomerPanel({
   collections: import("@/lib/customer-due").CustomerDueCollection[];
   followups: import("@/lib/customer-due").CustomerDueFollowup[];
   isSuperAdmin: boolean;
+  /** Admin-only actions: write-off, credit limit, void. */
+  isAdmin: boolean;
   onDone: () => void;
   onReceipt: (r: CollectionResult) => void;
 }) {
@@ -750,8 +771,9 @@ function CustomerPanel({
           <TableHeader>
             <TableRow>
               <TableHead>{t("Invoice")}</TableHead>
+              <TableHead>{t("Type")}</TableHead>
               <TableHead>{t("Due date")}</TableHead>
-              <TableHead className="text-right">{t("Total")}</TableHead>
+              <TableHead className="text-right">{t("Due base")}</TableHead>
               <TableHead className="text-right">{t("Paid")}</TableHead>
               <TableHead className="text-right">{t("Write-off")}</TableHead>
               <TableHead className="text-right">{t("Due")}</TableHead>
@@ -762,6 +784,13 @@ function CustomerPanel({
               <TableRow key={i.sale_id}>
                 <TableCell>{i.invoice_no}</TableCell>
                 <TableCell>
+                  <Badge variant="outline">
+                    {i.due_kind === "down_payment"
+                      ? t("Down payment due")
+                      : t("Cash due")}
+                  </Badge>
+                </TableCell>
+                <TableCell>
                   {i.due_date ?? "—"}
                   {i.overdue_days > 0 && (
                     <Badge variant="destructive" className="ml-2">
@@ -770,10 +799,10 @@ function CustomerPanel({
                   )}
                 </TableCell>
                 <TableCell className="text-right tabular">
-                  {taka(i.total)}
+                  {taka(i.due_base)}
                 </TableCell>
                 <TableCell className="text-right tabular">
-                  {taka(i.paid)}
+                  {taka(Math.max(0, i.due_base - i.due - i.written_off))}
                 </TableCell>
                 <TableCell className="text-right tabular">
                   {taka(i.written_off)}
@@ -875,6 +904,7 @@ function CustomerPanel({
           </Button>
         </div>
 
+        {isAdmin && (
         <div className="space-y-4">
           <div className="space-y-2">
             <div className="font-semibold">
@@ -931,6 +961,7 @@ function CustomerPanel({
             </div>
           </div>
         </div>
+        )}
       </div>
 
       <div className="space-y-2">
@@ -1067,7 +1098,7 @@ function CustomerPanel({
                 {c.reason && (
                   <span className="text-muted-foreground">{c.reason}</span>
                 )}
-                {c.status === "active" && (
+                {isAdmin && c.status === "active" && (
                   <Button
                     size="sm"
                     variant="ghost"
