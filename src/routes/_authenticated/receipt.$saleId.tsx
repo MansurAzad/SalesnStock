@@ -320,8 +320,7 @@ function ReceiptPage() {
           {T(
             sale.sale_type === "cash"
               ? "Paid"
-              : sale.sale_type === "customer_credit" ||
-                  sale.sale_type === "retailer_credit"
+              : sale.sale_type === "customer_credit" || sale.sale_type === "retailer_credit"
                 ? "Paid now"
                 : "Down payment",
           )}{" "}

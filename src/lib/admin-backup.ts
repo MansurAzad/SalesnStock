@@ -140,20 +140,37 @@ export type BackupTable = (typeof BACKUP_TABLES)[number];
  *  schemaVersion predates a table legitimately does not list it;
  *  restore treats the missing table as empty (H2). */
 export const BACKUP_TABLE_SINCE: Record<string, number> = {
-  retailers: 92, sr_profiles: 92, sr_brands: 92,
+  retailers: 92,
+  sr_profiles: 92,
+  sr_brands: 92,
   retailer_sr_assignments: 92,
-  retailer_collections: 93, retailer_collection_allocations: 93,
-  retailer_ledger: 93, sr_commission_accruals: 93,
-  supplier_account_entries: 94, supplier_entry_allocations: 94,
-  accessory_stock: 95, accessory_movements: 95, stock_counts: 95,
-  stock_count_lines: 95, sr_collection_targets: 95,
+  retailer_collections: 93,
+  retailer_collection_allocations: 93,
+  retailer_ledger: 93,
+  sr_commission_accruals: 93,
+  supplier_account_entries: 94,
+  supplier_entry_allocations: 94,
+  accessory_stock: 95,
+  accessory_movements: 95,
+  stock_counts: 95,
+  stock_count_lines: 95,
+  sr_collection_targets: 95,
   sr_commission_payouts: 95,
-  chart_of_accounts: 97, capital_entries: 97, fixed_assets: 97,
-  loans: 97, loan_payments: 97, bank_accounts: 97,
-  bank_reconciliations: 97, journal_entries: 97, journal_lines: 97,
-  customer_collections: 101, customer_collection_allocations: 101,
+  chart_of_accounts: 97,
+  capital_entries: 97,
+  fixed_assets: 97,
+  loans: 97,
+  loan_payments: 97,
+  bank_accounts: 97,
+  bank_reconciliations: 97,
+  journal_entries: 97,
+  journal_lines: 97,
+  customer_collections: 101,
+  customer_collection_allocations: 101,
   customer_due_followups: 101,
-  policy_master: 102, policy_claims: 102, policy_accruals: 102,
+  policy_master: 102,
+  policy_claims: 102,
+  policy_accruals: 102,
   policy_settlements: 102,
   brand_bank_accounts: 103,
   policy_income_recognitions: 104,
@@ -162,9 +179,7 @@ export const BACKUP_TABLE_SINCE: Record<string, number> = {
 /** Tables a backup of this schemaVersion must list. */
 export function requiredBackupTables(schemaVersion: number): string[] {
   return BACKUP_TABLES.filter(
-    (t) =>
-      !(t in LEGACY_LIVE_ONLY_TABLES) &&
-      (BACKUP_TABLE_SINCE[t] ?? 89) <= schemaVersion,
+    (t) => !(t in LEGACY_LIVE_ONLY_TABLES) && (BACKUP_TABLE_SINCE[t] ?? 89) <= schemaVersion,
   );
 }
 
@@ -339,8 +354,7 @@ export function validateManifest(raw: unknown): {
     problems.push("tables must be an array");
   } else {
     const names = tables.map((t) => t["name"]);
-    const schemaVersion =
-      typeof m["schemaVersion"] === "number" ? m["schemaVersion"] : 89;
+    const schemaVersion = typeof m["schemaVersion"] === "number" ? m["schemaVersion"] : 89;
     for (const expected of requiredBackupTables(schemaVersion)) {
       if (!names.includes(expected)) problems.push(`manifest is missing table ${expected}`);
     }

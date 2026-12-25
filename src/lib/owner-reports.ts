@@ -634,12 +634,17 @@ export async function fetchOwnerReports(
       Promise.all(branchIds.map((id) => supabase.rpc("customer_dues", { _branch: id }))),
       Promise.all(
         branchIds.map((id) =>
-          (supabase as unknown as {
-            rpc: (n: string, a: Record<string, unknown>) => Promise<{
-              data: { sale_id: string; written_off: number | string }[] | null;
-              error: Error | null;
-            }>;
-          }).rpc("customer_credit_writeoffs", { _branch: id }),
+          (
+            supabase as unknown as {
+              rpc: (
+                n: string,
+                a: Record<string, unknown>,
+              ) => Promise<{
+                data: { sale_id: string; written_off: number | string }[] | null;
+                error: Error | null;
+              }>;
+            }
+          ).rpc("customer_credit_writeoffs", { _branch: id }),
         ),
       ),
     ]);
@@ -652,8 +657,7 @@ export async function fetchOwnerReports(
 
   const writeoffsBySale = new Map<string, number>();
   for (const r of writeoffResults) {
-    for (const row of r.data ?? [])
-      writeoffsBySale.set(row.sale_id, Number(row.written_off ?? 0));
+    for (const row of r.data ?? []) writeoffsBySale.set(row.sale_id, Number(row.written_off ?? 0));
   }
   const sales = shapeSalesRegister(
     saleRows as unknown as RawSaleRow[],

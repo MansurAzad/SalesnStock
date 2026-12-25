@@ -911,18 +911,16 @@ export async function runAutoBackup(
     console.error("[admin-backup] auto-backup prune failed", (e as Error).message);
   }
 
-  let telegram: "sent" | "disabled" | "failed" = settings.telegramEnabled
-    ? "failed"
-    : "disabled";
+  let telegram: "sent" | "disabled" | "failed" = settings.telegramEnabled ? "failed" : "disabled";
   let telegramParts = 0;
   if (settings.telegramEnabled && !telegramError) {
     try {
       const sent = await sendBackupToTelegram(zip, {
-      token: process.env["TELEGRAM_BOT_TOKEN"]!,
-      chatId: settings.telegramChatId!,
-      fileName,
-      date,
-      zipSha256: sha256,
+        token: process.env["TELEGRAM_BOT_TOKEN"]!,
+        chatId: settings.telegramChatId!,
+        fileName,
+        date,
+        zipSha256: sha256,
         ...(opts?.fetchFn ? { fetchFn: opts.fetchFn } : {}),
       });
       telegram = "sent";

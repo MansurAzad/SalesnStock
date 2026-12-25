@@ -237,9 +237,7 @@ export function AdminBackupCard() {
         if (plan.length === 1) {
           uploadFiles.push(file);
         } else {
-          toast.info(
-            t("Large backup file — splitting into parts for upload"),
-          );
+          toast.info(t("Large backup file — splitting into parts for upload"));
           for (const part of plan) {
             uploadFiles.push(
               new File([file.slice(part.start, part.end)], part.name, {

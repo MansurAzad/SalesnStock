@@ -378,8 +378,7 @@ async function fetchBranchMonthlyReport(
   const startIso = dhakaDayStartIso(from);
   const endIso = dhakaDayEndIso(to);
   const [sales, purchases, expenses, transactions, opening, cases, stock, dues, managerDues] =
-    await Promise.all(
-    [
+    await Promise.all([
       fetchAllPages(
         admin
           .from("sales")
@@ -439,8 +438,7 @@ async function fetchBranchMonthlyReport(
       admin.rpc("nightly_stock_on_hand", { _branch: branch.id }),
       admin.rpc("nightly_customer_dues_v2" as never, { _branch: branch.id } as never),
       admin.rpc("nightly_customer_dues", { _branch: branch.id }),
-    ],
-    );
+    ]);
   if (opening.error) throw new Error(`opening cash: ${opening.error.message}`);
   if (stock.error) throw new Error(`stock: ${stock.error.message}`);
   if (dues.error) throw new Error(`dues: ${dues.error.message}`);
@@ -524,7 +522,9 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
         date: to,
         branchId: branch.id,
         kind: "monthly_pdf",
-        bytes: await (await loadRender()).renderBranchMonthlyPdf(
+        bytes: await (
+          await loadRender()
+        ).renderBranchMonthlyPdf(
           report.managerCustomerDues
             ? {
                 ...report,

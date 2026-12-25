@@ -17,10 +17,7 @@ import {
 import { shapeCustomerDues, shapeSalesRegister } from "@/lib/owner-reports";
 import { isMoneyQueryKey } from "@/lib/query-invalidation";
 
-const mig = readFileSync(
-  "drizzle/migrations/0104_audit_fixes_2026_12_24.sql",
-  "utf8",
-);
+const mig = readFileSync("drizzle/migrations/0104_audit_fixes_2026_12_24.sql", "utf8");
 
 describe("backup schema-version restore (H2/H3/M3)", () => {
   it("brand_bank_accounts restores before policy_claims", () => {
@@ -61,9 +58,9 @@ describe("backup schema-version restore (H2/H3/M3)", () => {
     };
     expect(validateManifest(manifest).problems).toEqual([]);
     // Same manifest claiming schema 104 must fail (missing tables).
-    expect(
-      validateManifest({ ...manifest, schemaVersion: 104 }).problems.length,
-    ).toBeGreaterThan(0);
+    expect(validateManifest({ ...manifest, schemaVersion: 104 }).problems.length).toBeGreaterThan(
+      0,
+    );
   });
 
   it("restore upload split covers every byte exactly once", () => {
@@ -117,24 +114,21 @@ function policy(over: Partial<PolicyMaster>): PolicyMaster {
 
 describe("policy preview stacking tie-break (M5)", () => {
   it("equal non-stacking amounts: lower policy_id wins, like SQL", () => {
-    const lines = computeAccrualPreview(
-      [policy({ id: "zzz" }), policy({ id: "aaa" })],
-      {
-        branch_id: "b1",
-        date: "2026-12-24",
-        sale_type: "cash",
-        items: [
-          {
-            sale_item_id: "i1",
-            imei: "1",
-            brand: "TECNO",
-            model: null,
-            product_id: null,
-            price: 10000,
-          },
-        ],
-      } as never,
-    );
+    const lines = computeAccrualPreview([policy({ id: "zzz" }), policy({ id: "aaa" })], {
+      branch_id: "b1",
+      date: "2026-12-24",
+      sale_type: "cash",
+      items: [
+        {
+          sale_item_id: "i1",
+          imei: "1",
+          brand: "TECNO",
+          model: null,
+          product_id: null,
+          price: 10000,
+        },
+      ],
+    } as never);
     expect(lines).toHaveLength(1);
     expect(lines[0]!.policy_id).toBe("aaa");
   });

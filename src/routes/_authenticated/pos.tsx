@@ -304,8 +304,7 @@ function POS() {
   const financed =
     partnerAmounts?.partnerReceivable ??
     (saleType === "installment" ? Math.max(0, subtotal - baseDownPayment) : 0);
-  const duePaidNow =
-    saleType === "due" ? Math.min(Math.max(num(paidNow), 0), total) : 0;
+  const duePaidNow = saleType === "due" ? Math.min(Math.max(num(paidNow), 0), total) : 0;
   const dueAmount = saleType === "due" ? Math.max(0, total - duePaidNow) : 0;
   const downSplit = splitDownPayment({
     subtotal,
@@ -444,12 +443,14 @@ function POS() {
       };
       const { data: saleId, error } =
         saleType === "due"
-          ? await (supabase as unknown as {
-              rpc: (
-                name: string,
-                args: Record<string, unknown>,
-              ) => Promise<{ data: string | null; error: Error | null }>;
-            }).rpc("create_customer_credit_sale", {
+          ? await (
+              supabase as unknown as {
+                rpc: (
+                  name: string,
+                  args: Record<string, unknown>,
+                ) => Promise<{ data: string | null; error: Error | null }>;
+              }
+            ).rpc("create_customer_credit_sale", {
               _branch: branch,
               _customer: customerId as string,
               _items: cart.map((c) => ({ item_id: c.item_id, price: c.price })),
@@ -461,41 +462,43 @@ function POS() {
               _override_reason: overrideReason.trim() || null,
             })
           : saleType === "installment" && downDueAmount > 0
-          ? await (supabase as unknown as {
-              rpc: (
-                name: string,
-                args: Record<string, unknown>,
-              ) => Promise<{ data: string | null; error: Error | null }>;
-            }).rpc("create_partner_financed_sale_with_due", {
-              _branch: branch,
-              _customer: customerId as string,
-              _items: cart.map((c) => ({ item_id: c.item_id, price: c.price })),
-              _down_payment: baseDownPayment,
-              _down_payment_discount: discountAmount,
-              _paid_now: downSplit.paidNow,
-              _due_amount: downDueAmount,
-              _due_date: dueDate,
-              _method: method,
-              _partner: financePartner,
-              _payer_name: payerName.trim() || null,
-              _ref: null,
-              _discount_reason: reason.trim() || null,
-              _override_reason: overrideReason.trim() || null,
-            })
-          : saleType === "installment"
-          ? await supabase.rpc("create_partner_financed_sale", {
-              _branch: branch,
-              _customer: customerId as string,
-              _items: cart.map((c) => ({ item_id: c.item_id, price: c.price })),
-              _down_payment: baseDownPayment,
-              _down_payment_discount: discountAmount,
-              _method: method,
-              _partner: financePartner,
-              _payer_name: payerName.trim() || null,
-              _ref: null,
-              _discount_reason: reason.trim(),
-            })
-          : await supabase.rpc("create_sale", saleArgs);
+            ? await (
+                supabase as unknown as {
+                  rpc: (
+                    name: string,
+                    args: Record<string, unknown>,
+                  ) => Promise<{ data: string | null; error: Error | null }>;
+                }
+              ).rpc("create_partner_financed_sale_with_due", {
+                _branch: branch,
+                _customer: customerId as string,
+                _items: cart.map((c) => ({ item_id: c.item_id, price: c.price })),
+                _down_payment: baseDownPayment,
+                _down_payment_discount: discountAmount,
+                _paid_now: downSplit.paidNow,
+                _due_amount: downDueAmount,
+                _due_date: dueDate,
+                _method: method,
+                _partner: financePartner,
+                _payer_name: payerName.trim() || null,
+                _ref: null,
+                _discount_reason: reason.trim() || null,
+                _override_reason: overrideReason.trim() || null,
+              })
+            : saleType === "installment"
+              ? await supabase.rpc("create_partner_financed_sale", {
+                  _branch: branch,
+                  _customer: customerId as string,
+                  _items: cart.map((c) => ({ item_id: c.item_id, price: c.price })),
+                  _down_payment: baseDownPayment,
+                  _down_payment_discount: discountAmount,
+                  _method: method,
+                  _partner: financePartner,
+                  _payer_name: payerName.trim() || null,
+                  _ref: null,
+                  _discount_reason: reason.trim(),
+                })
+              : await supabase.rpc("create_sale", saleArgs);
       if (error) throw error;
       toast.success("Sale completed");
       // Policy accruals (0102): additive and best-effort — a failure
@@ -644,18 +647,13 @@ function POS() {
                 aria-pressed={saleType === s}
                 className={`rounded py-1.5 text-sm font-medium ${saleType === s ? "bg-card shadow-sm" : "text-muted-foreground"}`}
               >
-                {s === "cash"
-                  ? t("Cash")
-                  : s === "due"
-                    ? t("Due (বাকি)")
-                    : "Partner finance"}
+                {s === "cash" ? t("Cash") : s === "due" ? t("Due (বাকি)") : "Partner finance"}
               </button>
             ))}
           </div>
           <div className="space-y-2">
             <Label className="text-xs">
-              {t("Customer")}{" "}
-              {saleType === "cash" ? "(optional)" : "(required)"}
+              {t("Customer")} {saleType === "cash" ? "(optional)" : "(required)"}
             </Label>
             <Input
               placeholder={t("Phone") + " 01XXXXXXXXX"}
@@ -742,8 +740,7 @@ function POS() {
               {dueSummary && dueSummary.due > 0 && (
                 <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm">
                   {t("Existing due")} {taka(dueSummary.due)}
-                  {dueSummary.overdue > 0 &&
-                    ` · ${t("Overdue")} ${taka(dueSummary.overdue)}`}
+                  {dueSummary.overdue > 0 && ` · ${t("Overdue")} ${taka(dueSummary.overdue)}`}
                   {dueSummary.credit_limit !== null &&
                     ` · ${t("Credit limit")} ${taka(dueSummary.credit_limit)}`}
                 </div>
@@ -783,9 +780,7 @@ function POS() {
               {dueOverrideNeeded && isDueAdmin && (
                 <div>
                   <Label className="text-xs" htmlFor="pos-override">
-                    {t(
-                      "Credit limit exceeded or old due overdue — override reason (required)",
-                    )}
+                    {t("Credit limit exceeded or old due overdue — override reason (required)")}
                   </Label>
                   <Input
                     id="pos-override"
@@ -838,8 +833,7 @@ function POS() {
                   {dueSummary && dueSummary.due > 0 && (
                     <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm">
                       {t("Existing due")} {taka(dueSummary.due)}
-                      {dueSummary.overdue > 0 &&
-                        ` · ${t("Overdue")} ${taka(dueSummary.overdue)}`}
+                      {dueSummary.overdue > 0 && ` · ${t("Overdue")} ${taka(dueSummary.overdue)}`}
                       {dueSummary.credit_limit !== null &&
                         ` · ${t("Credit limit")} ${taka(dueSummary.credit_limit)}`}
                     </div>
@@ -875,9 +869,7 @@ function POS() {
                   {downDueAmount > 0 && dueOverrideNeeded && isDueAdmin && (
                     <div>
                       <Label className="text-xs" htmlFor="pos-down-override">
-                        {t(
-                          "Credit limit exceeded or old due overdue — override reason (required)",
-                        )}
+                        {t("Credit limit exceeded or old due overdue — override reason (required)")}
                       </Label>
                       <Input
                         id="pos-down-override"
@@ -928,9 +920,7 @@ function POS() {
                       <SelectContent>
                         {CASHBACK_METHODS.map((m) => (
                           <SelectItem key={m} value={m}>
-                            {m === "price_reduction"
-                              ? "Price reduction"
-                              : methodLabel(m)}
+                            {m === "price_reduction" ? "Price reduction" : methodLabel(m)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -988,8 +978,7 @@ function POS() {
                     ? !canGiveDue ||
                       !downSplit.valid ||
                       !dueDate ||
-                      (dueOverrideNeeded &&
-                        (!isDueAdmin || !overrideReason.trim()))
+                      (dueOverrideNeeded && (!isDueAdmin || !overrideReason.trim()))
                     : downPayment <= 0) ||
                   !financePartner ||
                   (!matchedExisting && !custName.trim()))) ||
@@ -998,8 +987,7 @@ function POS() {
                   !/^01\d{9}$/.test(phone) ||
                   dueAmount <= 0 ||
                   !dueDate ||
-                  (dueOverrideNeeded &&
-                    (!isDueAdmin || !overrideReason.trim())) ||
+                  (dueOverrideNeeded && (!isDueAdmin || !overrideReason.trim())) ||
                   (!matchedExisting && !custName.trim())))
             }
             onClick={checkout}

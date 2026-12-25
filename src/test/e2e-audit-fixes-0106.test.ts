@@ -1,15 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  aggregatePolicyBadges,
-  badgeRecordToMap,
-} from "@/lib/crud-integration-0105";
+import { aggregatePolicyBadges, badgeRecordToMap } from "@/lib/crud-integration-0105";
 import { buildReports, EMPTY_SUBLEDGER, type AccountingData } from "@/lib/full-accounting";
-import {
-  aggregateCustomerDues,
-  profitExpensesFromTransactions,
-} from "@/lib/boss-daily";
+import { aggregateCustomerDues, profitExpensesFromTransactions } from "@/lib/boss-daily";
 import { escSearchPattern } from "@/lib/global-search";
 import { isHqUser } from "@/lib/erp";
 import { previewCashSaleEdit, previewCashSaleItemSwap } from "@/lib/full-crud-phase3";
@@ -45,7 +39,9 @@ describe("0106 #1 persisted-cache Map crash", () => {
 
 describe("0106 migration contract", () => {
   it("is journalled idx 106", () => {
-    expect(journal.entries.some((e) => e.idx === 106 && e.tag === "0106_e2e_audit_fixes")).toBe(true);
+    expect(journal.entries.some((e) => e.idx === 106 && e.tag === "0106_e2e_audit_fixes")).toBe(
+      true,
+    );
   });
   it.each([
     // #2 accounting exclusions + accessory

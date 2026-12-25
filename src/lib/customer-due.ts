@@ -22,22 +22,14 @@ export const CUSTOMER_CREDIT_SALE_TYPE = "customer_credit";
 export const CUSTOMER_DUE_ADMIN_ROLES = ["super_admin", "dealer_admin"] as const;
 
 /** Roles that may use customer due at all (manager = own branch). */
-export const CUSTOMER_DUE_ROLES = [
-  "super_admin",
-  "dealer_admin",
-  "branch_manager",
-] as const;
+export const CUSTOMER_DUE_ROLES = ["super_admin", "dealer_admin", "branch_manager"] as const;
 
 export function canAdminCustomerDue(roles: readonly string[]): boolean {
-  return roles.some((r) =>
-    (CUSTOMER_DUE_ADMIN_ROLES as readonly string[]).includes(r),
-  );
+  return roles.some((r) => (CUSTOMER_DUE_ADMIN_ROLES as readonly string[]).includes(r));
 }
 
 export function canUseCustomerDue(roles: readonly string[]): boolean {
-  return roles.some((r) =>
-    (CUSTOMER_DUE_ROLES as readonly string[]).includes(r),
-  );
+  return roles.some((r) => (CUSTOMER_DUE_ROLES as readonly string[]).includes(r));
 }
 
 /** May this user give/collect due at `branchId`? Admins: any branch.
@@ -81,10 +73,8 @@ export function splitDownPayment(opts: {
   if (!(base > 0) || base >= opts.subtotal)
     error = "Down payment must be greater than zero and less than the subtotal.";
   else if (discount > base) error = "Discount cannot exceed the down payment.";
-  else if (due > base - discount)
-    error = "Due cannot exceed the down payment after discount.";
-  else if (paidNow < 0)
-    error = "Paid now + discount + due must equal the down payment.";
+  else if (due > base - discount) error = "Due cannot exceed the down payment after discount.";
+  else if (paidNow < 0) error = "Paid now + discount + due must equal the down payment.";
   return {
     baseDownPayment: base,
     discount,
@@ -262,28 +252,17 @@ export function shapeCustomerDueCentre(raw: unknown): CustomerDueCentre {
     })),
     followups: (r.followups ?? []).map((f) => ({
       ...f,
-      promised_amount:
-        f.promised_amount === null ? null : num(f.promised_amount),
+      promised_amount: f.promised_amount === null ? null : num(f.promised_amount),
     })),
   };
 }
 
-export type AgeingBucket =
-  | "not_yet_due"
-  | "age_1_30"
-  | "age_31_60"
-  | "age_61_90"
-  | "age_over_90";
+export type AgeingBucket = "not_yet_due" | "age_1_30" | "age_31_60" | "age_61_90" | "age_over_90";
 
 /** Ageing bucket for an invoice, by whole days past its due date. */
-export function ageingBucket(
-  dueDate: string | null,
-  today: string,
-): AgeingBucket {
+export function ageingBucket(dueDate: string | null, today: string): AgeingBucket {
   if (!dueDate || dueDate >= today) return "not_yet_due";
-  const days = Math.floor(
-    (Date.parse(today) - Date.parse(dueDate)) / 86_400_000,
-  );
+  const days = Math.floor((Date.parse(today) - Date.parse(dueDate)) / 86_400_000);
   if (days <= 30) return "age_1_30";
   if (days <= 60) return "age_31_60";
   if (days <= 90) return "age_61_90";
@@ -330,8 +309,7 @@ export function dueNeedsOverride(opts: {
   creditLimit: number | null;
 }): boolean {
   return (
-    (opts.creditLimit !== null &&
-      opts.existingDue + opts.newDue > opts.creditLimit) ||
+    (opts.creditLimit !== null && opts.existingDue + opts.newDue > opts.creditLimit) ||
     opts.overdueDue > 0
   );
 }
@@ -348,9 +326,7 @@ export function customerDueWhatsapp(
       (customer.overdue > 0
         ? `, যার মধ্যে ৳${customer.overdue.toLocaleString("en-IN")} মেয়াদোত্তীর্ণ।`
         : "।"),
-    customer.oldest_due_date
-      ? `সবচেয়ে পুরোনো বাকির তারিখ: ${customer.oldest_due_date}।`
-      : "",
+    customer.oldest_due_date ? `সবচেয়ে পুরোনো বাকির তারিখ: ${customer.oldest_due_date}।` : "",
     "অনুগ্রহ করে বাকি পরিশোধ করুন। ধন্যবাদ।",
   ].filter(Boolean);
   return whatsappLink(customer.phone, lines.join("\n"));
@@ -364,16 +340,12 @@ async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
 
 const orNull = (v: string | null | undefined) => v?.trim() || null;
 
-export async function fetchCustomerDueCentre(
-  branch: string | null,
-): Promise<CustomerDueCentre> {
+export async function fetchCustomerDueCentre(branch: string | null): Promise<CustomerDueCentre> {
   const raw = await rpc<unknown>("customer_due_centre", { _branch: branch });
   return shapeCustomerDueCentre(raw);
 }
 
-export async function fetchCustomerDueSummary(
-  customerId: string,
-): Promise<CustomerDueSummary> {
+export async function fetchCustomerDueSummary(customerId: string): Promise<CustomerDueSummary> {
   const raw = await rpc<Record<string, unknown>>("customer_due_summary", {
     _customer: customerId,
   });
@@ -383,8 +355,7 @@ export async function fetchCustomerDueSummary(
     due: num(raw["due"]),
     overdue: num(raw["overdue"]),
     pending_cheque: num(raw["pending_cheque"]),
-    credit_limit:
-      raw["credit_limit"] === null ? null : num(raw["credit_limit"]),
+    credit_limit: raw["credit_limit"] === null ? null : num(raw["credit_limit"]),
   };
 }
 
@@ -444,20 +415,14 @@ export function setCustomerChequeStatus(
   });
 }
 
-export function voidCustomerCollection(
-  collectionId: string,
-  reason: string,
-): Promise<void> {
+export function voidCustomerCollection(collectionId: string, reason: string): Promise<void> {
   return rpc<void>("void_customer_collection", {
     _collection: collectionId,
     _reason: reason,
   });
 }
 
-export function setCustomerCreditLimit(
-  customerId: string,
-  limit: number | null,
-): Promise<void> {
+export function setCustomerCreditLimit(customerId: string, limit: number | null): Promise<void> {
   return rpc<void>("set_customer_credit_limit", {
     _customer: customerId,
     _limit: limit,

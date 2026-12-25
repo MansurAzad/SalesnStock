@@ -82,16 +82,12 @@ function CustomerDuePage() {
 
   const allowed = !!me && canUseCustomerDue(me.roles);
   const isAdmin = !!me && canAdminCustomerDue(me.roles);
-  const managerBranch =
-    !isAdmin && me?.roles.includes("branch_manager") ? me.branch_id : null;
+  const managerBranch = !isAdmin && me?.roles.includes("branch_manager") ? me.branch_id : null;
   const effectiveBranch = isAdmin ? branch : (managerBranch ?? "all");
   const { data, isLoading, error } = useQuery({
     queryKey: ["customer-due-centre", effectiveBranch],
     enabled: allowed && (isAdmin || !!managerBranch),
-    queryFn: () =>
-      fetchCustomerDueCentre(
-        effectiveBranch === "all" ? null : effectiveBranch,
-      ),
+    queryFn: () => fetchCustomerDueCentre(effectiveBranch === "all" ? null : effectiveBranch),
   });
 
   const customers = useMemo(() => {
@@ -106,17 +102,10 @@ function CustomerDuePage() {
     );
   }, [data, q, onlyOverdue]);
 
-  const selected =
-    data?.customers.find((c) => c.customer_id === selectedId) ?? null;
-  const selectedInvoices = (data?.invoices ?? []).filter(
-    (i) => i.customer_id === selectedId,
-  );
-  const selectedCollections = (data?.collections ?? []).filter(
-    (c) => c.customer_id === selectedId,
-  );
-  const selectedFollowups = (data?.followups ?? []).filter(
-    (f) => f.customer_id === selectedId,
-  );
+  const selected = data?.customers.find((c) => c.customer_id === selectedId) ?? null;
+  const selectedInvoices = (data?.invoices ?? []).filter((i) => i.customer_id === selectedId);
+  const selectedCollections = (data?.collections ?? []).filter((c) => c.customer_id === selectedId);
+  const selectedFollowups = (data?.followups ?? []).filter((f) => f.customer_id === selectedId);
 
   function refresh() {
     void invalidateMoneyQueries(qc);
@@ -145,9 +134,7 @@ function CustomerDuePage() {
           {isAdmin ? (
             <BranchPicker value={branch} onChange={setBranch} allowAll />
           ) : (
-            <span className="text-sm text-muted-foreground">
-              {t("Your branch only")}
-            </span>
+            <span className="text-sm text-muted-foreground">{t("Your branch only")}</span>
           )}
         </PageHeader>
 
@@ -158,18 +145,9 @@ function CustomerDuePage() {
             value={taka(s?.overdue ?? 0)}
             danger={(s?.overdue ?? 0) > 0}
           />
-          <SummaryCard
-            label={t("Pending cheque")}
-            value={taka(s?.pending_cheque ?? 0)}
-          />
-          <SummaryCard
-            label={t("Collected today")}
-            value={taka(s?.collected_today ?? 0)}
-          />
-          <SummaryCard
-            label={t("Customers with due")}
-            value={String(s?.customers ?? 0)}
-          />
+          <SummaryCard label={t("Pending cheque")} value={taka(s?.pending_cheque ?? 0)} />
+          <SummaryCard label={t("Collected today")} value={taka(s?.collected_today ?? 0)} />
+          <SummaryCard label={t("Customers with due")} value={String(s?.customers ?? 0)} />
         </div>
 
         <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -225,13 +203,9 @@ function CustomerDuePage() {
         </div>
 
         {error ? (
-          <Card className="p-6 text-sm text-destructive">
-            {(error as Error).message}
-          </Card>
+          <Card className="p-6 text-sm text-destructive">{(error as Error).message}</Card>
         ) : isLoading ? (
-          <Card className="p-6 text-sm text-muted-foreground">
-            {t("Loading…")}
-          </Card>
+          <Card className="p-6 text-sm text-muted-foreground">{t("Loading…")}</Card>
         ) : customers.length === 0 ? (
           <Card className="p-6 text-sm text-muted-foreground">
             {t("No customer due. Give due from POS (Due / বাকি sale type).")}
@@ -249,9 +223,7 @@ function CustomerDuePage() {
                   <TableHead className="text-right">31–60</TableHead>
                   <TableHead className="text-right">61–90</TableHead>
                   <TableHead className="text-right">90+</TableHead>
-                  <TableHead className="text-right">
-                    {t("Credit limit")}
-                  </TableHead>
+                  <TableHead className="text-right">{t("Credit limit")}</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -259,17 +231,13 @@ function CustomerDuePage() {
                 {customers.map((c) => (
                   <TableRow
                     key={c.customer_id}
-                    className={
-                      c.customer_id === selectedId ? "bg-muted/60" : undefined
-                    }
+                    className={c.customer_id === selectedId ? "bg-muted/60" : undefined}
                   >
                     <TableCell>
                       <div className="font-medium">{c.name}</div>
                       <div className="text-xs text-muted-foreground">
                         {c.phone} · {c.invoice_count} {t("invoices")}
-                        {c.oldest_due_date
-                          ? ` · ${t("oldest")} ${c.oldest_due_date}`
-                          : ""}
+                        {c.oldest_due_date ? ` · ${t("oldest")} ${c.oldest_due_date}` : ""}
                       </div>
                     </TableCell>
                     <TableCell>{c.branch_name}</TableCell>
@@ -277,31 +245,21 @@ function CustomerDuePage() {
                       {taka(c.due)}
                     </TableCell>
                     <TableCell className="text-right tabular">
-                      {c.overdue > 0 ? (
-                        <Badge variant="destructive">{taka(c.overdue)}</Badge>
-                      ) : (
-                        "—"
-                      )}
+                      {c.overdue > 0 ? <Badge variant="destructive">{taka(c.overdue)}</Badge> : "—"}
                     </TableCell>
                     <AgeCell v={c.age_1_30} />
                     <AgeCell v={c.age_31_60} />
                     <AgeCell v={c.age_61_90} />
                     <AgeCell v={c.age_over_90} />
                     <TableCell className="text-right tabular">
-                      {c.credit_limit === null
-                        ? t("No limit")
-                        : taka(c.credit_limit)}
+                      {c.credit_limit === null ? t("No limit") : taka(c.credit_limit)}
                     </TableCell>
                     <TableCell className="text-right">
                       <Button
                         size="sm"
-                        variant={
-                          c.customer_id === selectedId ? "default" : "outline"
-                        }
+                        variant={c.customer_id === selectedId ? "default" : "outline"}
                         onClick={() =>
-                          setSelectedId(
-                            c.customer_id === selectedId ? null : c.customer_id,
-                          )
+                          setSelectedId(c.customer_id === selectedId ? null : c.customer_id)
                         }
                       >
                         {t("Collect / details")}
@@ -335,9 +293,7 @@ function CustomerDuePage() {
             <div className="mb-2 font-semibold">{t("Pending cheques")}</div>
             <div className="space-y-2">
               {(data?.collections ?? [])
-                .filter(
-                  (c) => c.cheque_status === "pending" && c.status === "active",
-                )
+                .filter((c) => c.cheque_status === "pending" && c.status === "active")
                 .map((c) => (
                   <ChequeRow key={c.id} collection={c} onDone={refresh} />
                 ))}
@@ -354,8 +310,7 @@ function CustomerDuePage() {
             {t("Collection receipt")} {receipt.result.receipt_no}
           </h1>
           <p className="mb-2 text-sm">
-            {receipt.customer.name} · {receipt.customer.phone} ·{" "}
-            {receipt.customer.branch_name}
+            {receipt.customer.name} · {receipt.customer.phone} · {receipt.customer.branch_name}
           </p>
           <p className="text-sm">
             {t("Received")}: {taka(receipt.result.amount)} (
@@ -378,19 +333,17 @@ function CustomerDuePage() {
           {t("Customer Due")} — {t("statement")}
         </h1>
         <p className="mb-4 text-sm">
-          {data?.today} · {t("Total due")} {taka(s?.total_due ?? 0)} ·{" "}
-          {t("Overdue")} {taka(s?.overdue ?? 0)}
+          {data?.today} · {t("Total due")} {taka(s?.total_due ?? 0)} · {t("Overdue")}{" "}
+          {taka(s?.overdue ?? 0)}
         </p>
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr>
-              {["Customer", "Phone", "Branch", "Due", "Overdue", "Oldest"].map(
-                (h) => (
-                  <th key={h} className="border px-2 py-1 text-left">
-                    {t(h)}
-                  </th>
-                ),
-              )}
+              {["Customer", "Phone", "Branch", "Due", "Overdue", "Oldest"].map((h) => (
+                <th key={h} className="border px-2 py-1 text-left">
+                  {t(h)}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -400,9 +353,7 @@ function CustomerDuePage() {
                 <td className="border px-2 py-1">{c.phone}</td>
                 <td className="border px-2 py-1">{c.branch_name}</td>
                 <td className="border px-2 py-1 text-right">{taka(c.due)}</td>
-                <td className="border px-2 py-1 text-right">
-                  {taka(c.overdue)}
-                </td>
+                <td className="border px-2 py-1 text-right">{taka(c.overdue)}</td>
                 <td className="border px-2 py-1">{c.oldest_due_date ?? ""}</td>
               </tr>
             ))}
@@ -417,33 +368,20 @@ function CustomerDuePage() {
               {t("Collection receipt")} {receipt?.result.receipt_no}
             </DialogTitle>
             <DialogDescription>
-              {receipt?.customer.name} · {receipt?.customer.phone} ·{" "}
-              {receipt?.customer.branch_name}
+              {receipt?.customer.name} · {receipt?.customer.phone} · {receipt?.customer.branch_name}
             </DialogDescription>
           </DialogHeader>
           {receipt && (
             <div className="space-y-1 text-sm tabular">
               <Row l={t("Received")} v={taka(receipt.result.amount)} />
-              <Row
-                l={t("Method")}
-                v={methodLabel(receipt.result.method ?? "")}
-              />
+              <Row l={t("Method")} v={methodLabel(receipt.result.method ?? "")} />
               {(receipt.result.allocations ?? []).map((a) => (
-                <Row
-                  key={a.sale_id}
-                  l={a.invoice_no}
-                  v={taka(a.amount)}
-                />
+                <Row key={a.sale_id} l={a.invoice_no} v={taka(a.amount)} />
               ))}
-              <Row
-                l={t("Remaining due")}
-                v={taka(receipt.result.remaining_due)}
-              />
+              <Row l={t("Remaining due")} v={taka(receipt.result.remaining_due)} />
               {receipt.result.cheque_status === "pending" && (
                 <p className="text-muted-foreground">
-                  {t(
-                    "Cheque is pending — due reduces when the cheque clears.",
-                  )}
+                  {t("Cheque is pending — due reduces when the cheque clears.")}
                 </p>
               )}
               <div className="flex gap-2 pt-2">
@@ -468,21 +406,11 @@ function CustomerDuePage() {
   );
 }
 
-function SummaryCard({
-  label,
-  value,
-  danger,
-}: {
-  label: string;
-  value: string;
-  danger?: boolean;
-}) {
+function SummaryCard({ label, value, danger }: { label: string; value: string; danger?: boolean }) {
   return (
     <Card className="p-4">
       <div className="text-xs uppercase text-muted-foreground">{label}</div>
-      <div
-        className={`mt-1 font-display text-xl tabular ${danger ? "text-destructive" : ""}`}
-      >
+      <div className={`mt-1 font-display text-xl tabular ${danger ? "text-destructive" : ""}`}>
         {value}
       </div>
     </Card>
@@ -490,11 +418,7 @@ function SummaryCard({
 }
 
 function AgeCell({ v }: { v: number }) {
-  return (
-    <TableCell className="text-right tabular">
-      {v > 0 ? taka(v) : "—"}
-    </TableCell>
-  );
+  return <TableCell className="text-right tabular">{v > 0 ? taka(v) : "—"}</TableCell>;
 }
 
 function Row({ l, v }: { l: string; v: string }) {
@@ -523,12 +447,9 @@ function ChequeRow({
 }) {
   const { t } = useT();
   const mut = useMutation({
-    mutationFn: (status: "cleared" | "bounced") =>
-      setCustomerChequeStatus(collection.id, status),
+    mutationFn: (status: "cleared" | "bounced") => setCustomerChequeStatus(collection.id, status),
     onSuccess: (_d, status) => {
-      toast.success(
-        status === "cleared" ? t("Cheque cleared") : t("Cheque bounced"),
-      );
+      toast.success(status === "cleared" ? t("Cheque cleared") : t("Cheque bounced"));
       onDone();
     },
     onError: (e: Error) => toast.error(e.message),
@@ -537,15 +458,11 @@ function ChequeRow({
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span className="font-medium">{collection.customer_name}</span>
       <span className="text-muted-foreground">
-        {collection.branch_name} · {collection.receipt_no} ·{" "}
-        {t("Cheque")} {collection.cheque_no} · {collection.cheque_date}
+        {collection.branch_name} · {collection.receipt_no} · {t("Cheque")} {collection.cheque_no} ·{" "}
+        {collection.cheque_date}
       </span>
       <span className="tabular font-semibold">{taka(collection.amount)}</span>
-      <Button
-        size="sm"
-        disabled={mut.isPending}
-        onClick={() => mut.mutate("cleared")}
-      >
+      <Button size="sm" disabled={mut.isPending} onClick={() => mut.mutate("cleared")}>
         {t("Clear")}
       </Button>
       <Button
@@ -599,8 +516,7 @@ function CustomerPanel({
   const [followNote, setFollowNote] = useState("");
 
   const collectAmount = Number(amount) || 0;
-  const preview =
-    collectAmount > 0 ? fifoAllocations(invoices, collectAmount) : null;
+  const preview = collectAmount > 0 ? fifoAllocations(invoices, collectAmount) : null;
   const wa = customerDueWhatsapp(customer, customer.branch_name);
 
   const collect = useMutation({
@@ -643,10 +559,7 @@ function CustomerPanel({
   });
   const limitMut = useMutation({
     mutationFn: () =>
-      setCustomerCreditLimit(
-        customer.customer_id,
-        limit.trim() === "" ? null : Number(limit),
-      ),
+      setCustomerCreditLimit(customer.customer_id, limit.trim() === "" ? null : Number(limit)),
     onSuccess: () => {
       toast.success(t("Credit limit saved"));
       onDone();
@@ -698,8 +611,7 @@ function CustomerPanel({
   });
   const followDeleteMut = useMutation({
     mutationFn: (id: string) => {
-      if (!window.confirm(t("Delete this follow-up permanently?")))
-        throw new Error(t("Cancelled"));
+      if (!window.confirm(t("Delete this follow-up permanently?"))) throw new Error(t("Cancelled"));
       const reason = window.prompt(t("Reason for deleting this follow-up"));
       if (!reason?.trim()) throw new Error(t("A reason is required"));
       return deleteCustomerDueFollowup(id, reason);
@@ -756,10 +668,7 @@ function CustomerPanel({
             </Button>
           )}
           <Button size="sm" variant="outline" asChild>
-            <Link
-              to="/customers/$customerId"
-              params={{ customerId: customer.customer_id }}
-            >
+            <Link to="/customers/$customerId" params={{ customerId: customer.customer_id }}>
               {t("Customer ledger")}
             </Link>
           </Button>
@@ -785,9 +694,7 @@ function CustomerPanel({
                 <TableCell>{i.invoice_no}</TableCell>
                 <TableCell>
                   <Badge variant="outline">
-                    {i.due_kind === "down_payment"
-                      ? t("Down payment due")
-                      : t("Cash due")}
+                    {i.due_kind === "down_payment" ? t("Down payment due") : t("Cash due")}
                   </Badge>
                 </TableCell>
                 <TableCell>
@@ -798,18 +705,12 @@ function CustomerPanel({
                     </Badge>
                   )}
                 </TableCell>
-                <TableCell className="text-right tabular">
-                  {taka(i.due_base)}
-                </TableCell>
+                <TableCell className="text-right tabular">{taka(i.due_base)}</TableCell>
                 <TableCell className="text-right tabular">
                   {taka(Math.max(0, i.due_base - i.due - i.written_off))}
                 </TableCell>
-                <TableCell className="text-right tabular">
-                  {taka(i.written_off)}
-                </TableCell>
-                <TableCell className="text-right font-semibold tabular">
-                  {taka(i.due)}
-                </TableCell>
+                <TableCell className="text-right tabular">{taka(i.written_off)}</TableCell>
+                <TableCell className="text-right font-semibold tabular">{taka(i.due)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -848,10 +749,7 @@ function CustomerPanel({
               <>
                 <div>
                   <Label className="text-xs">{t("Cheque number")}</Label>
-                  <Input
-                    value={chequeNo}
-                    onChange={(e) => setChequeNo(e.target.value)}
-                  />
+                  <Input value={chequeNo} onChange={(e) => setChequeNo(e.target.value)} />
                 </div>
                 <div>
                   <Label className="text-xs">{t("Cheque date")}</Label>
@@ -864,13 +762,8 @@ function CustomerPanel({
               </>
             ) : (
               <div>
-                <Label className="text-xs">
-                  {t("Reference (optional)")}
-                </Label>
-                <Input
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                />
+                <Label className="text-xs">{t("Reference (optional)")}</Label>
+                <Input value={reference} onChange={(e) => setReference(e.target.value)} />
               </div>
             )}
             <div>
@@ -881,10 +774,7 @@ function CustomerPanel({
           {collectAmount > 0 &&
             (preview ? (
               <p className="text-xs text-muted-foreground">
-                {t("FIFO")}:{" "}
-                {preview
-                  .map((a) => `${a.invoice_no} ${taka(a.amount)}`)
-                  .join(" · ")}
+                {t("FIFO")}: {preview.map((a) => `${a.invoice_no} ${taka(a.amount)}`).join(" · ")}
               </p>
             ) : (
               <p className="text-xs text-destructive">
@@ -905,82 +795,74 @@ function CustomerPanel({
         </div>
 
         {isAdmin && (
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <div className="font-semibold">
-              {t("Discount / write-off (admin approval)")}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <Input
-                type="number"
-                min={0}
-                placeholder={t("Amount")}
-                value={writeOff}
-                onChange={(e) => setWriteOff(e.target.value)}
-              />
-              <Input
-                placeholder={t("Reason (required)")}
-                value={writeOffReason}
-                onChange={(e) => setWriteOffReason(e.target.value)}
-              />
-            </div>
-            <Button
-              variant="outline"
-              disabled={
-                writeOffMut.isPending ||
-                !(Number(writeOff) > 0) ||
-                !writeOffReason.trim()
-              }
-              onClick={() => writeOffMut.mutate()}
-            >
-              {t("Record write-off")}
-            </Button>
-          </div>
-          <div className="space-y-2">
-            <div className="font-semibold">{t("Credit limit")}</div>
-            <p className="text-xs text-muted-foreground">
-              {t(
-                "Empty = no limit. 0 = no due allowed. Over the limit needs an override reason at POS.",
-              )}
-            </p>
-            <div className="flex gap-2">
-              <Input
-                type="number"
-                min={0}
-                className="max-w-40"
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-              />
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <div className="font-semibold">{t("Discount / write-off (admin approval)")}</div>
+              <div className="grid grid-cols-2 gap-2">
+                <Input
+                  type="number"
+                  min={0}
+                  placeholder={t("Amount")}
+                  value={writeOff}
+                  onChange={(e) => setWriteOff(e.target.value)}
+                />
+                <Input
+                  placeholder={t("Reason (required)")}
+                  value={writeOffReason}
+                  onChange={(e) => setWriteOffReason(e.target.value)}
+                />
+              </div>
               <Button
                 variant="outline"
-                disabled={limitMut.isPending}
-                onClick={() => limitMut.mutate()}
+                disabled={
+                  writeOffMut.isPending || !(Number(writeOff) > 0) || !writeOffReason.trim()
+                }
+                onClick={() => writeOffMut.mutate()}
               >
-                {t("Save limit")}
+                {t("Record write-off")}
               </Button>
             </div>
+            <div className="space-y-2">
+              <div className="font-semibold">{t("Credit limit")}</div>
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "Empty = no limit. 0 = no due allowed. Over the limit needs an override reason at POS.",
+                )}
+              </p>
+              <div className="flex gap-2">
+                <Input
+                  type="number"
+                  min={0}
+                  className="max-w-40"
+                  value={limit}
+                  onChange={(e) => setLimit(e.target.value)}
+                />
+                <Button
+                  variant="outline"
+                  disabled={limitMut.isPending}
+                  onClick={() => limitMut.mutate()}
+                >
+                  {t("Save limit")}
+                </Button>
+              </div>
+            </div>
           </div>
-        </div>
         )}
       </div>
 
       <div className="space-y-2">
-        <div className="font-semibold">
-          {t("Promise to pay / reminder log")}
-        </div>
+        <div className="font-semibold">{t("Promise to pay / reminder log")}</div>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
           <Select value={channel} onValueChange={setChannel}>
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {["phone", "whatsapp", "sms", "in_person", "other"].map(
-                (c) => (
-                  <SelectItem key={c} value={c}>
-                    {t(c)}
-                  </SelectItem>
-                ),
-              )}
+              {["phone", "whatsapp", "sms", "in_person", "other"].map((c) => (
+                <SelectItem key={c} value={c}>
+                  {t(c)}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
           <Select value={outcome} onValueChange={setOutcome}>
@@ -988,14 +870,7 @@ function CustomerPanel({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {[
-                "promised_to_pay",
-                "reached",
-                "no_answer",
-                "disputed",
-                "paid",
-                "other",
-              ].map((o) => (
+              {["promised_to_pay", "reached", "no_answer", "disputed", "paid", "other"].map((o) => (
                 <SelectItem key={o} value={o}>
                   {t(o)}
                 </SelectItem>
@@ -1038,8 +913,7 @@ function CustomerPanel({
               <li key={f.id}>
                 {f.created_at.slice(0, 10)} · {t(f.channel)} · {t(f.outcome)}
                 {f.promised_date ? ` · ${f.promised_date}` : ""}
-                {f.promised_amount ? ` · ${taka(f.promised_amount)}` : ""} —{" "}
-                {f.note}
+                {f.promised_amount ? ` · ${taka(f.promised_amount)}` : ""} — {f.note}
                 {isSuperAdmin && (
                   <>
                     <Button
@@ -1072,32 +946,19 @@ function CustomerPanel({
           <div className="font-semibold">{t("Collection history")}</div>
           <div className="space-y-1 text-sm">
             {collections.map((c) => (
-              <div
-                key={c.id}
-                className="flex flex-wrap items-center gap-2 border-b py-1"
-              >
+              <div key={c.id} className="flex flex-wrap items-center gap-2 border-b py-1">
                 <span>{c.collected_on}</span>
                 <span className="font-medium">{c.receipt_no}</span>
-                <span>
-                  {c.kind === "write_off"
-                    ? t("Write-off")
-                    : methodLabel(c.method ?? "")}
-                </span>
+                <span>{c.kind === "write_off" ? t("Write-off") : methodLabel(c.method ?? "")}</span>
                 {c.cheque_status === "pending" && (
                   <Badge variant="secondary">{t("Cheque pending")}</Badge>
                 )}
                 {c.cheque_status === "bounced" && (
                   <Badge variant="destructive">{t("Cheque bounced")}</Badge>
                 )}
-                {c.status === "void" && (
-                  <Badge variant="outline">{t("Void")}</Badge>
-                )}
-                <span className="tabular font-semibold">
-                  {taka(c.amount)}
-                </span>
-                {c.reason && (
-                  <span className="text-muted-foreground">{c.reason}</span>
-                )}
+                {c.status === "void" && <Badge variant="outline">{t("Void")}</Badge>}
+                <span className="tabular font-semibold">{taka(c.amount)}</span>
+                {c.reason && <span className="text-muted-foreground">{c.reason}</span>}
                 {isAdmin && c.status === "active" && (
                   <Button
                     size="sm"

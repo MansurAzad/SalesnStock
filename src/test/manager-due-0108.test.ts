@@ -12,17 +12,11 @@ import {
 import { canSeeDueBadges } from "@/lib/crud-integration-0105";
 
 const mig = readFileSync(
-  join(
-    process.cwd(),
-    "drizzle/migrations/0108_manager_customer_due_down_payment.sql",
-  ),
+  join(process.cwd(), "drizzle/migrations/0108_manager_customer_due_down_payment.sql"),
   "utf8",
 );
 const journal = JSON.parse(
-  readFileSync(
-    join(process.cwd(), "drizzle/migrations/meta/_journal.json"),
-    "utf8",
-  ),
+  readFileSync(join(process.cwd(), "drizzle/migrations/meta/_journal.json"), "utf8"),
 ) as { entries: { idx: number; tag: string }[] };
 
 describe("down-payment split: paid + discount + due = base (0108)", () => {
@@ -90,22 +84,14 @@ describe("role scope (0108)", () => {
   it("manager own branch only; admins any branch; others never", () => {
     expect(canUseCustomerDueAtBranch(mgr, "tecno")).toBe(true);
     expect(canUseCustomerDueAtBranch(mgr, "vivo")).toBe(false);
-    expect(
-      canUseCustomerDueAtBranch(
-        { roles: ["super_admin"], branch_id: null },
-        "vivo",
-      ),
-    ).toBe(true);
-    expect(
-      canUseCustomerDueAtBranch(
-        { roles: ["dealer_admin"], branch_id: null },
-        "vivo",
-      ),
-    ).toBe(true);
+    expect(canUseCustomerDueAtBranch({ roles: ["super_admin"], branch_id: null }, "vivo")).toBe(
+      true,
+    );
+    expect(canUseCustomerDueAtBranch({ roles: ["dealer_admin"], branch_id: null }, "vivo")).toBe(
+      true,
+    );
     for (const role of ["sales", "accountant", "auditor", "owner", "sr"]) {
-      expect(
-        canUseCustomerDueAtBranch({ roles: [role], branch_id: "tecno" }, "tecno"),
-      ).toBe(false);
+      expect(canUseCustomerDueAtBranch({ roles: [role], branch_id: "tecno" }, "tecno")).toBe(false);
     }
     expect(canAdminCustomerDue(["branch_manager"])).toBe(false);
   });
@@ -206,39 +192,25 @@ describe("migration 0108 contract", () => {
   it("manager scope is own-branch, never can_access_branch alone", () => {
     expect(mig).toContain("customer_due_is_branch_manager");
     expect(mig).toContain("public.user_branch(_uid) = _branch");
-    expect(mig).toContain(
-      "Branch managers can view customer due for their own branch only",
-    );
+    expect(mig).toContain("Branch managers can view customer due for their own branch only");
     expect(mig).toContain("customer_due_can_give_branch");
   });
 
   it("override, write-off, void and limit stay admin-only", () => {
-    expect(mig).toContain(
-      "only Super Admin or Dealer House Admin can approve this due sale",
-    );
+    expect(mig).toContain("only Super Admin or Dealer House Admin can approve this due sale");
     // 0104 bodies for write-off/void/limit are not redefined here.
-    expect(mig).not.toContain(
-      "CREATE OR REPLACE FUNCTION public.record_customer_write_off",
-    );
-    expect(mig).not.toContain(
-      "CREATE OR REPLACE FUNCTION public.void_customer_collection",
-    );
-    expect(mig).not.toContain(
-      "CREATE OR REPLACE FUNCTION public.set_customer_credit_limit",
-    );
+    expect(mig).not.toContain("CREATE OR REPLACE FUNCTION public.record_customer_write_off");
+    expect(mig).not.toContain("CREATE OR REPLACE FUNCTION public.void_customer_collection");
+    expect(mig).not.toContain("CREATE OR REPLACE FUNCTION public.set_customer_credit_limit");
   });
 
   it("down-payment due money model is exact and obligation-backed", () => {
     expect(mig).toContain("customer_due_obligations");
-    expect(mig).toContain(
-      "round(paid_now_amount + discount_amount + amount, 2)",
-    );
+    expect(mig).toContain("round(paid_now_amount + discount_amount + amount, 2)");
     expect(mig).toContain("create_partner_financed_sale_with_due");
     expect(mig).toContain("must equal the down payment");
     // Partner receivable path is the existing RPC, untouched.
-    expect(mig).not.toContain(
-      "CREATE OR REPLACE FUNCTION public.create_partner_financed_sale(",
-    );
+    expect(mig).not.toContain("CREATE OR REPLACE FUNCTION public.create_partner_financed_sale(");
     // Accounting counts the obligation receivable exactly once.
     expect(mig).toContain("down_payment_due_receivable");
     expect(mig).toContain("acct_subledger_totals_0108_inner");
@@ -254,9 +226,7 @@ describe("migration 0108 contract", () => {
     ]) {
       expect(mig).toContain(`DROP POLICY IF EXISTS "${pol}"`);
     }
-    expect(mig).toContain(
-      "REVOKE ALL ON public.customer_due_obligations",
-    );
+    expect(mig).toContain("REVOKE ALL ON public.customer_due_obligations");
     expect(mig).toContain("backup allowlist is not 92 tables");
   });
 

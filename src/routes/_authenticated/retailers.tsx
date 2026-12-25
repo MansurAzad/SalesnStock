@@ -568,9 +568,7 @@ function RetailersPage() {
                             )
                           )
                             return;
-                          const reason = window.prompt(
-                            t("Reason for deleting this retailer"),
-                          );
+                          const reason = window.prompt(t("Reason for deleting this retailer"));
                           if (!reason?.trim()) return;
                           void run(
                             `delete-${r.id}`,

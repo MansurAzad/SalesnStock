@@ -57,14 +57,12 @@ export const Route = createFileRoute("/api/admin-backup/restore-apply")({
             );
           }
           const restoreMeta = row.manifest["_restore"] as
-            | { zipPath?: string | null; zipPaths?: string[] | null }
-            | undefined;
-          const zipPaths =
-            restoreMeta?.zipPaths?.length
-              ? restoreMeta.zipPaths
-              : restoreMeta?.zipPath
-                ? [restoreMeta.zipPath]
-                : [];
+            { zipPath?: string | null; zipPaths?: string[] | null } | undefined;
+          const zipPaths = restoreMeta?.zipPaths?.length
+            ? restoreMeta.zipPaths
+            : restoreMeta?.zipPath
+              ? [restoreMeta.zipPath]
+              : [];
           const zipPath = zipPaths[0];
           const { _restore, ...manifestRaw } = row.manifest;
           void _restore;
