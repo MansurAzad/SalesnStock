@@ -1275,9 +1275,7 @@ function Sales() {
                     {policyBadges?.get(s.id) && (
                       <div className="mt-1 text-xs text-muted-foreground">
                         {t("Policy")} {taka(policyBadges.get(s.id)!.total)}
-                        {policyBadges.get(s.id)!.cashbackGiven
-                          ? ` · ${t("Cashback given")}`
-                          : ""}
+                        {policyBadges.get(s.id)!.cashbackGiven ? ` · ${t("Cashback given")}` : ""}
                       </div>
                     )}
                   </TableCell>
@@ -1702,10 +1700,7 @@ function Sales() {
             </div>
             <div className="space-y-1">
               <Label>{t("Reason for edit")}</Label>
-              <Textarea
-                value={creditReason}
-                onChange={(e) => setCreditReason(e.target.value)}
-              />
+              <Textarea value={creditReason} onChange={(e) => setCreditReason(e.target.value)} />
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setEditingCreditSale(null)}>

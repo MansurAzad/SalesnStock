@@ -150,19 +150,14 @@ export async function fetchBranchDailySummaries(
     const linkedSales =
       caseSaleIds.length > 0
         ? await fetchAllPages(
-            admin
-              .from("sales")
-              .select("id,total,paid,status")
-              .in("id", caseSaleIds),
+            admin.from("sales").select("id,total,paid,status").in("id", caseSaleIds),
           )
         : [];
     const capLeft = new Map<string, number>();
     for (const s of linkedSales ?? []) {
       capLeft.set(
         s.id,
-        s.status === "returned"
-          ? 0
-          : Math.max(Number(s.total) - Number(s.paid), 0),
+        s.status === "returned" ? 0 : Math.max(Number(s.total) - Number(s.paid), 0),
       );
     }
     let partnerReceivable = 0;

@@ -42,9 +42,7 @@ describe("supplier-account payments offer no purchase-page edit/delete (0099)", 
 describe("Stock-360 edit always sends _purchase_price (0099)", () => {
   it("dialog payload includes the key with null fallback", () => {
     const src = read("../components/Stock360Section.tsx");
-    expect(src).toContain(
-      '_purchase_price: props.showCost && f.cost !== "" ? n(f.cost) : null',
-    );
+    expect(src).toContain('_purchase_price: props.showCost && f.cost !== "" ? n(f.cost) : null');
     expect(src).not.toContain("...(props.showCost");
   });
 

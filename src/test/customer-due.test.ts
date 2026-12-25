@@ -20,10 +20,7 @@ const mig = readFileSync(
   "utf8",
 );
 const journal = JSON.parse(
-  readFileSync(
-    join(process.cwd(), "drizzle/migrations/meta/_journal.json"),
-    "utf8",
-  ),
+  readFileSync(join(process.cwd(), "drizzle/migrations/meta/_journal.json"), "utf8"),
 ) as { entries: { idx: number; tag: string }[] };
 
 const me = (roles: string[]) => ({
@@ -38,9 +35,7 @@ describe("customer due: admins every branch, manager own branch (0108)", () => {
       expect(canUseCustomerDue([role])).toBe(true);
       expect(canAdminCustomerDue([role])).toBe(true);
       expect(canAccessMenu("customer-due", me([role]))).toBe(true);
-      expect(
-        canUseCustomerDueAtBranch({ roles: [role], branch_id: null }, "b9"),
-      ).toBe(true);
+      expect(canUseCustomerDueAtBranch({ roles: [role], branch_id: null }, "b9")).toBe(true);
     }
   });
 
@@ -52,23 +47,13 @@ describe("customer due: admins every branch, manager own branch (0108)", () => {
     expect(canUseCustomerDueAtBranch(mgr, "b1")).toBe(true);
     expect(canUseCustomerDueAtBranch(mgr, "b2")).toBe(false);
     expect(canUseCustomerDueAtBranch(mgr, null)).toBe(false);
-    expect(
-      canUseCustomerDueAtBranch(
-        { roles: ["branch_manager"], branch_id: null },
-        "b1",
-      ),
-    ).toBe(false);
+    expect(canUseCustomerDueAtBranch({ roles: ["branch_manager"], branch_id: null }, "b1")).toBe(
+      false,
+    );
   });
 
   it("hides the menu from every other role", () => {
-    for (const role of [
-      "sales",
-      "accountant",
-      "auditor",
-      "dealer_manager",
-      "sr",
-      "owner",
-    ]) {
+    for (const role of ["sales", "accountant", "auditor", "dealer_manager", "sr", "owner"]) {
       expect(canUseCustomerDue([role])).toBe(false);
       expect(canAccessMenu("customer-due", me([role]))).toBe(false);
     }
@@ -86,17 +71,13 @@ describe("customer due: admins every branch, manager own branch (0108)", () => {
   it("0101 migration keeps its original admin-only contract on record", () => {
     expect(mig).toContain("ARRAY['super_admin','dealer_admin']");
     expect(mig).toContain("customer_due_can_view_branch");
-    expect(mig).toContain(
-      "REVOKE ALL ON public.customer_collections",
-    );
+    expect(mig).toContain("REVOKE ALL ON public.customer_collections");
     expect(mig).not.toContain("daily_cash_reconciliation");
     expect(mig).not.toContain("accounts.tsx");
   });
 
   it("journal carries idx 101 and backup knows the new tables", () => {
-    expect(journal.entries.find((e) => e.idx === 101)?.tag).toBe(
-      "0101_customer_due_360",
-    );
+    expect(journal.entries.find((e) => e.idx === 101)?.tag).toBe("0101_customer_due_360");
     expect(BACKUP_SCHEMA_VERSION).toBe(108);
     expect(BACKUP_TABLES).toHaveLength(92);
     for (const t of [
@@ -118,9 +99,7 @@ describe("customer due: admins every branch, manager own branch (0108)", () => {
   });
 });
 
-const inv = (
-  partial: Partial<CustomerDueInvoice>,
-): CustomerDueInvoice => ({
+const inv = (partial: Partial<CustomerDueInvoice>): CustomerDueInvoice => ({
   sale_id: "s1",
   invoice_no: "INV-1",
   customer_id: "c1",

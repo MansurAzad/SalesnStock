@@ -650,8 +650,7 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
       netProfit,
       balancingRetained: bsBalancingRetained,
       otherEquityMovements: round2(
-        totalEquity -
-          (openingCapital + introducedPeriod - drawingsPeriod + netProfit),
+        totalEquity - (openingCapital + introducedPeriod - drawingsPeriod + netProfit),
       ),
       closingEquity: totalEquity,
     },

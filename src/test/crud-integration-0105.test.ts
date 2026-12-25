@@ -36,7 +36,9 @@ describe("0105 lib guards", () => {
 
   it("credit-sale edit validation mirrors the RPC guard", () => {
     expect(validateCreditSaleEdit({ subtotal: 10000, discount: 500, paid: 2000 })).toBeNull();
-    expect(validateCreditSaleEdit({ subtotal: 10000, discount: -1, paid: 0 })).toMatch(/at least 0/);
+    expect(validateCreditSaleEdit({ subtotal: 10000, discount: -1, paid: 0 })).toMatch(
+      /at least 0/,
+    );
     expect(validateCreditSaleEdit({ subtotal: 10000, discount: 10000, paid: 0 })).toMatch(
       /less than the subtotal/,
     );
@@ -58,7 +60,14 @@ describe("0105 lib guards", () => {
   });
 
   it("only pending unclaimed manual accruals are editable", () => {
-    const base = { sale_id: null, invoice_no: null, status: "pending", claim_id: null, claim_no: null, cashback_given: false };
+    const base = {
+      sale_id: null,
+      invoice_no: null,
+      status: "pending",
+      claim_id: null,
+      claim_no: null,
+      cashback_given: false,
+    };
     expect(isEditableManualAccrual(base)).toBe(true);
     expect(isEditableManualAccrual({ ...base, sale_id: "s1" })).toBe(false);
     expect(isEditableManualAccrual({ ...base, invoice_no: "INV-1" })).toBe(false);
@@ -70,7 +79,9 @@ describe("0105 lib guards", () => {
 
 describe("migration 0105 contract", () => {
   it("is journalled as idx 105", () => {
-    expect(journal.entries.some((e) => e.idx === 105 && e.tag === "0105_crud_integration_360")).toBe(true);
+    expect(
+      journal.entries.some((e) => e.idx === 105 && e.tag === "0105_crud_integration_360"),
+    ).toBe(true);
   });
 
   it("recalc trigger covers sale edits and item swaps, never POS insert", () => {
@@ -104,7 +115,9 @@ describe("migration 0105 contract", () => {
       expect(mig).toContain(`FUNCTION public.${fn}(`);
       expect(mig).toContain(`'${fn}'`);
     }
-    expect(mig.match(/has_role\(auth\.uid\(\), 'super_admin'\)/g)?.length).toBeGreaterThanOrEqual(8);
+    expect(mig.match(/has_role\(auth\.uid\(\), 'super_admin'\)/g)?.length).toBeGreaterThanOrEqual(
+      8,
+    );
     expect(mig.match(/INSERT INTO public\.audit_logs/g)?.length).toBeGreaterThanOrEqual(9);
   });
 

@@ -103,10 +103,8 @@ export function validateCreditSaleEdit(input: {
   discount: number;
   paid: number;
 }): string | null {
-  if (!Number.isFinite(input.discount) || input.discount < 0)
-    return "Discount must be at least 0";
-  if (input.discount >= input.subtotal)
-    return "Discount must be less than the subtotal";
+  if (!Number.isFinite(input.discount) || input.discount < 0) return "Discount must be at least 0";
+  if (input.discount >= input.subtotal) return "Discount must be less than the subtotal";
   if (input.subtotal - input.discount < input.paid)
     return "New total is below money already collected — void a collection first";
   return null;
@@ -203,11 +201,5 @@ export function isEditableManualAccrual(a: {
   cashback_given: boolean;
 }): boolean {
   const manual = a.sale_id ? false : !a.invoice_no;
-  return (
-    manual &&
-    a.status === "pending" &&
-    !a.claim_id &&
-    !a.claim_no &&
-    !a.cashback_given
-  );
+  return manual && a.status === "pending" && !a.claim_id && !a.claim_no && !a.cashback_given;
 }

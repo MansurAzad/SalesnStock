@@ -122,9 +122,7 @@ export const Route = createFileRoute("/api/boss-nightly")({
         // 0106: per-leg state — partial retry skips sent legs, and
         // the marker is only "sent" when no leg failed.
         const legs: Record<string, string> =
-          claim === "claimed"
-            ? await readDeliveryLegs(supabaseAdmin, "boss_summary", day)
-            : {};
+          claim === "claimed" ? await readDeliveryLegs(supabaseAdmin, "boss_summary", day) : {};
         for (const summary of summaries) {
           const delivery = await deliverNightlyBranch(summary, settings, {
             telegram: legs[`${summary.branchId}:telegram`] === "sent",
@@ -139,9 +137,7 @@ export const Route = createFileRoute("/api/boss-nightly")({
               sent += 1;
               continue;
             }
-            legs[`${summary.branchId}:${name}`] = channel.success
-              ? "sent"
-              : "failed";
+            legs[`${summary.branchId}:${name}`] = channel.success ? "sent" : "failed";
             if (channel.success) sent += 1;
             else {
               failed += 1;
@@ -155,13 +151,12 @@ export const Route = createFileRoute("/api/boss-nightly")({
           results.push(delivery);
         }
         if (claim === "claimed") {
-          await finishDelivery(
-            supabaseAdmin,
-            "boss_summary",
-            day,
-            sent > 0 && failed === 0,
-            { sent, failed, legs, via: "cron" },
-          );
+          await finishDelivery(supabaseAdmin, "boss_summary", day, sent > 0 && failed === 0, {
+            sent,
+            failed,
+            legs,
+            via: "cron",
+          });
         }
         const autoBackup = await runAutoBackupLeg(supabaseAdmin, day);
         return Response.json({

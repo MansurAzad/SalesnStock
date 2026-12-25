@@ -224,9 +224,7 @@ export function canAccessMenu(
   // the 0102 RPCs/RLS enforce the same bounds server-side.
   if (menu === "policy-incentive")
     return user.roles.some((role) =>
-      ["super_admin", "dealer_admin", "branch_manager", "sr"].includes(
-        role,
-      ),
+      ["super_admin", "dealer_admin", "branch_manager", "sr"].includes(role),
     );
   if (menu === "nightly-reports")
     return user.roles.some((role) =>

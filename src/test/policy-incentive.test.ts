@@ -26,10 +26,7 @@ const mig = readFileSync(
   "utf8",
 );
 const journal = JSON.parse(
-  readFileSync(
-    join(process.cwd(), "drizzle/migrations/meta/_journal.json"),
-    "utf8",
-  ),
+  readFileSync(join(process.cwd(), "drizzle/migrations/meta/_journal.json"), "utf8"),
 ) as { entries: { idx: number; tag: string }[] };
 
 const me = (roles: string[]) => ({
@@ -93,19 +90,9 @@ describe("policy matching", () => {
 
   it("respects period and sale type", () => {
     const item = sale().items[0]!;
-    expect(
-      policyMatchesItem(policy({ starts_on: "2026-12-25" }), sale(), item),
-    ).toBe(false);
-    expect(
-      policyMatchesItem(policy({ ends_on: "2026-12-23" }), sale(), item),
-    ).toBe(false);
-    expect(
-      policyMatchesItem(
-        policy({ sale_types: ["installment"] }),
-        sale(),
-        item,
-      ),
-    ).toBe(false);
+    expect(policyMatchesItem(policy({ starts_on: "2026-12-25" }), sale(), item)).toBe(false);
+    expect(policyMatchesItem(policy({ ends_on: "2026-12-23" }), sale(), item)).toBe(false);
+    expect(policyMatchesItem(policy({ sale_types: ["installment"] }), sale(), item)).toBe(false);
     expect(
       policyMatchesItem(
         policy({ sale_types: ["installment"] }),
@@ -118,10 +105,7 @@ describe("policy matching", () => {
 
 describe("accrual calculation (mirrors SQL)", () => {
   it("IMEI commission: brand pays fixed per model item", () => {
-    const lines = computeAccrualPreview(
-      [policy({ model: "A55", fixed_amount: 700 })],
-      sale(),
-    );
+    const lines = computeAccrualPreview([policy({ model: "A55", fixed_amount: 700 })], sale());
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ imei: "111", amount: 700, funder: "brand" });
   });
@@ -144,23 +128,14 @@ describe("accrual calculation (mirrors SQL)", () => {
 
   it("percent-only and fixed-only both work", () => {
     expect(
-      computeAccrualPreview(
-        [policy({ fixed_amount: 0, percent: 2 })],
-        sale(),
-      ).map((l) => l.amount),
+      computeAccrualPreview([policy({ fixed_amount: 0, percent: 2 })], sale()).map((l) => l.amount),
     ).toEqual([800, 400]);
-    expect(
-      computeAccrualPreview([policy({ fixed_amount: 250 })], sale()),
-    ).toHaveLength(2);
+    expect(computeAccrualPreview([policy({ fixed_amount: 250 })], sale())).toHaveLength(2);
   });
 
   it("min_qty gates the policy on matching items in the sale", () => {
-    expect(
-      computeAccrualPreview([policy({ min_qty: 3 })], sale()),
-    ).toHaveLength(0);
-    expect(
-      computeAccrualPreview([policy({ min_qty: 2 })], sale()),
-    ).toHaveLength(2);
+    expect(computeAccrualPreview([policy({ min_qty: 3 })], sale())).toHaveLength(0);
+    expect(computeAccrualPreview([policy({ min_qty: 2 })], sale())).toHaveLength(2);
   });
 
   it("slab picks the highest reached tier and adds bonus once", () => {
@@ -224,18 +199,13 @@ describe("accrual calculation (mirrors SQL)", () => {
     );
     const cb = lines.find((l) => l.policy_id === "cb");
     expect(cb?.is_cashback).toBe(true);
-    expect(lines.find((l) => l.policy_id === "fest")?.funder).toBe(
-      "dealer_house",
-    );
+    expect(lines.find((l) => l.policy_id === "fest")?.funder).toBe("dealer_house");
   });
 
   it("zero-amount policies create nothing", () => {
-    expect(
-      computeAccrualPreview(
-        [policy({ fixed_amount: 0, percent: 0 })],
-        sale(),
-      ),
-    ).toHaveLength(0);
+    expect(computeAccrualPreview([policy({ fixed_amount: 0, percent: 0 })], sale())).toHaveLength(
+      0,
+    );
   });
 });
 
@@ -334,10 +304,7 @@ describe("ageing and statements", () => {
     expect(rows[1]!).toMatchObject({ label: "Samsung", total: 1000, outstanding: 600 });
 
     const srRows = statementRows(
-      [
-        accrual({ sr_user_id: "u1", sr_name: "Rakib", beneficiary: "sr" }),
-        accrual({ id: "a4" }),
-      ],
+      [accrual({ sr_user_id: "u1", sr_name: "Rakib", beneficiary: "sr" }), accrual({ id: "a4" })],
       "sr",
     );
     expect(srRows).toHaveLength(1);
@@ -374,9 +341,7 @@ describe("centre payload shaping stays JSON-safe", () => {
     expect(shaped.summary.brand_receivable).toBe(1500.5);
     expect(shaped.policies[0]!.slab?.[0]?.fixed_amount).toBe(150);
     expect(shaped.claims[0]!.approved_amount).toBeNull();
-    const roundTripped = shapePolicyCentre(
-      JSON.parse(JSON.stringify(shaped)),
-    );
+    const roundTripped = shapePolicyCentre(JSON.parse(JSON.stringify(shaped)));
     expect(roundTripped.summary.brand_receivable).toBe(1500.5);
     expect(roundTripped.accruals[0]!.amount).toBe(500);
   });
@@ -440,13 +405,24 @@ describe("migration 0102", () => {
     expect(mig).toContain("uq_policy_accrual_imei");
     expect(mig).toContain("status NOT IN ('reversed','rejected')");
     for (const type of [
-      "per_imei", "percent", "slab", "model_percent", "model_fixed",
-      "festival", "price_drop", "cashback",
+      "per_imei",
+      "percent",
+      "slab",
+      "model_percent",
+      "model_fixed",
+      "festival",
+      "price_drop",
+      "cashback",
     ]) {
       expect(mig).toContain(`'${type}'`);
     }
     for (const beneficiary of [
-      "dealer_house", "shop_owner", "sr", "salesman", "retailer", "customer",
+      "dealer_house",
+      "shop_owner",
+      "sr",
+      "salesman",
+      "retailer",
+      "customer",
     ]) {
       expect(mig).toContain(`'${beneficiary}'`);
     }
@@ -482,26 +458,15 @@ describe("migration 0102", () => {
     expect(mig).toContain("ARRAY['super_admin','dealer_admin']");
     expect(mig).toContain("sr_user_id = auth.uid()");
     expect(mig).toContain("ARRAY['branch_manager']");
-    expect(mig).toContain(
-      "Only Super Admin or Dealer House Admin can manage policies",
-    );
-    expect(mig).toContain(
-      "Only Super Admin or Dealer House Admin can record bank receipts",
-    );
+    expect(mig).toContain("Only Super Admin or Dealer House Admin can manage policies");
+    expect(mig).toContain("Only Super Admin or Dealer House Admin can record bank receipts");
   });
 
   it("journal idx 102 and backup knows the new tables", () => {
-    expect(journal.entries.find((e) => e.idx === 102)?.tag).toBe(
-      "0102_policy_incentive_360",
-    );
+    expect(journal.entries.find((e) => e.idx === 102)?.tag).toBe("0102_policy_incentive_360");
     expect(BACKUP_SCHEMA_VERSION).toBe(108);
     expect(BACKUP_TABLES).toHaveLength(92);
-    for (const t of [
-      "policy_master",
-      "policy_claims",
-      "policy_accruals",
-      "policy_settlements",
-    ]) {
+    for (const t of ["policy_master", "policy_claims", "policy_accruals", "policy_settlements"]) {
       expect(BACKUP_TABLES).toContain(t);
       expect(mig).toContain(`'${t}'`);
     }
@@ -539,9 +504,7 @@ describe("migration 0103 follow-up answers", () => {
   it("return auto-reverses accruals; backup widens to 90 / schema 103", () => {
     expect(mig103).toContain("tr_policy_reverse_on_sale_return");
     expect(mig103).toContain("Auto-reversed: sale returned");
-    expect(journal.entries.find((e) => e.idx === 103)?.tag).toBe(
-      "0103_policy_answers",
-    );
+    expect(journal.entries.find((e) => e.idx === 103)?.tag).toBe("0103_policy_answers");
     expect(BACKUP_SCHEMA_VERSION).toBe(108);
     expect(BACKUP_TABLES).toHaveLength(92);
     expect(BACKUP_TABLES).toContain("brand_bank_accounts");

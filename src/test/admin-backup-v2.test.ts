@@ -748,16 +748,19 @@ describe("auto-backup store parts (2026-12-20 size failure)", () => {
         end: 31_022_853,
       },
     ]);
-    expect(storedBackupPaths("2026-12-17", "salesnstock-backup-2026-12-17.zip", 31_022_853)).toEqual(
-      ["auto/2026-12-17/salesnstock-backup-2026-12-17.zip"],
-    );
+    expect(
+      storedBackupPaths("2026-12-17", "salesnstock-backup-2026-12-17.zip", 31_022_853),
+    ).toEqual(["auto/2026-12-17/salesnstock-backup-2026-12-17.zip"]);
   });
 
   it("storeAutoBackupZip uploads parts under a hard object cap and reassembles exactly", async () => {
     const cap = 1000;
     const objects = new Map<string, Uint8Array>();
     // Stale extra part from an earlier larger attempt for the date.
-    objects.set("auto/2026-12-23/salesnstock-backup-2026-12-23.zip.part003-of-003", new Uint8Array(5));
+    objects.set(
+      "auto/2026-12-23/salesnstock-backup-2026-12-23.zip.part003-of-003",
+      new Uint8Array(5),
+    );
     const admin = {
       storage: {
         from: () => ({

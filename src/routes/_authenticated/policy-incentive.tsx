@@ -108,8 +108,7 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number];
 
-const label = (v: string) =>
-  v.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const label = (v: string) => v.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 function PolicyIncentivePage() {
   const { t } = useT();
@@ -124,14 +123,12 @@ function PolicyIncentivePage() {
   const admin = !!me && isPolicyAdmin(me.roles);
   const superAdmin = !!me && isSuperAdmin(me.roles);
   const isSrOnly =
-    !!me && me.roles.includes("sr") && !admin &&
-    !me.roles.includes("branch_manager");
+    !!me && me.roles.includes("sr") && !admin && !me.roles.includes("branch_manager");
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["policy-centre", branch, from, to],
     enabled: allowed,
-    queryFn: () =>
-      fetchPolicyCentre(branch === "all" ? null : branch, from || null, to || null),
+    queryFn: () => fetchPolicyCentre(branch === "all" ? null : branch, from || null, to || null),
   });
 
   function refresh() {
@@ -160,9 +157,7 @@ function PolicyIncentivePage() {
   return (
     <div>
       <PageHeader title={t("Policy & Incentive")}>
-        {!isSrOnly && (
-          <BranchPicker value={branch} onChange={setBranch} allowAll={admin} />
-        )}
+        {!isSrOnly && <BranchPicker value={branch} onChange={setBranch} allowAll={admin} />}
         <Button variant="outline" onClick={() => window.print()}>
           {t("Print")}
         </Button>
@@ -175,9 +170,7 @@ function PolicyIncentivePage() {
             onClick={() => setTab(x)}
             aria-pressed={tab === x}
             className={`rounded-md px-3 py-1.5 text-sm font-medium ${
-              tab === x
-                ? "bg-primary text-primary-foreground"
-                : "bg-muted text-muted-foreground"
+              tab === x ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
             }`}
           >
             {t(x)}
@@ -186,39 +179,20 @@ function PolicyIncentivePage() {
       </div>
 
       {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
-      {error && (
-        <p className="text-sm text-destructive">
-          {(error as Error).message}
-        </p>
-      )}
-      {data && tab === "Overview" && (
-        <Overview data={data} admin={admin} t={t} />
-      )}
-      {data && tab === "Policies" && (
-        <Policies data={data} admin={admin} refresh={refresh} t={t} />
-      )}
+      {error && <p className="text-sm text-destructive">{(error as Error).message}</p>}
+      {data && tab === "Overview" && <Overview data={data} admin={admin} t={t} />}
+      {data && tab === "Policies" && <Policies data={data} admin={admin} refresh={refresh} t={t} />}
       {data && tab === "Accruals" && (
         <Accruals data={data} admin={admin} superAdmin={superAdmin} refresh={refresh} t={t} />
       )}
-      {data && tab === "Cashback" && (
-        <Cashback data={data} admin={admin} refresh={refresh} t={t} />
-      )}
+      {data && tab === "Cashback" && <Cashback data={data} admin={admin} refresh={refresh} t={t} />}
       {data && tab === "Claims" && admin && (
         <Claims data={data} superAdmin={superAdmin} refresh={refresh} t={t} />
       )}
-      {data && tab === "Settlements" && (
-        <Settlements data={data} t={t} />
-      )}
+      {data && tab === "Settlements" && <Settlements data={data} t={t} />}
       {data && tab === "Statements" && <Statements data={data} t={t} />}
       {data && tab === "Profit" && admin && (
-        <Profit
-          data={data}
-          from={from}
-          to={to}
-          setFrom={setFrom}
-          setTo={setTo}
-          t={t}
-        />
+        <Profit data={data} from={from} to={to} setFrom={setFrom} setTo={setTo} t={t} />
       )}
     </div>
   );
@@ -241,7 +215,11 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat title={t("Brand receivable")} value={taka(s.brand_receivable)} hint={`${s.pending_count} open`} />
+        <Stat
+          title={t("Brand receivable")}
+          value={taka(s.brand_receivable)}
+          hint={`${s.pending_count} open`}
+        />
         <Stat title={t("Cashback outstanding")} value={taka(s.cashback_outstanding)} />
         <Stat
           title={t("SR / salesman payable")}
@@ -253,9 +231,7 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
           }
         />
         <Stat title={t("Retailer payable")} value={taka(s.retailer_payable)} />
-        {admin && (
-          <Stat title={t("Received this month")} value={taka(s.received_this_month)} />
-        )}
+        {admin && <Stat title={t("Received this month")} value={taka(s.received_this_month)} />}
         {admin && (
           <Stat
             title={t("Overdue claims")}
@@ -309,7 +285,9 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
           )}
           {s.by_brand.map((b) => (
             <div key={b.brand} className="flex justify-between border-b py-2 text-sm last:border-0">
-              <span>{b.brand} · {b.accruals}</span>
+              <span>
+                {b.brand} · {b.accruals}
+              </span>
               <span className="font-medium tabular">{taka(b.receivable)}</span>
             </div>
           ))}
@@ -317,8 +295,13 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
         <Card className="p-4">
           <h3 className="mb-2 font-semibold">By {t("Beneficiary").toLowerCase()}</h3>
           {s.by_beneficiary.map((b) => (
-            <div key={b.beneficiary} className="flex justify-between border-b py-2 text-sm last:border-0">
-              <span>{label(b.beneficiary)} · {b.accruals}</span>
+            <div
+              key={b.beneficiary}
+              className="flex justify-between border-b py-2 text-sm last:border-0"
+            >
+              <span>
+                {label(b.beneficiary)} · {b.accruals}
+              </span>
               <span className="font-medium tabular">{taka(b.open_amount)}</span>
             </div>
           ))}
@@ -339,9 +322,7 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
                 p.active &&
                 p.ends_on &&
                 p.ends_on >= data.today &&
-                (Date.parse(p.ends_on) - Date.parse(data.today)) /
-                  86_400_000 <=
-                  7,
+                (Date.parse(p.ends_on) - Date.parse(data.today)) / 86_400_000 <= 7,
             )
             .map((p) => (
               <div key={`end-${p.id}`} className="py-1 text-sm">
@@ -349,9 +330,7 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
               </div>
             ))}
           {data.policies
-            .filter(
-              (p) => p.active && p.claim_deadline && p.claim_deadline < data.today,
-            )
+            .filter((p) => p.active && p.claim_deadline && p.claim_deadline < data.today)
             .map((p) => (
               <div key={`dl-${p.id}`} className="py-1 text-sm text-destructive">
                 {p.brand} · {p.name} claim deadline passed {p.claim_deadline}
@@ -369,8 +348,12 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
             .sort((a, b) => (a.claim_deadline ?? "").localeCompare(b.claim_deadline ?? ""))
             .map((p) => (
               <div key={p.id} className="flex justify-between border-b py-2 text-sm last:border-0">
-                <span>{p.brand} · {p.name}</span>
-                <span className={p.claim_deadline! < data.today ? "font-medium text-destructive" : ""}>
+                <span>
+                  {p.brand} · {p.name}
+                </span>
+                <span
+                  className={p.claim_deadline! < data.today ? "font-medium text-destructive" : ""}
+                >
                   {p.claim_deadline}
                 </span>
               </div>
@@ -381,13 +364,7 @@ function Overview({ data, admin, t }: { data: PolicyCentre; admin: boolean; t: T
   );
 }
 
-function Field({
-  label: text,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+function Field({ label: text, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1">
       <Label className="text-xs">{text}</Label>
@@ -487,18 +464,13 @@ function Policies({
   const { data: branches = [] } = useBranches();
   const { data: products = [] } = useProducts();
   const [form, setForm] = useState<PolicyForm | null>(null);
-  const brands = useMemo(
-    () => [...new Set(products.map((p) => p.brand))].sort(),
-    [products],
-  );
+  const brands = useMemo(() => [...new Set(products.map((p) => p.brand))].sort(), [products]);
 
   const save = useMutation({
     mutationFn: async (f: PolicyForm) => {
       const slab = f.policyType === "slab" ? parseSlabText(f.slabText) : null;
       if (f.policyType === "slab" && !slab)
-        throw new Error(
-          "Slab tiers: one per line — min qty, fixed, percent, bonus",
-        );
+        throw new Error("Slab tiers: one per line — min qty, fixed, percent, bonus");
       return upsertPolicy({
         id: f.id,
         name: f.name,
@@ -536,9 +508,7 @@ function Policies({
     mutationFn: (p: PolicyMaster) =>
       cancelPolicy(
         p.id,
-        window.prompt(
-          "Brand cancelled this policy — reason? Open accruals will be flagged.",
-        ) ?? "",
+        window.prompt("Brand cancelled this policy — reason? Open accruals will be flagged.") ?? "",
       ),
     onSuccess: (n) => {
       toast.success(`Policy cancelled · ${n} accrual(s) flagged`);
@@ -583,13 +553,9 @@ function Policies({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold">
-          {admin ? t("Policies") : t("Active offers")}
-        </h3>
+        <h3 className="font-semibold">{admin ? t("Policies") : t("Active offers")}</h3>
         {admin && (
-          <Button onClick={() => setForm({ ...emptyPolicyForm })}>
-            {t("New policy")}
-          </Button>
+          <Button onClick={() => setForm({ ...emptyPolicyForm })}>{t("New policy")}</Button>
         )}
       </div>
       <Card className="overflow-x-auto">
@@ -620,14 +586,12 @@ function Policies({
                     {p.branch_name ? ` · ${p.branch_name}` : " · All branches"}
                     {p.min_qty > 1 ? ` · min ${p.min_qty}` : ""}
                     {` · pays in ~${p.expected_days ?? 30} days`}
-                    {(p.beneficiary === "sr" || p.beneficiary === "salesman")
+                    {p.beneficiary === "sr" || p.beneficiary === "salesman"
                       ? p.sr_route === "direct_brand"
                         ? " · brand pays SR directly"
                         : " · via dealer house"
                       : ""}
-                    {p.cancelled_at
-                      ? ` · CANCELLED: ${p.cancellation_reason ?? ""}`
-                      : ""}
+                    {p.cancelled_at ? ` · CANCELLED: ${p.cancellation_reason ?? ""}` : ""}
                   </div>
                 </TableCell>
                 <TableCell>{label(p.policy_type)}</TableCell>
@@ -639,9 +603,7 @@ function Policies({
                 <TableCell className="text-right tabular">{p.percent}%</TableCell>
                 <TableCell className="text-xs">
                   {p.starts_on ?? "—"} → {p.ends_on ?? "—"}
-                  {p.claim_deadline && (
-                    <div>claim by {p.claim_deadline}</div>
-                  )}
+                  {p.claim_deadline && <div>claim by {p.claim_deadline}</div>}
                 </TableCell>
                 <TableCell>{p.stacking ? "Yes" : "Best one"}</TableCell>
                 <TableCell>
@@ -655,19 +617,11 @@ function Policies({
                       <Button size="sm" variant="outline" onClick={() => edit(p)}>
                         Edit
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => toggle.mutate(p)}
-                      >
+                      <Button size="sm" variant="ghost" onClick={() => toggle.mutate(p)}>
                         {p.active ? "Deactivate" : "Activate"}
                       </Button>
                       {!p.cancelled_at && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => cancel.mutate(p)}
-                        >
+                        <Button size="sm" variant="ghost" onClick={() => cancel.mutate(p)}>
                           Brand cancelled
                         </Button>
                       )}
@@ -690,13 +644,10 @@ function Policies({
       <Dialog open={!!form} onOpenChange={(o) => !o && setForm(null)}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>
-              {form?.id ? t("Edit policy") : t("New policy")}
-            </DialogTitle>
+            <DialogTitle>{form?.id ? t("Edit policy") : t("New policy")}</DialogTitle>
             <DialogDescription>
-              Amount = fixed + percent of item price (both may apply).
-              Non-stacking policies compete — only the best one applies
-              per beneficiary.
+              Amount = fixed + percent of item price (both may apply). Non-stacking policies compete
+              — only the best one applies per beneficiary.
             </DialogDescription>
           </DialogHeader>
           {form && (
@@ -730,16 +681,12 @@ function Policies({
               <Field label="Product (optional)">
                 <SimpleSelect
                   value={form.productId || "none"}
-                  onChange={(v) =>
-                    setForm({ ...form, productId: v === "none" ? "" : v })
-                  }
+                  onChange={(v) => setForm({ ...form, productId: v === "none" ? "" : v })}
                   options={[
                     { value: "none", label: "Any product" },
                     ...products
                       .filter(
-                        (p) =>
-                          !form.brand ||
-                          p.brand.toLowerCase() === form.brand.toLowerCase(),
+                        (p) => !form.brand || p.brand.toLowerCase() === form.brand.toLowerCase(),
                       )
                       .slice(0, 300)
                       .map((p) => ({ value: p.id, label: productLabel(p) })),
@@ -749,9 +696,7 @@ function Policies({
               <Field label="Branch (blank = all branches)">
                 <SimpleSelect
                   value={form.branchId || "none"}
-                  onChange={(v) =>
-                    setForm({ ...form, branchId: v === "none" ? "" : v })
-                  }
+                  onChange={(v) => setForm({ ...form, branchId: v === "none" ? "" : v })}
                   options={[
                     { value: "none", label: "All branches" },
                     ...branches.map((b) => ({ value: b.id, label: b.name })),
@@ -793,9 +738,7 @@ function Policies({
                   type="number"
                   min={0}
                   value={form.fixedAmount}
-                  onChange={(e) =>
-                    setForm({ ...form, fixedAmount: e.target.value })
-                  }
+                  onChange={(e) => setForm({ ...form, fixedAmount: e.target.value })}
                 />
               </Field>
               <Field label="Percent of price (%)">
@@ -814,9 +757,7 @@ function Policies({
                       className="w-full rounded-md border bg-background p-2 text-sm"
                       rows={3}
                       value={form.slabText}
-                      onChange={(e) =>
-                        setForm({ ...form, slabText: e.target.value })
-                      }
+                      onChange={(e) => setForm({ ...form, slabText: e.target.value })}
                       placeholder={"50, 100, 0, 0\n100, 150, 0, 5000"}
                     />
                   </Field>
@@ -848,9 +789,7 @@ function Policies({
                 <Input
                   type="date"
                   value={form.claimDeadline}
-                  onChange={(e) =>
-                    setForm({ ...form, claimDeadline: e.target.value })
-                  }
+                  onChange={(e) => setForm({ ...form, claimDeadline: e.target.value })}
                 />
               </Field>
               <Field label="Sale type">
@@ -876,12 +815,8 @@ function Policies({
                       key={d}
                       type="button"
                       size="sm"
-                      variant={
-                        form.expectedDays === String(d) ? "default" : "outline"
-                      }
-                      onClick={() =>
-                        setForm({ ...form, expectedDays: String(d) })
-                      }
+                      variant={form.expectedDays === String(d) ? "default" : "outline"}
+                      onClick={() => setForm({ ...form, expectedDays: String(d) })}
                     >
                       {d}
                     </Button>
@@ -891,15 +826,12 @@ function Policies({
                     min={1}
                     className="w-24"
                     value={form.expectedDays}
-                    onChange={(e) =>
-                      setForm({ ...form, expectedDays: e.target.value })
-                    }
+                    onChange={(e) => setForm({ ...form, expectedDays: e.target.value })}
                     aria-label="Expected days (custom)"
                   />
                 </div>
               </Field>
-              {(form.beneficiary === "sr" ||
-                form.beneficiary === "salesman") && (
+              {(form.beneficiary === "sr" || form.beneficiary === "salesman") && (
                 <Field label="SR payment route">
                   <SimpleSelect
                     value={form.srRoute}
@@ -907,9 +839,7 @@ function Policies({
                     options={SR_ROUTES.map((x) => ({
                       value: x,
                       label:
-                        x === "direct_brand"
-                          ? "Brand pays SR directly"
-                          : "Through dealer house",
+                        x === "direct_brand" ? "Brand pays SR directly" : "Through dealer house",
                     }))}
                   />
                 </Field>
@@ -918,9 +848,7 @@ function Policies({
                 <input
                   type="checkbox"
                   checked={form.stacking}
-                  onChange={(e) =>
-                    setForm({ ...form, stacking: e.target.checked })
-                  }
+                  onChange={(e) => setForm({ ...form, stacking: e.target.checked })}
                 />
                 Stacking (applies with other offers)
               </label>
@@ -1006,8 +934,16 @@ function Accruals({
         (status === "all" || a.status === status) &&
         (beneficiary === "all" || a.beneficiary === beneficiary) &&
         (!needle ||
-          [a.invoice_no, a.imei, a.brand, a.policy_name, a.sr_name,
-           a.retailer_name, a.customer_name, a.branch_name]
+          [
+            a.invoice_no,
+            a.imei,
+            a.brand,
+            a.policy_name,
+            a.sr_name,
+            a.retailer_name,
+            a.customer_name,
+            a.branch_name,
+          ]
             .filter(Boolean)
             .join(" ")
             .toLowerCase()
@@ -1041,8 +977,7 @@ function Accruals({
   });
 
   const reject = useMutation({
-    mutationFn: () =>
-      rejectOrWriteoffAccrual(rejectFor!.accrual.id, rejectFor!.kind, reason),
+    mutationFn: () => rejectOrWriteoffAccrual(rejectFor!.accrual.id, rejectFor!.kind, reason),
     onSuccess: () => {
       toast.success("Recorded");
       setRejectFor(null);
@@ -1053,8 +988,7 @@ function Accruals({
   });
 
   const approveIncome = useMutation({
-    mutationFn: (a: PolicyAccrual) =>
-      approveIncomeRecognition({ accrualId: a.id }),
+    mutationFn: (a: PolicyAccrual) => approveIncomeRecognition({ accrualId: a.id }),
     onSuccess: () => {
       toast.success("Income recognised");
       refresh();
@@ -1066,8 +1000,7 @@ function Accruals({
     mutationFn: (a: PolicyAccrual) =>
       setAccrualProof(
         a.id,
-        window.prompt("Proof photo URL (optional)", a.proof_photo_url ?? "") ??
-          "",
+        window.prompt("Proof photo URL (optional)", a.proof_photo_url ?? "") ?? "",
         window.prompt("Proof note (optional)", a.proof_note ?? "") ?? "",
       ),
     onSuccess: () => {
@@ -1150,9 +1083,8 @@ function Accruals({
       </div>
       {data.accruals_truncated && (
         <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          Showing the newest {data.accruals.length} of {data.accruals_total}{" "}
-          accruals — narrow the date range or branch for the full statement.
-          Totals below cover the shown rows only.
+          Showing the newest {data.accruals.length} of {data.accruals_total} accruals — narrow the
+          date range or branch for the full statement. Totals below cover the shown rows only.
         </p>
       )}
       <Card className="overflow-x-auto">
@@ -1175,9 +1107,7 @@ function Accruals({
                 <TableCell className="text-xs">{a.sale_date}</TableCell>
                 <TableCell>
                   <div>{a.invoice_no ?? "Manual"}</div>
-                  <div className="font-mono text-xs text-muted-foreground">
-                    {a.imei ?? ""}
-                  </div>
+                  <div className="font-mono text-xs text-muted-foreground">{a.imei ?? ""}</div>
                 </TableCell>
                 <TableCell>
                   <div>{a.policy_name}</div>
@@ -1187,9 +1117,7 @@ function Accruals({
                     {a.cashback_given
                       ? ` · cashback given (${methodLabel(a.cashback_method ?? "")})`
                       : ""}
-                    {a.sr_route === "direct_brand"
-                      ? " · brand pays SR directly"
-                      : ""}
+                    {a.sr_route === "direct_brand" ? " · brand pays SR directly" : ""}
                     {a.flagged ? ` · FLAGGED: ${a.flag_reason ?? ""}` : ""}
                     {a.income_recognized_at ? " · income recognised" : ""}
                     {a.brand_received_amount > 0 || a.paid_out_amount > 0
@@ -1208,20 +1136,14 @@ function Accruals({
                   )}
                 </TableCell>
                 <TableCell className="text-right tabular">{taka(a.amount)}</TableCell>
-                <TableCell className="text-right tabular">
-                  {taka(a.outstanding)}
-                </TableCell>
+                <TableCell className="text-right tabular">{taka(a.outstanding)}</TableCell>
                 <TableCell>
                   <Badge variant="secondary">{label(a.status)}</Badge>
                 </TableCell>
                 {admin && (
                   <TableCell className="print:hidden">
                     <div className="flex flex-wrap gap-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => proof.mutate(a)}
-                      >
+                      <Button size="sm" variant="ghost" onClick={() => proof.mutate(a)}>
                         Proof
                       </Button>
                       {superAdmin && isEditableManualAccrual(a) && (
@@ -1259,15 +1181,9 @@ function Accruals({
                             variant="ghost"
                             className="text-destructive"
                             onClick={async () => {
-                              if (
-                                !window.confirm(
-                                  "Delete this manual accrual permanently?",
-                                )
-                              )
+                              if (!window.confirm("Delete this manual accrual permanently?"))
                                 return;
-                              const reason = window.prompt(
-                                "Reason for deleting this accrual",
-                              );
+                              const reason = window.prompt("Reason for deleting this accrual");
                               if (!reason?.trim()) return;
                               try {
                                 await deleteManualPolicyAccrual(a.id, reason);
@@ -1300,11 +1216,8 @@ function Accruals({
                         </Button>
                       )}
                       {superAdmin &&
-                        a.brand_received_amount >
-                          a.income_recognized_amount &&
-                        ["partial", "received", "settled"].includes(
-                          a.status,
-                        ) && (
+                        a.brand_received_amount > a.income_recognized_amount &&
+                        ["partial", "received", "settled"].includes(a.status) && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -1314,62 +1227,50 @@ function Accruals({
                           </Button>
                         )}
                     </div>
-                    {(["pending", "submitted", "approved", "partial"].includes(
-                      a.status,
-                    ) ||
+                    {(["pending", "submitted", "approved", "partial"].includes(a.status) ||
                       a.payable_outstanding > 0) &&
                       a.status !== "rejected" &&
                       a.status !== "reversed" && (
-                      <div className="flex flex-wrap gap-1">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setSettleFor(a);
-                            setSettleAmount(
-                              String(
-                                a.beneficiary === "sr" ||
-                                  a.beneficiary === "salesman" ||
-                                  a.beneficiary === "retailer"
-                                  ? a.payable_outstanding
-                                  : a.outstanding,
-                              ),
-                            );
-                          }}
-                        >
-                          {a.sr_route === "direct_brand"
-                            ? "Paid by brand"
-                            : t("Settle")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            setRejectFor({ accrual: a, kind: "writeoff" })
-                          }
-                        >
-                          Write off
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            setRejectFor({ accrual: a, kind: "rejected" })
-                          }
-                        >
-                          Reject
-                        </Button>
-                        {a.sale_id && (
+                        <div className="flex flex-wrap gap-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setSettleFor(a);
+                              setSettleAmount(
+                                String(
+                                  a.beneficiary === "sr" ||
+                                    a.beneficiary === "salesman" ||
+                                    a.beneficiary === "retailer"
+                                    ? a.payable_outstanding
+                                    : a.outstanding,
+                                ),
+                              );
+                            }}
+                          >
+                            {a.sr_route === "direct_brand" ? "Paid by brand" : t("Settle")}
+                          </Button>
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => reverse.mutate(a)}
+                            onClick={() => setRejectFor({ accrual: a, kind: "writeoff" })}
                           >
-                            Reverse sale
+                            Write off
                           </Button>
-                        )}
-                      </div>
-                    )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setRejectFor({ accrual: a, kind: "rejected" })}
+                          >
+                            Reject
+                          </Button>
+                          {a.sale_id && (
+                            <Button size="sm" variant="ghost" onClick={() => reverse.mutate(a)}>
+                              Reverse sale
+                            </Button>
+                          )}
+                        </div>
+                      )}
                   </TableCell>
                 )}
               </TableRow>
@@ -1389,16 +1290,14 @@ function Accruals({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {settleFor?.beneficiary === "sr" ||
-              settleFor?.beneficiary === "salesman"
+              {settleFor?.beneficiary === "sr" || settleFor?.beneficiary === "salesman"
                 ? "SR / salesman payout"
                 : settleFor?.beneficiary === "retailer"
                   ? "Retailer adjustment"
                   : t("Bank receipt")}
             </DialogTitle>
             <DialogDescription>
-              Outstanding {taka(settleFor?.outstanding ?? 0)} — partial
-              payment is allowed.
+              Outstanding {taka(settleFor?.outstanding ?? 0)} — partial payment is allowed.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
@@ -1421,10 +1320,7 @@ function Accruals({
               />
             </Field>
             <Field label="Reference (optional)">
-              <Input
-                value={settleRef}
-                onChange={(e) => setSettleRef(e.target.value)}
-              />
+              <Input value={settleRef} onChange={(e) => setSettleRef(e.target.value)} />
             </Field>
             <Button
               disabled={settle.isPending || !(Number(settleAmount) > 0)}
@@ -1440,23 +1336,17 @@ function Accruals({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {rejectFor?.kind === "writeoff"
-                ? "Write off as loss"
-                : "Reject accrual"}
+              {rejectFor?.kind === "writeoff" ? "Write off as loss" : "Reject accrual"}
             </DialogTitle>
             <DialogDescription>
-              {taka(rejectFor?.accrual.outstanding ?? 0)} ·{" "}
-              {rejectFor?.accrual.policy_name}
+              {taka(rejectFor?.accrual.outstanding ?? 0)} · {rejectFor?.accrual.policy_name}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
             <Field label="Reason (required)">
               <Input value={reason} onChange={(e) => setReason(e.target.value)} />
             </Field>
-            <Button
-              disabled={reject.isPending || !reason.trim()}
-              onClick={() => reject.mutate()}
-            >
+            <Button disabled={reject.isPending || !reason.trim()} onClick={() => reject.mutate()}>
               Confirm
             </Button>
           </div>
@@ -1493,8 +1383,7 @@ function Cashback({
     const seen = new Map<string, string>();
     for (const a of data.accruals) {
       if (
-        (manualPolicyObj?.beneficiary === "sr" ||
-          manualPolicyObj?.beneficiary === "salesman") &&
+        (manualPolicyObj?.beneficiary === "sr" || manualPolicyObj?.beneficiary === "salesman") &&
         a.sr_user_id
       )
         seen.set(a.sr_user_id, a.sr_name ?? a.sr_user_id);
@@ -1557,18 +1446,11 @@ function Cashback({
         amount: Number(manualAmount),
         imei: manualImei,
         srId:
-          manualPolicyObj?.beneficiary === "sr" ||
-          manualPolicyObj?.beneficiary === "salesman"
+          manualPolicyObj?.beneficiary === "sr" || manualPolicyObj?.beneficiary === "salesman"
             ? manualBeneficiaryId
             : null,
-        retailerId:
-          manualPolicyObj?.beneficiary === "retailer"
-            ? manualBeneficiaryId
-            : null,
-        customerId:
-          manualPolicyObj?.beneficiary === "customer"
-            ? manualBeneficiaryId
-            : null,
+        retailerId: manualPolicyObj?.beneficiary === "retailer" ? manualBeneficiaryId : null,
+        customerId: manualPolicyObj?.beneficiary === "customer" ? manualBeneficiaryId : null,
         note: manualNote,
       }),
     onSuccess: () => {
@@ -1588,10 +1470,9 @@ function Cashback({
       <Card className="space-y-3 p-4">
         <h3 className="font-semibold">{t("Calculate for sale")}</h3>
         <p className="text-sm text-muted-foreground">
-          POS sales (cash, partner-financed installment and customer
-          due) record accruals automatically. Use this for retailer
-          sales or any sale that was missed — calculating again never
-          duplicates.
+          POS sales (cash, partner-financed installment and customer due) record accruals
+          automatically. Use this for retailer sales or any sale that was missed — calculating again
+          never duplicates.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -1639,8 +1520,7 @@ function Cashback({
                   <TableCell>
                     {s.invoice_no}
                     <div className="text-xs text-muted-foreground">
-                      {s.customer_name ?? s.retailer_name ?? ""} ·{" "}
-                      {s.created_at.slice(0, 10)}
+                      {s.customer_name ?? s.retailer_name ?? ""} · {s.created_at.slice(0, 10)}
                     </div>
                   </TableCell>
                   <TableCell>{label(s.sale_type)}</TableCell>
@@ -1657,11 +1537,7 @@ function Cashback({
                       >
                         Calculate
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setSaleId(s.id)}
-                      >
+                      <Button size="sm" variant="ghost" onClick={() => setSaleId(s.id)}>
                         Cashback…
                       </Button>
                     </div>
@@ -1676,11 +1552,10 @@ function Cashback({
       <Card className="space-y-3 p-4">
         <h3 className="font-semibold">{t("Record cashback given")}</h3>
         <p className="text-sm text-muted-foreground">
-          Cashback is optional and is paid at sale time from shop cash —
-          the customer gets cash (bKash / price reduction also possible).
-          It applies to cash sales and partner-financed installment
-          sales alike. Only when it is actually given does the brand
-          receivable enter the accounts.
+          Cashback is optional and is paid at sale time from shop cash — the customer gets cash
+          (bKash / price reduction also possible). It applies to cash sales and partner-financed
+          installment sales alike. Only when it is actually given does the brand receivable enter
+          the accounts.
         </p>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Sale">
@@ -1700,10 +1575,7 @@ function Cashback({
               onChange={setMethod}
               options={CASHBACK_METHODS.map((m) => ({
                 value: m,
-                label:
-                  m === "price_reduction"
-                    ? "Price reduction"
-                    : methodLabel(m),
+                label: m === "price_reduction" ? "Price reduction" : methodLabel(m),
               }))}
             />
           </Field>
@@ -1717,28 +1589,19 @@ function Cashback({
             />
           </Field>
         </div>
-        <Button
-          disabled={!saleId || giveCashback.isPending}
-          onClick={() => giveCashback.mutate()}
-        >
+        <Button disabled={!saleId || giveCashback.isPending} onClick={() => giveCashback.mutate()}>
           {t("Cashback given to customer")}
         </Button>
         {cashbackRows.length > 0 && (
           <div className="text-sm">
             <div className="mb-1 font-medium">
               Cashback given ({cashbackRows.length}) · outstanding{" "}
-              {taka(
-                cashbackRows.reduce((sum, a) => sum + a.outstanding, 0),
-              )}
+              {taka(cashbackRows.reduce((sum, a) => sum + a.outstanding, 0))}
             </div>
             {cashbackRows.slice(0, 20).map((a) => (
-              <div
-                key={a.id}
-                className="flex justify-between border-b py-1.5 last:border-0"
-              >
+              <div key={a.id} className="flex justify-between border-b py-1.5 last:border-0">
                 <span>
-                  {a.sale_date} · {a.invoice_no ?? ""} ·{" "}
-                  {a.customer_name ?? ""} · {a.imei ?? ""}
+                  {a.sale_date} · {a.invoice_no ?? ""} · {a.customer_name ?? ""} · {a.imei ?? ""}
                 </span>
                 <span className="tabular">
                   {taka(a.amount)} · {label(a.status)}
@@ -1753,8 +1616,8 @@ function Cashback({
         <Card className="space-y-3 p-4">
           <h3 className="font-semibold">{t("Manual accrual")}</h3>
           <p className="text-sm text-muted-foreground">
-            Price-drop protection on stock, target bonus, or any brand
-            promise with no single sale behind it.
+            Price-drop protection on stock, target bonus, or any brand promise with no single sale
+            behind it.
           </p>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Policy">
@@ -1785,15 +1648,10 @@ function Cashback({
               />
             </Field>
             <Field label="IMEI (optional)">
-              <Input
-                value={manualImei}
-                onChange={(e) => setManualImei(e.target.value)}
-              />
+              <Input value={manualImei} onChange={(e) => setManualImei(e.target.value)} />
             </Field>
             {needsBeneficiary && (
-              <Field
-                label={`${label(manualPolicyObj!.beneficiary)} (required)`}
-              >
+              <Field label={`${label(manualPolicyObj!.beneficiary)} (required)`}>
                 <SimpleSelect
                   value={manualBeneficiaryId}
                   onChange={setManualBeneficiaryId}
@@ -1803,10 +1661,7 @@ function Cashback({
               </Field>
             )}
             <Field label="Note">
-              <Input
-                value={manualNote}
-                onChange={(e) => setManualNote(e.target.value)}
-              />
+              <Input value={manualNote} onChange={(e) => setManualNote(e.target.value)} />
             </Field>
           </div>
           <Button
@@ -1841,9 +1696,7 @@ function Claims({
   const { data: branches = [] } = useBranches();
   const today = data.today;
   const [brand, setBrand] = useState("");
-  const [periodStart, setPeriodStart] = useState(
-    today ? `${today.slice(0, 8)}01` : "",
-  );
+  const [periodStart, setPeriodStart] = useState(today ? `${today.slice(0, 8)}01` : "");
   const [periodEnd, setPeriodEnd] = useState(today);
   const [claimBranch, setClaimBranch] = useState("");
   const [receiptFor, setReceiptFor] = useState<PolicyClaim | null>(null);
@@ -1884,9 +1737,7 @@ function Claims({
           .filter(Boolean),
       }),
     onSuccess: (r) => {
-      toast.success(
-        `Claim ${r.claim_no} created · ${r.accruals} accrual(s) · ${taka(r.total)}`,
-      );
+      toast.success(`Claim ${r.claim_no} created · ${r.accruals} accrual(s) · ${taka(r.total)}`);
       refresh();
     },
     onError: (e) => toast.error((e as Error).message),
@@ -1898,13 +1749,7 @@ function Claims({
       status: string;
       approved?: number | null;
       note?: string;
-    }) =>
-      setPolicyClaimStatus(
-        input.claim.id,
-        input.status,
-        input.approved ?? null,
-        input.note,
-      ),
+    }) => setPolicyClaimStatus(input.claim.id, input.status, input.approved ?? null, input.note),
     onSuccess: () => {
       toast.success("Claim updated");
       refresh();
@@ -1913,8 +1758,7 @@ function Claims({
   });
 
   const approveIncome = useMutation({
-    mutationFn: (c: PolicyClaim) =>
-      approveIncomeRecognition({ claimId: c.id }),
+    mutationFn: (c: PolicyClaim) => approveIncomeRecognition({ claimId: c.id }),
     onSuccess: () => {
       toast.success("Income recognised");
       refresh();
@@ -1927,8 +1771,7 @@ function Claims({
       claim: PolicyClaim;
       mode: "release" | "reject" | "writeoff";
       reason: string;
-    }) =>
-      releasePolicyClaimRemainder(input.claim.id, input.mode, input.reason),
+    }) => releasePolicyClaimRemainder(input.claim.id, input.mode, input.reason),
     onSuccess: () => {
       toast.success("Claim remainder settled");
       refresh();
@@ -1964,9 +1807,7 @@ function Claims({
   const saveAccount = useMutation({
     mutationFn: () => {
       if (accountForm!.accountNumber.includes("·"))
-        throw new Error(
-          "Account number is masked for safety — re-type the full number to save",
-        );
+        throw new Error("Account number is masked for safety — re-type the full number to save");
       return upsertBrandBankAccount({
         id: accountForm!.id,
         brand: accountForm!.brand,
@@ -2016,8 +1857,7 @@ function Claims({
       <Card className="space-y-3 p-4">
         <h3 className="font-semibold">{t("Create claim")}</h3>
         <p className="text-sm text-muted-foreground">
-          Bundles every pending brand-funded accrual of the brand in the
-          period into one claim.
+          Bundles every pending brand-funded accrual of the brand in the period into one claim.
         </p>
         <div className="grid gap-3 sm:grid-cols-4">
           <Field label="Brand">
@@ -2026,9 +1866,7 @@ function Claims({
               onChange={(e) => {
                 setBrand(e.target.value);
                 const p = data.policies.find(
-                  (x) =>
-                    x.brand.toLowerCase() === e.target.value.toLowerCase() &&
-                    x.expected_days,
+                  (x) => x.brand.toLowerCase() === e.target.value.toLowerCase() && x.expected_days,
                 );
                 if (p?.expected_days) setExpectedDays(String(p.expected_days));
               }}
@@ -2049,11 +1887,7 @@ function Claims({
             />
           </Field>
           <Field label="Period end">
-            <Input
-              type="date"
-              value={periodEnd}
-              onChange={(e) => setPeriodEnd(e.target.value)}
-            />
+            <Input type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
           </Field>
           <Field label="Branch (optional)">
             <SimpleSelect
@@ -2135,14 +1969,11 @@ function Claims({
                   <div className="font-medium">{c.claim_no}</div>
                   <div className="text-xs text-muted-foreground">
                     {c.brand}
-                    {c.branch_name ? ` · ${c.branch_name}` : ""} ·{" "}
-                    {c.accrual_count} accrual(s)
+                    {c.branch_name ? ` · ${c.branch_name}` : ""} · {c.accrual_count} accrual(s)
                     {c.bank_ref ? ` · ref ${c.bank_ref}` : ""}
                     {c.note ? ` · ${c.note}` : ""}
                     {c.due_date ? ` · due ${c.due_date}` : ""}
-                    {c.is_overdue
-                      ? ` · OVERDUE ${c.days_overdue ?? 0} days`
-                      : ""}
+                    {c.is_overdue ? ` · OVERDUE ${c.days_overdue ?? 0} days` : ""}
                     {c.proof_note ? ` · proof: ${c.proof_note}` : ""}
                     {(c.attachment_urls ?? []).length
                       ? ` · ${c.attachment_urls.length} attachment(s)`
@@ -2172,9 +2003,7 @@ function Claims({
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() =>
-                          setStatus.mutate({ claim: c, status: "submitted" })
-                        }
+                        onClick={() => setStatus.mutate({ claim: c, status: "submitted" })}
                       >
                         Submit
                       </Button>
@@ -2184,9 +2013,7 @@ function Claims({
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() =>
-                            setStatus.mutate({ claim: c, status: "approved" })
-                          }
+                          onClick={() => setStatus.mutate({ claim: c, status: "approved" })}
                         >
                           Approve
                         </Button>
@@ -2211,9 +2038,7 @@ function Claims({
                           size="sm"
                           variant="ghost"
                           onClick={() => {
-                            const note = window.prompt(
-                              "Reason the brand rejected this claim",
-                            );
+                            const note = window.prompt("Reason the brand rejected this claim");
                             if (note)
                               setStatus.mutate({
                                 claim: c,
@@ -2238,21 +2063,16 @@ function Claims({
                           {t("Bank receipt")}
                         </Button>
                       )}
-                    {["received", "partial"].includes(c.status) &&
-                      c.outstanding <= 0 && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            setStatus.mutate({ claim: c, status: "closed" })
-                          }
-                        >
-                          Close
-                        </Button>
-                      )}
-                    {["submitted", "approved", "partial", "received"].includes(
-                      c.status,
-                    ) &&
+                    {["received", "partial"].includes(c.status) && c.outstanding <= 0 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setStatus.mutate({ claim: c, status: "closed" })}
+                      >
+                        Close
+                      </Button>
+                    )}
+                    {["submitted", "approved", "partial", "received"].includes(c.status) &&
                       c.outstanding > 0 && (
                         <>
                           <Button
@@ -2276,9 +2096,7 @@ function Claims({
                             size="sm"
                             variant="ghost"
                             onClick={() => {
-                              const reason = window.prompt(
-                                "Brand rejected the remainder — reason",
-                              );
+                              const reason = window.prompt("Brand rejected the remainder — reason");
                               if (reason)
                                 remainder.mutate({
                                   claim: c,
@@ -2313,20 +2131,14 @@ function Claims({
                       variant="ghost"
                       onClick={() =>
                         downloadCsv(
-                          accrualRows(
-                            data.accruals.filter((a) => a.claim_id === c.id),
-                          ),
+                          accrualRows(data.accruals.filter((a) => a.claim_id === c.id)),
                           `${c.claim_no}.csv`,
                         )
                       }
                     >
                       CSV
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => proof.mutate(c)}
-                    >
+                    <Button size="sm" variant="ghost" onClick={() => proof.mutate(c)}>
                       Proof
                     </Button>
                     {superAdmin && c.received_amount === 0 && (
@@ -2341,9 +2153,7 @@ function Claims({
                             )
                           )
                             return;
-                          const reason = window.prompt(
-                            "Reason for deleting this claim",
-                          );
+                          const reason = window.prompt("Reason for deleting this claim");
                           if (!reason?.trim()) return;
                           try {
                             const res = await deletePolicyClaim(c.id, reason);
@@ -2360,16 +2170,9 @@ function Claims({
                       </Button>
                     )}
                     {superAdmin &&
-                      c.received_amount >
-                        (c.income_recognized_amount ?? 0) &&
-                      ["partial", "received", "closed"].includes(
-                        c.status,
-                      ) && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => approveIncome.mutate(c)}
-                        >
+                      c.received_amount > (c.income_recognized_amount ?? 0) &&
+                      ["partial", "received", "closed"].includes(c.status) && (
+                        <Button size="sm" variant="outline" onClick={() => approveIncome.mutate(c)}>
                           Recognise income
                         </Button>
                       )}
@@ -2408,8 +2211,7 @@ function Claims({
           </Button>
         </div>
         <p className="text-sm text-muted-foreground">
-          Each brand pays into its own bank account. Account numbers are
-          masked in this list.
+          Each brand pays into its own bank account. Account numbers are masked in this list.
         </p>
         {data.bank_accounts.map((a: BrandBankAccount) => (
           <div
@@ -2418,8 +2220,7 @@ function Claims({
           >
             <span>
               <span className="font-medium">{a.brand}</span> · {a.bank_name}
-              {a.account_name ? ` · ${a.account_name}` : ""} ·{" "}
-              {maskAccountNumber(a.account_number)}
+              {a.account_name ? ` · ${a.account_name}` : ""} · {maskAccountNumber(a.account_number)}
               {a.branch_name ? ` · ${a.branch_name}` : ""}
               {!a.active ? " · inactive" : ""}
             </span>
@@ -2442,16 +2243,11 @@ function Claims({
           </div>
         ))}
         {data.bank_accounts.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            No brand bank accounts yet.
-          </p>
+          <p className="text-sm text-muted-foreground">No brand bank accounts yet.</p>
         )}
       </Card>
 
-      <Dialog
-        open={!!accountForm}
-        onOpenChange={(o) => !o && setAccountForm(null)}
-      >
+      <Dialog open={!!accountForm} onOpenChange={(o) => !o && setAccountForm(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Brand bank account</DialogTitle>
@@ -2464,17 +2260,13 @@ function Claims({
               <Field label="Brand">
                 <Input
                   value={accountForm.brand}
-                  onChange={(e) =>
-                    setAccountForm({ ...accountForm, brand: e.target.value })
-                  }
+                  onChange={(e) => setAccountForm({ ...accountForm, brand: e.target.value })}
                 />
               </Field>
               <Field label="Bank name">
                 <Input
                   value={accountForm.bankName}
-                  onChange={(e) =>
-                    setAccountForm({ ...accountForm, bankName: e.target.value })
-                  }
+                  onChange={(e) => setAccountForm({ ...accountForm, bankName: e.target.value })}
                 />
               </Field>
               <Field label="Account name">
@@ -2526,17 +2318,13 @@ function Claims({
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={!!receiptFor}
-        onOpenChange={(o) => !o && setReceiptFor(null)}
-      >
+      <Dialog open={!!receiptFor} onOpenChange={(o) => !o && setReceiptFor(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("Record bank receipt")}</DialogTitle>
             <DialogDescription>
-              {receiptFor?.claim_no} · outstanding{" "}
-              {taka(receiptFor?.outstanding ?? 0)} — partial receipt is
-              allowed.
+              {receiptFor?.claim_no} · outstanding {taka(receiptFor?.outstanding ?? 0)} — partial
+              receipt is allowed.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
@@ -2551,17 +2339,14 @@ function Claims({
             <Field label="Brand bank account">
               <SimpleSelect
                 value={receiptAccountId || "none"}
-                onChange={(v) =>
-                  setReceiptAccountId(v === "none" ? "" : v)
-                }
+                onChange={(v) => setReceiptAccountId(v === "none" ? "" : v)}
                 options={[
                   { value: "none", label: "Choose the brand's account" },
                   ...data.bank_accounts
                     .filter(
                       (a) =>
                         a.active &&
-                        a.brand.toLowerCase() ===
-                          (receiptFor?.brand ?? "").toLowerCase(),
+                        a.brand.toLowerCase() === (receiptFor?.brand ?? "").toLowerCase(),
                     )
                     .map((a) => ({
                       value: a.id,
@@ -2578,10 +2363,7 @@ function Claims({
               />
             </Field>
             <Field label="Bank reference">
-              <Input
-                value={receiptRef}
-                onChange={(e) => setReceiptRef(e.target.value)}
-              />
+              <Input value={receiptRef} onChange={(e) => setReceiptRef(e.target.value)} />
             </Field>
             <Field label="Received on">
               <Input
@@ -2618,10 +2400,7 @@ function Settlements({ data, t }: { data: PolicyCentre; t: T }) {
   return (
     <div className="space-y-4">
       <div className="print:hidden flex gap-2">
-        <Button
-          variant="outline"
-          onClick={() => downloadCsv(rows, "policy-settlements.csv")}
-        >
+        <Button variant="outline" onClick={() => downloadCsv(rows, "policy-settlements.csv")}>
           CSV
         </Button>
         <Button
@@ -2668,9 +2447,7 @@ function Settlements({ data, t }: { data: PolicyCentre; t: T }) {
                   ) : null}
                 </TableCell>
                 <TableCell>
-                  {s.method === "adjustment"
-                    ? "Adjustment"
-                    : methodLabel(s.method)}
+                  {s.method === "adjustment" ? "Adjustment" : methodLabel(s.method)}
                   {s.reference ? ` · ${s.reference}` : ""}
                 </TableCell>
                 <TableCell className="text-right tabular">{taka(s.amount)}</TableCell>
@@ -2691,9 +2468,7 @@ function Settlements({ data, t }: { data: PolicyCentre; t: T }) {
 }
 
 function Statements({ data, t }: { data: PolicyCentre; t: T }) {
-  const [groupBy, setGroupBy] = useState<
-    "brand" | "sr" | "retailer" | "customer"
-  >("brand");
+  const [groupBy, setGroupBy] = useState<"brand" | "sr" | "retailer" | "customer">("brand");
   const rows = statementRows(data.accruals, groupBy);
   const exportRows = rows.map((r) => ({
     [label(groupBy)]: r.label,
@@ -2720,9 +2495,7 @@ function Statements({ data, t }: { data: PolicyCentre; t: T }) {
         </div>
         <Button
           variant="outline"
-          onClick={() =>
-            downloadCsv(exportRows, `policy-statement-${groupBy}.csv`)
-          }
+          onClick={() => downloadCsv(exportRows, `policy-statement-${groupBy}.csv`)}
         >
           CSV
         </Button>
@@ -2769,9 +2542,7 @@ function Statements({ data, t }: { data: PolicyCentre; t: T }) {
                 <TableCell className="text-right tabular">{taka(r.total)}</TableCell>
                 <TableCell className="text-right tabular">{taka(r.settled)}</TableCell>
                 <TableCell className="text-right tabular">{taka(r.outstanding)}</TableCell>
-                <TableCell className="text-right tabular">
-                  {taka(r.cashback_given)}
-                </TableCell>
+                <TableCell className="text-right tabular">{taka(r.cashback_given)}</TableCell>
               </TableRow>
             ))}
             {rows.length === 0 && (
@@ -2857,10 +2628,9 @@ function Profit({
           </div>
         ))}
         <p className="mt-3 text-xs text-muted-foreground">
-          Retailer margin is counted within profit and shown separately —
-          it is not deducted again. Policy income counts only when bank
-          money has arrived and the Super Admin has approved it; pending
-          policy income is shown separately and not included.
+          Retailer margin is counted within profit and shown separately — it is not deducted again.
+          Policy income counts only when bank money has arrived and the Super Admin has approved it;
+          pending policy income is shown separately and not included.
         </p>
       </Card>
     </div>

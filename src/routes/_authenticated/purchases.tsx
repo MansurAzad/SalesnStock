@@ -7,14 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { PurchaseOrders } from "@/components/PurchaseOrders";
-import {
-  productLabel,
-  taka,
-  useBranches,
-  useMe,
-  useProducts,
-  useSettings,
-} from "@/lib/erp";
+import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
 import { findBlockingImeiRow, matchesImei } from "@/lib/imei";
 import { canSeeCost, useProductCosts } from "@/lib/cost";
 import { parsePurchaseImeiRows, validatePurchaseImeiRows } from "@/lib/purchase-imei";

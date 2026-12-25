@@ -111,17 +111,13 @@ export const POLICY_SALE_TYPES = [
 export const POLICY_ADMIN_ROLES = ["super_admin", "dealer_admin"] as const;
 
 export function isPolicyAdmin(roles: readonly string[]): boolean {
-  return roles.some((r) =>
-    (POLICY_ADMIN_ROLES as readonly string[]).includes(r),
-  );
+  return roles.some((r) => (POLICY_ADMIN_ROLES as readonly string[]).includes(r));
 }
 
 /** Who may open the Policy centre: admins (full), branch managers
  *  (view/apply own branch) and SRs (own accruals only). */
 export function canUsePolicyCentre(roles: readonly string[]): boolean {
-  return roles.some((r) =>
-    ["super_admin", "dealer_admin", "branch_manager", "sr"].includes(r),
-  );
+  return roles.some((r) => ["super_admin", "dealer_admin", "branch_manager", "sr"].includes(r));
 }
 
 export type SlabTier = {
@@ -364,29 +360,23 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
   const s = (r["summary"] ?? {}) as Record<string, unknown>;
   const ageing = (s["ageing"] ?? {}) as Record<string, unknown>;
   const profit = (r["profit"] ?? null) as Record<string, unknown> | null;
-  const policies = ((r["policies"] ?? []) as Record<string, unknown>[]).map(
-    (p) => ({
-      ...(p as unknown as PolicyMaster),
-      fixed_amount: num(p["fixed_amount"]),
-      percent: num(p["percent"]),
-      min_qty: num(p["min_qty"]) || 1,
-      slab: Array.isArray(p["slab"])
-        ? (p["slab"] as Record<string, unknown>[]).map((t) => ({
-            min_qty: num(t["min_qty"]),
-            fixed_amount: num(t["fixed_amount"]),
-            percent: num(t["percent"]),
-            bonus: num(t["bonus"]),
-          }))
-        : null,
-      sale_types: Array.isArray(p["sale_types"])
-        ? (p["sale_types"] as string[])
-        : ["all"],
-      expected_days: num(p["expected_days"]) || 30,
-      sr_route: (p["sr_route"] === "direct_brand"
-        ? "direct_brand"
-        : "via_dealer_house") as SrRoute,
-    }),
-  );
+  const policies = ((r["policies"] ?? []) as Record<string, unknown>[]).map((p) => ({
+    ...(p as unknown as PolicyMaster),
+    fixed_amount: num(p["fixed_amount"]),
+    percent: num(p["percent"]),
+    min_qty: num(p["min_qty"]) || 1,
+    slab: Array.isArray(p["slab"])
+      ? (p["slab"] as Record<string, unknown>[]).map((t) => ({
+          min_qty: num(t["min_qty"]),
+          fixed_amount: num(t["fixed_amount"]),
+          percent: num(t["percent"]),
+          bonus: num(t["bonus"]),
+        }))
+      : null,
+    sale_types: Array.isArray(p["sale_types"]) ? (p["sale_types"] as string[]) : ["all"],
+    expected_days: num(p["expected_days"]) || 30,
+    sr_route: (p["sr_route"] === "direct_brand" ? "direct_brand" : "via_dealer_house") as SrRoute,
+  }));
   return {
     today: String(r["today"] ?? ""),
     from: String(r["from"] ?? ""),
@@ -414,16 +404,12 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
         d61_90: num(ageing["d61_90"]),
         d90_plus: num(ageing["d90_plus"]),
       },
-      by_brand: ((s["by_brand"] ?? []) as Record<string, unknown>[]).map(
-        (b) => ({
-          brand: String(b["brand"] ?? ""),
-          receivable: num(b["receivable"]),
-          accruals: num(b["accruals"]),
-        }),
-      ),
-      by_beneficiary: (
-        (s["by_beneficiary"] ?? []) as Record<string, unknown>[]
-      ).map((b) => ({
+      by_brand: ((s["by_brand"] ?? []) as Record<string, unknown>[]).map((b) => ({
+        brand: String(b["brand"] ?? ""),
+        receivable: num(b["receivable"]),
+        accruals: num(b["accruals"]),
+      })),
+      by_beneficiary: ((s["by_beneficiary"] ?? []) as Record<string, unknown>[]).map((b) => ({
         beneficiary: String(b["beneficiary"] ?? ""),
         open_amount: num(b["open_amount"]),
         accruals: num(b["accruals"]),
@@ -445,18 +431,16 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
     policies,
     accruals_truncated: r["accruals_truncated"] === true,
     accruals_total: num(r["accruals_total"]),
-    accruals: ((r["accruals"] ?? []) as Record<string, unknown>[]).map(
-      (a) => ({
-        ...(a as unknown as PolicyAccrual),
-        amount: num(a["amount"]),
-        settled_amount: num(a["settled_amount"]),
-        brand_received_amount: num(a["brand_received_amount"]),
-        paid_out_amount: num(a["paid_out_amount"]),
-        income_recognized_amount: num(a["income_recognized_amount"]),
-        outstanding: num(a["outstanding"]),
-        payable_outstanding: num(a["payable_outstanding"]),
-      }),
-    ),
+    accruals: ((r["accruals"] ?? []) as Record<string, unknown>[]).map((a) => ({
+      ...(a as unknown as PolicyAccrual),
+      amount: num(a["amount"]),
+      settled_amount: num(a["settled_amount"]),
+      brand_received_amount: num(a["brand_received_amount"]),
+      paid_out_amount: num(a["paid_out_amount"]),
+      income_recognized_amount: num(a["income_recognized_amount"]),
+      outstanding: num(a["outstanding"]),
+      payable_outstanding: num(a["payable_outstanding"]),
+    })),
     claims: ((r["claims"] ?? []) as Record<string, unknown>[]).map((c) => ({
       ...(c as unknown as PolicyClaim),
       total_amount: num(c["total_amount"]),
@@ -477,18 +461,12 @@ export function shapePolicyCentre(raw: unknown): PolicyCentre {
           ? null
           : num(c["days_overdue"]),
     })),
-    settlements: ((r["settlements"] ?? []) as Record<string, unknown>[]).map(
-      (x) => ({
-        ...(x as unknown as PolicySettlement),
-        amount: num(x["amount"]),
-      }),
-    ),
-    bank_accounts: ((r["bank_accounts"] ?? []) as BrandBankAccount[]).map(
-      (b) => ({ ...b }),
-    ),
-    recent_sales: (
-      (r["recent_sales"] ?? []) as Record<string, unknown>[]
-    ).map((x) => ({
+    settlements: ((r["settlements"] ?? []) as Record<string, unknown>[]).map((x) => ({
+      ...(x as unknown as PolicySettlement),
+      amount: num(x["amount"]),
+    })),
+    bank_accounts: ((r["bank_accounts"] ?? []) as BrandBankAccount[]).map((b) => ({ ...b })),
+    recent_sales: ((r["recent_sales"] ?? []) as Record<string, unknown>[]).map((x) => ({
       ...(x as unknown as PolicyRecentSale),
       total: num(x["total"]),
       accrual_count: num(x["accrual_count"]),
@@ -528,8 +506,7 @@ export type AccrualPreviewLine = {
   is_cashback: boolean;
 };
 
-const norm = (v: string | null | undefined) =>
-  (v ?? "").trim().toLowerCase();
+const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
 
 export function policyMatchesItem(
   policy: PolicyMaster,
@@ -538,32 +515,21 @@ export function policyMatchesItem(
 ): boolean {
   if (!policy.active) return false;
   if (norm(policy.brand) !== norm(item.brand)) return false;
-  if (policy.product_id && item.product_id && policy.product_id !== item.product_id)
-    return false;
+  if (policy.product_id && item.product_id && policy.product_id !== item.product_id) return false;
   if (policy.product_id && !item.product_id) return false;
   if (policy.model && norm(policy.model) !== norm(item.model)) return false;
   if (policy.branch_id && policy.branch_id !== sale.branch_id) return false;
   if (policy.starts_on && sale.date < policy.starts_on) return false;
   if (policy.ends_on && sale.date > policy.ends_on) return false;
   const types = policy.sale_types ?? ["all"];
-  if (
-    types.length > 0 &&
-    !types.includes("all") &&
-    !types.includes(sale.sale_type)
-  )
-    return false;
+  if (types.length > 0 && !types.includes("all") && !types.includes(sale.sale_type)) return false;
   return true;
 }
 
 /** Highest slab tier reached at this quantity, or null. */
-export function slabTier(
-  policy: PolicyMaster,
-  qty: number,
-): SlabTier | null {
+export function slabTier(policy: PolicyMaster, qty: number): SlabTier | null {
   if (policy.policy_type !== "slab" || !policy.slab?.length) return null;
-  const reached = policy.slab
-    .filter((t) => t.min_qty <= qty)
-    .sort((a, b) => b.min_qty - a.min_qty);
+  const reached = policy.slab.filter((t) => t.min_qty <= qty).sort((a, b) => b.min_qty - a.min_qty);
   return reached[0] ?? null;
 }
 
@@ -580,11 +546,8 @@ export function computeAccrualPreview(
 ): AccrualPreviewLine[] {
   const lines: (AccrualPreviewLine & { stacking: boolean })[] = [];
   for (const policy of policies) {
-    const matched = sale.items.filter((item) =>
-      policyMatchesItem(policy, sale, item),
-    );
-    if (matched.length === 0 || matched.length < (policy.min_qty || 1))
-      continue;
+    const matched = sale.items.filter((item) => policyMatchesItem(policy, sale, item));
+    if (matched.length === 0 || matched.length < (policy.min_qty || 1)) continue;
     const tier = slabTier(policy, matched.length);
     const fixed = tier ? tier.fixed_amount : policy.fixed_amount;
     const percent = tier ? tier.percent : policy.percent;
@@ -602,9 +565,7 @@ export function computeAccrualPreview(
         beneficiary: policy.beneficiary,
         funder: policy.funder,
         amount,
-        is_cashback:
-          policy.policy_type === "cashback" ||
-          policy.beneficiary === "customer",
+        is_cashback: policy.policy_type === "cashback" || policy.beneficiary === "customer",
         stacking: policy.stacking,
       });
     });
@@ -638,9 +599,7 @@ export function policyAgeingBucket(
   saleDate: string,
   today: string,
 ): "d0_30" | "d31_60" | "d61_90" | "d90_plus" {
-  const days = Math.floor(
-    (Date.parse(today) - Date.parse(saleDate)) / 86_400_000,
-  );
+  const days = Math.floor((Date.parse(today) - Date.parse(saleDate)) / 86_400_000);
   if (days <= 30) return "d0_30";
   if (days <= 60) return "d31_60";
   if (days <= 90) return "d61_90";
@@ -679,10 +638,7 @@ export function profitWithPolicy(input: {
     dealerFundedCost: round2(input.dealerFundedCost),
     writeoffLoss: round2(input.writeoffLoss),
     netProfit: round2(
-      grossProfit +
-        input.policyIncome -
-        input.dealerFundedCost -
-        input.writeoffLoss,
+      grossProfit + input.policyIncome - input.dealerFundedCost - input.writeoffLoss,
     ),
   };
 }
@@ -728,8 +684,7 @@ export function statementRows(
       row.total = round2(row.total + a.amount);
       row.settled = round2(row.settled + a.settled_amount);
       row.outstanding = round2(row.outstanding + a.outstanding);
-      if (a.cashback_given)
-        row.cashback_given = round2(row.cashback_given + a.amount);
+      if (a.cashback_given) row.cashback_given = round2(row.cashback_given + a.amount);
     }
     rows.set(key, row);
   }
@@ -744,8 +699,7 @@ export function parseSlabText(text: string): SlabTier[] | null {
     const line = rawLine.trim();
     if (!line) continue;
     const parts = line.split(/[,\s]+/).map((p) => Number(p));
-    if (parts.length < 2 || parts.some((p) => Number.isNaN(p) || p < 0))
-      return null;
+    if (parts.length < 2 || parts.some((p) => Number.isNaN(p) || p < 0)) return null;
     tiers.push({
       min_qty: Math.max(1, Math.round(parts[0] ?? 1)),
       fixed_amount: parts[1] ?? 0,
@@ -875,11 +829,7 @@ export function setPolicyClaimProof(
   });
 }
 
-export function setAccrualProof(
-  accrualId: string,
-  photoUrl: string,
-  note: string,
-): Promise<void> {
+export function setAccrualProof(accrualId: string, photoUrl: string, note: string): Promise<void> {
   return rpc<void>("set_accrual_proof", {
     _accrual: accrualId,
     _photo_url: orNull(photoUrl),
@@ -1040,9 +990,7 @@ export function releasePolicyClaimRemainder(
   });
 }
 
-export function reclaimRejectedAccrual(
-  accrualId: string,
-): Promise<Record<string, unknown>> {
+export function reclaimRejectedAccrual(accrualId: string): Promise<Record<string, unknown>> {
   return rpc("reclaim_rejected_accrual", { _accrual: accrualId });
 }
 
@@ -1074,10 +1022,7 @@ export function rejectOrWriteoffAccrual(
   });
 }
 
-export function reversePolicyAccrualsForSale(
-  saleId: string,
-  reason: string,
-): Promise<number> {
+export function reversePolicyAccrualsForSale(saleId: string, reason: string): Promise<number> {
   return rpc<number>("reverse_policy_accruals_for_sale", {
     _sale: saleId,
     _reason: reason,
