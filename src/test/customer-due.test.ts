@@ -78,8 +78,8 @@ describe("customer due: admins every branch, manager own branch (0108)", () => {
 
   it("journal carries idx 101 and backup knows the new tables", () => {
     expect(journal.entries.find((e) => e.idx === 101)?.tag).toBe("0101_customer_due_360");
-    expect(BACKUP_SCHEMA_VERSION).toBe(113);
-    expect(BACKUP_TABLES).toHaveLength(98);
+    expect(BACKUP_SCHEMA_VERSION).toBe(114);
+    expect(BACKUP_TABLES).toHaveLength(101);
     for (const t of [
       "customer_collections",
       "customer_collection_allocations",

@@ -236,6 +236,13 @@ export type DealerRaw = {
     due_date: string | null;
     submitted_on: string | null;
   }[];
+  /** 0114 price list (optional for older fixtures). */
+  priceChanges?: readonly { effective_from: string }[];
+  protectionClaims?: readonly {
+    status: string;
+    claim_amount: number | string;
+    policy_accrual_id: string | null;
+  }[];
   /** SR user id → display name. */
   srName: (userId: string) => string;
 };
@@ -310,6 +317,13 @@ export type DealerNightlySection = {
     /** Open claims not yet overdue: amount expected + nearest due date. */
     expectedClaimAmount: number;
     nextExpectedDueDate: string | null;
+  } | null;
+  /** 0114: null in the safe variant (dealer-price figures). */
+  price: {
+    changesToday: number;
+    protectionPending: number;
+    protectionPendingAmount: number;
+    protectionReceivable: number;
   } | null;
 };
 
@@ -730,6 +744,20 @@ export function shapeDealerNightlySection(raw: DealerRaw): DealerNightlySection 
       expectedClaimAmount: round2(expectedClaimAmount),
       nextExpectedDueDate,
     },
+    price: {
+      changesToday: (raw.priceChanges ?? []).filter((p) => day(p.effective_from) === date).length,
+      protectionPending: (raw.protectionClaims ?? []).filter((c) => c.status === "draft").length,
+      protectionPendingAmount: round2(
+        (raw.protectionClaims ?? [])
+          .filter((c) => c.status === "draft")
+          .reduce((s, c) => s + num(c.claim_amount), 0),
+      ),
+      protectionReceivable: round2(
+        (raw.protectionClaims ?? [])
+          .filter((c) => c.status === "approved")
+          .reduce((s, c) => s + num(c.claim_amount), 0),
+      ),
+    },
   };
 }
 
@@ -740,7 +768,7 @@ export function dealerSectionForVariant(
   section: DealerNightlySection,
   variant: DealerNightlyVariant,
 ): DealerNightlySection {
-  return variant === "full" ? section : { ...section, policy: null };
+  return variant === "full" ? section : { ...section, policy: null, price: null };
 }
 
 export function isDealerSectionEmpty(section: DealerNightlySection): boolean {
@@ -758,7 +786,11 @@ export function isDealerSectionEmpty(section: DealerNightlySection): boolean {
     sr.paidTotal === 0 &&
     sr.targetTotal === 0 &&
     sr.collectedMonthTotal === 0 &&
-    (!p || (p.receivableTotal === 0 && p.overdueClaims === 0 && p.expectedClaimAmount === 0))
+    (!p || (p.receivableTotal === 0 && p.overdueClaims === 0 && p.expectedClaimAmount === 0)) &&
+    (!section.price ||
+      (section.price.changesToday === 0 &&
+        section.price.protectionPending === 0 &&
+        section.price.protectionReceivable === 0))
   );
 }
 
@@ -833,6 +865,26 @@ export function dealerSummaryLines(
             : "নেই",
         highlight: p.overdueClaims > 0,
       },
+      ...(section.price && section.price.changesToday > 0
+        ? [{ label: "আজ দাম পরিবর্তন", value: `${section.price.changesToday}টি মডেল` }]
+        : []),
+      ...(section.price && section.price.protectionPending > 0
+        ? [
+            {
+              label: "দাম-সুরক্ষা দাবি অনুমোদনের অপেক্ষায়",
+              value: `${section.price.protectionPending}টি · ${formatDealerTaka(section.price.protectionPendingAmount)}`,
+              highlight: true,
+            },
+          ]
+        : []),
+      ...(section.price && section.price.protectionReceivable > 0
+        ? [
+            {
+              label: "দাম-সুরক্ষা দাবি (অনুমোদিত)",
+              value: formatDealerTaka(section.price.protectionReceivable),
+            },
+          ]
+        : []),
       ...(p.expectedClaimAmount > 0
         ? [
             {

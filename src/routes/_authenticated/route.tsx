@@ -48,6 +48,7 @@ import {
   MoonStar,
   Handshake,
   Gift,
+  Tags,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -100,6 +101,9 @@ const nav = [
   // (full), branch managers (view/apply own branch) and SRs (own
   // accruals only).
   { key: "policy-incentive", to: "/policy-incentive", label: "Policy & Incentive", icon: Gift },
+  // Price List 360 (0114): all staff view retailer/retail prices;
+  // dealer price masked server-side for SR/sales/branch managers.
+  { key: "price-list", to: "/price-list", label: "Price list", icon: Tags },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },

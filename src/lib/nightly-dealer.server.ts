@@ -50,6 +50,8 @@ export async function fetchDealerNightlySection(
     policyAccruals,
     policySettlements,
     policyClaims,
+    priceChanges,
+    protectionClaims,
     profiles,
   ] = await Promise.all([
     page<DealerRaw["retailers"][number]>(
@@ -171,6 +173,19 @@ export async function fetchDealerNightlySection(
         .select("id,brand,total_amount,approved_amount,status,due_date,submitted_on")
         .order("created_at"),
     ),
+    page<NonNullable<DealerRaw["priceChanges"]>[number]>(
+      admin
+        .from("product_prices")
+        .select("effective_from")
+        .eq("effective_from", date)
+        .order("effective_from"),
+    ),
+    page<NonNullable<DealerRaw["protectionClaims"]>[number]>(
+      admin
+        .from("price_protection_claims")
+        .select("status,claim_amount,policy_accrual_id")
+        .order("created_at"),
+    ),
     page<{ id: string; full_name: string | null }>(
       admin.from("profiles").select("id,full_name").order("full_name"),
     ),
@@ -198,6 +213,8 @@ export async function fetchDealerNightlySection(
     policyAccruals,
     policySettlements,
     policyClaims,
+    priceChanges,
+    protectionClaims,
     srName: (id) => names.get(id) ?? "SR",
   });
 }

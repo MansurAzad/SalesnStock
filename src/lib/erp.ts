@@ -97,7 +97,8 @@ export type MenuKey =
   | "my-shop-report"
   | "nightly-reports"
   | "customer-due"
-  | "policy-incentive";
+  | "policy-incentive"
+  | "price-list";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -227,6 +228,11 @@ export function canAccessMenu(
     return user.roles.some((role) =>
       ["super_admin", "dealer_admin", "branch_manager", "sr"].includes(role),
     );
+  // Price List 360 (0114): every staff role may view retailer /
+  // retail / minimum prices; dealer price is masked server-side
+  // for SR, sales and branch_manager. Manage is Super Admin +
+  // Dealer Admin only (RPC-enforced). Never extra_menus.
+  if (menu === "price-list") return user.roles.length > 0;
   if (menu === "nightly-reports")
     return user.roles.some((role) =>
       ["super_admin", "owner", "dealer_admin", "dealer_manager", "branch_manager"].includes(role),
@@ -272,6 +278,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
       "nightly-reports",
       "customer-due",
       "policy-incentive",
+      "price-list",
     ] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;

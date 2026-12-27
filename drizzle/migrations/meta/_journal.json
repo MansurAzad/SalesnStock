@@ -799,6 +799,13 @@
       "when": 1767500000000,
       "tag": "0113_dealer_accounting_method_sr_statement",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1767600000000,
+      "tag": "0114_price_list_360",
+      "breakpoints": true
     }
   ]
 }

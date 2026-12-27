@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { taka } from "@/lib/erp";
+import { fetchPriceList, isBelowMinimum } from "@/lib/price-list";
 import { useT } from "@/lib/i18n";
 import type { Retailer, RetailerSrAssignment } from "@/lib/retailers";
 import {
@@ -2050,6 +2051,19 @@ function CreditSaleDialog({
   const [overrideReason, setOverrideReason] = useState("");
   const [note, setNote] = useState("");
 
+  // 0114: retailer price from the price list is the default sale
+  // price (fallback: catalogue sale_price when offline/no row).
+  const priceList = useQuery({
+    queryKey: ["price-list", "retailer-default"],
+    queryFn: () => fetchPriceList(),
+    staleTime: 5 * 60_000,
+  });
+  const priceByProduct = useMemo(
+    () => new Map((priceList.data?.rows ?? []).map((r) => [r.product_id, r])),
+    [priceList.data],
+  );
+  const retailerPriceFor = (item: DealerStockItem) =>
+    priceByProduct.get(item.product_id)?.retailer_price ?? item.sale_price;
   const assignment = assignments.find((a) => a.id === assignmentId);
   const retailer = assignment ? retailerById.get(assignment.retailer_id) : undefined;
   const discountPct = num(retailer?.discount_pct);
@@ -2104,6 +2118,20 @@ function CreditSaleDialog({
       );
     else if (overLimit && !overrideReason.trim())
       errors.push("Credit limit will be exceeded — give an override reason");
+    // 0114: a price changed from the retailer list price, or below
+    // the minimum selling price, needs an override reason (the
+    // server enforces below-minimum and audit-logs overrides).
+    const priceChanged = items.some((i) => {
+      const item = stock.find((s) => s.id === i.item_id);
+      if (!item) return false;
+      const list = priceByProduct.get(item.product_id);
+      return (
+        isBelowMinimum(i.price, list?.min_price ?? null) ||
+        (list?.retailer_price != null && i.price !== list.retailer_price)
+      );
+    });
+    if (priceChanged && !overrideReason.trim())
+      errors.push("Price changed from the retailer price list — give an override reason");
     if (errors.length) {
       toast.error(errors.map((e) => t(e)).join(" · "));
       return;
@@ -2212,7 +2240,8 @@ function CreditSaleDialog({
                         onChange={(e) =>
                           setChosen((prev) => {
                             const next = { ...prev };
-                            if (e.target.checked) next[item.id] = String(item.sale_price || "");
+                            if (e.target.checked)
+                              next[item.id] = String(retailerPriceFor(item) || "");
                             else delete next[item.id];
                             return next;
                           })
@@ -2238,7 +2267,7 @@ function CreditSaleDialog({
                         }
                       />
                     ) : (
-                      <span className="text-muted-foreground">{taka(item.sale_price)}</span>
+                      <span className="text-muted-foreground">{taka(retailerPriceFor(item))}</span>
                     )}
                   </div>
                 );
@@ -2309,7 +2338,9 @@ function CreditSaleDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="credit-sale-override">{t("Override reason (if over limit)")}</Label>
+            <Label htmlFor="credit-sale-override">
+              {t("Override reason (over limit or price changed)")}
+            </Label>
             <Input
               id="credit-sale-override"
               value={overrideReason}
