@@ -145,7 +145,7 @@ describe("migration 0094 contract", () => {
       idx: 94,
       tag: "0094_supplier_accounts",
     });
-    expect(BACKUP_SCHEMA_VERSION).toBe(114);
+    expect(BACKUP_SCHEMA_VERSION).toBe(115);
     expect(BACKUP_TABLES).toHaveLength(101);
     expect(BACKUP_TABLES).toContain("supplier_account_entries");
     expect(BACKUP_TABLES).toContain("supplier_entry_allocations");

@@ -24,7 +24,7 @@ describe("0113 migration wiring", () => {
       tag: "0113_dealer_accounting_method_sr_statement",
     });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 112 });
-    expect(BACKUP_SCHEMA_VERSION).toBe(114);
+    expect(BACKUP_SCHEMA_VERSION).toBe(115);
   });
 
   it("Accounts page is byte-identical (ba7e95d4…)", () => {
