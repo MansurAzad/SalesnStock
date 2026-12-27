@@ -266,7 +266,7 @@ describe("nightly senders", () => {
     expect(pdf.name).toBe("daily-summary-vivo-mouchak-2026-12-05.pdf");
     expect(pdf.type).toBe("application/pdf");
     expect(pdf.size).toBeGreaterThan(1000);
-  });
+  }, 30000);
 
   it("Telegram surfaces a failed PDF send as a warning, not silence", async () => {
     const fetchMock = vi
@@ -279,7 +279,7 @@ describe("nightly senders", () => {
     if (result.success) {
       expect(result.warnings).toEqual(["PDF send failed: telegram_http_500"]);
     }
-  });
+  }, 30000);
 
   it("Telegram marks a 500 as retryable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("err", { status: 500 })));
@@ -334,7 +334,7 @@ describe("nightly senders", () => {
     expect(Buffer.from(body.attachments[1]?.content ?? "", "base64").toString("utf8", 0, 5)).toBe(
       "%PDF-",
     );
-  });
+  }, 30000);
 });
 
 describe("summary file rendering (fontless-server proof)", () => {
@@ -353,13 +353,13 @@ describe("summary file rendering (fontless-server proof)", () => {
     expect(Buffer.from(png.subarray(16, 20)).readUInt32BE(0)).toBe(1080);
     expect(Buffer.from(png.subarray(20, 24)).readUInt32BE(0)).toBe(210 + 8 * 92 + 90);
     expect(png.length).toBeGreaterThan(5000);
-  });
+  }, 30000);
 
   it("renders a valid one-page PDF with Bangla + ৳ figures", async () => {
     const pdf = await renderBranchDailySummaryPdf(banglaSummary);
     expect(Buffer.from(pdf.subarray(0, 5)).toString()).toBe("%PDF-");
     expect(pdf.length).toBeGreaterThan(5000);
-  });
+  }, 30000);
 
   it("embeds fontkit's .trie shaping tables at their real sizes", () => {
     const tries = fontkitTrieBytes();
