@@ -132,9 +132,14 @@ function validateOperation(value: unknown, userId: string): asserts value is Out
     typeof operation.client_ref !== "string" ||
     operation.client_ref.length < 1 ||
     operation.client_ref.length > 100 ||
-    !["sale", "kisti", "expense", "retailer_credit_sale", "retailer_collection"].includes(
-      operation.kind ?? "",
-    ) ||
+    ![
+      "sale",
+      "kisti",
+      "expense",
+      "retailer_credit_sale",
+      "retailer_collection",
+      "accessory_sale",
+    ].includes(operation.kind ?? "") ||
     !operation.payload ||
     typeof operation.payload !== "object" ||
     Array.isArray(operation.payload) ||

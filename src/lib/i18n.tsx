@@ -127,6 +127,33 @@ const dict: Record<string, string> = {
   "Super Admin only. The forgiven due becomes payable again.":
     "শুধু Super Admin পারবেন। মাফ করা বাকি আবার পরিশোধযোগ্য হবে।",
   "Repair missing retailer accruals": "রিটেইলারের বাদ পড়া পলিসি পাওনা ঠিক করুন",
+  // 0113: supplier/accessory payment method + SR income statement.
+  "SR income statement": "SR আয়ের বিবরণী",
+  "Commission + policy incentive in one statement": "কমিশন + পলিসি ইনসেন্টিভ এক বিবরণীতে",
+  "Collection commission and policy incentive together. Direct-brand incentive is paid by the brand; via-dealer-house incentive is payable by the dealer house.":
+    "আদায় কমিশন ও পলিসি ইনসেন্টিভ একসাথে। সরাসরি ব্র্যান্ডের ইনসেন্টিভ ব্র্যান্ড দেয়; ডিলার হাউসের মাধ্যমে ইনসেন্টিভ ডিলার হাউস দেয়।",
+  "Select an SR to see the statement.": "বিবরণী দেখতে একজন SR বাছাই করুন।",
+  "Retailer collection commission": "রিটেইলার আদায় কমিশন",
+  "Policy incentive via dealer house": "ডিলার হাউসের মাধ্যমে পলিসি ইনসেন্টিভ",
+  "Policy incentive direct from brand": "ব্র্যান্ড থেকে সরাসরি পলিসি ইনসেন্টিভ",
+  Earned: "অর্জিত",
+  "Total earned": "মোট অর্জিত",
+  "Brand received (via dealer house)": "ব্র্যান্ড থেকে প্রাপ্ত (ডিলার হাউসের মাধ্যমে)",
+  "Claim submitted": "দাবি জমা দেওয়া",
+  "No income in this period.": "এই সময়ে কোনো আয় নেই।",
+  "Accessory sale (offline)": "অ্যাক্সেসরিজ বিক্রয় (অফলাইন)",
+  "Offline — accessory sale saved on this device and will sync when internet returns":
+    "অফলাইন — অ্যাক্সেসরিজ বিক্রয় এই ডিভাইসে সংরক্ষিত হয়েছে, ইন্টারনেট ফিরলেই সিঙ্ক হবে",
+  "Reference (bKash / bank / card no.)": "রেফারেন্স (bKash / ব্যাংক / কার্ড নম্বর)",
+  "Transaction ID / reference": "লেনদেন আইডি / রেফারেন্স",
+  "Only cash counts in Daily Cash. bKash / Nagad / bank / card money goes to its own account.":
+    "শুধু নগদ টাকা Daily Cash-এ গণনা হয়। bKash / Nagad / ব্যাংক / কার্ডের টাকা নিজ নিজ হিসাবে যায়।",
+  "Reason the cheque bounced": "চেক বাউন্স হওয়ার কারণ",
+  "Edit payment": "পেমেন্ট সম্পাদনা",
+  "Payment updated": "পেমেন্ট হালনাগাদ হয়েছে",
+  "Correct the payment method of this accessory sale. Daily Cash follows the method.":
+    "এই অ্যাক্সেসরিজ বিক্রয়ের পেমেন্ট পদ্ধতি ঠিক করুন। Daily Cash পদ্ধতি অনুযায়ী হিসাব হবে।",
+  Section: "অংশ",
   // 0112: internal transfer ledger (house <-> shop).
   "Internal transfer ledger": "অভ্যন্তরীণ ট্রান্সফার লেজার",
   "Internal transfer voucher": "অভ্যন্তরীণ ট্রান্সফার ভাউচার",

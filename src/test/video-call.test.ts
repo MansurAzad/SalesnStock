@@ -21,7 +21,7 @@ describe("video calls migration (0098)", () => {
     const at = journal.entries.findIndex((e) => e.idx === 98);
     expect(journal.entries[at]).toMatchObject({ idx: 98, tag: "0098_video_calls" });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 97, tag: "0097_full_accounting" });
-    expect(BACKUP_SCHEMA_VERSION).toBe(112);
+    expect(BACKUP_SCHEMA_VERSION).toBe(113);
     expect(BACKUP_TABLES).toContain("chat_calls");
     expect(BACKUP_TABLES).toHaveLength(98);
   });

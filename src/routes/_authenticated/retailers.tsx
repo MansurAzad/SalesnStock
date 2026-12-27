@@ -36,6 +36,7 @@ import {
 } from "@/lib/retailers";
 import { RetailerCreditSection } from "@/components/RetailerCreditSection";
 import { SrWorklistSection } from "@/components/SrWorklistSection";
+import { SrIncomeStatementSection } from "@/components/SrIncomeStatementSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -597,6 +598,13 @@ function RetailersPage() {
           srName={srName}
           approver={approver}
           reader={reader}
+        />
+      )}
+
+      {(reader || isSrOnly) && (
+        <SrIncomeStatementSection
+          me={me ? { id: me.id, roles: me.roles } : null}
+          srUsers={srUsers}
         />
       )}
 

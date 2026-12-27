@@ -4,8 +4,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 
 /**
- * Offline outbox: sales, expenses and retailer credit sales/collections
- * (0111) made without internet are stored on this device and sent to the
+ * Offline outbox: sales, expenses, retailer credit sales/collections
+ * (0111) and accessory sales (0113, method + reference in the payload)
+ * made without internet are stored on this device and sent to the
  * server (apply_offline_op) when online.
  * The server applies each op once (client_ref) and records clashes as "conflict"
  * — first sync wins. A retailer credit sale replay calls the public
@@ -31,7 +32,8 @@ import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
  * read-merge-write across tabs where available; the merge alone still
  * protects the common case where they are not.
  */
-export type OpKind = "sale" | "kisti" | "expense" | "retailer_credit_sale" | "retailer_collection";
+export type OpKind =
+  "sale" | "kisti" | "expense" | "retailer_credit_sale" | "retailer_collection" | "accessory_sale";
 export type OutboxOp = {
   client_ref: string;
   kind: OpKind;

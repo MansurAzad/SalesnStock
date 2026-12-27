@@ -464,7 +464,7 @@ describe("migration 0102", () => {
 
   it("journal idx 102 and backup knows the new tables", () => {
     expect(journal.entries.find((e) => e.idx === 102)?.tag).toBe("0102_policy_incentive_360");
-    expect(BACKUP_SCHEMA_VERSION).toBe(112);
+    expect(BACKUP_SCHEMA_VERSION).toBe(113);
     expect(BACKUP_TABLES).toHaveLength(98);
     for (const t of ["policy_master", "policy_claims", "policy_accruals", "policy_settlements"]) {
       expect(BACKUP_TABLES).toContain(t);
@@ -505,7 +505,7 @@ describe("migration 0103 follow-up answers", () => {
     expect(mig103).toContain("tr_policy_reverse_on_sale_return");
     expect(mig103).toContain("Auto-reversed: sale returned");
     expect(journal.entries.find((e) => e.idx === 103)?.tag).toBe("0103_policy_answers");
-    expect(BACKUP_SCHEMA_VERSION).toBe(112);
+    expect(BACKUP_SCHEMA_VERSION).toBe(113);
     expect(BACKUP_TABLES).toHaveLength(98);
     expect(BACKUP_TABLES).toContain("brand_bank_accounts");
     expect(mig103).toContain("backup allowlist is not 90 tables");
