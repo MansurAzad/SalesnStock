@@ -806,6 +806,13 @@
       "when": 1767600000000,
       "tag": "0114_price_list_360",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1767700000000,
+      "tag": "0115_price_seq_ordering",
+      "breakpoints": true
     }
   ]
 }

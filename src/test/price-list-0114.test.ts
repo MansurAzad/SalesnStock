@@ -23,6 +23,7 @@ import {
   type DealerRaw,
 } from "@/lib/nightly-dealer";
 import mig from "../../drizzle/migrations/0114_price_list_360.sql?raw";
+import mig115 from "../../drizzle/migrations/0115_price_seq_ordering.sql?raw";
 import journal from "../../drizzle/migrations/meta/_journal.json";
 import accountsRaw from "../routes/_authenticated/accounts.tsx?raw";
 import posRaw from "../routes/_authenticated/pos.tsx?raw";
@@ -54,13 +55,24 @@ describe("0114 migration wiring", () => {
     const at = journal.entries.findIndex((e) => e.idx === 114);
     expect(journal.entries[at]).toMatchObject({ idx: 114, tag: "0114_price_list_360" });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 113 });
-    expect(BACKUP_SCHEMA_VERSION).toBe(114);
+    expect(journal.entries[at + 1]).toMatchObject({
+      idx: 115,
+      tag: "0115_price_seq_ordering",
+    });
+    expect(BACKUP_SCHEMA_VERSION).toBe(115);
     expect(BACKUP_TABLES).toHaveLength(101);
     for (const t of ["product_prices", "price_protection_claims", "price_protection_lines"]) {
       expect(BACKUP_TABLES).toContain(t);
       expect(BACKUP_TABLE_SINCE[t]).toBe(114);
       expect(mig).toContain(`'${t}'`);
     }
+  });
+
+  it("0115 seq ordering fixes same-transaction price rows", () => {
+    expect(mig115).toContain("product_prices_seq");
+    expect(mig115).toContain("pp.seq DESC");
+    expect(mig115).toContain("(x.effective_from, x.seq) < (pp.effective_from, pp.seq)");
+    expect(mig115).not.toContain("x.created_at DESC");
   });
 
   it("Accounts page is byte-identical (ba7e95d4…)", () => {

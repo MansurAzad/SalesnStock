@@ -311,7 +311,7 @@ describe("0097 migration contract", () => {
     const at = entries.findIndex((e) => e.idx === 97);
     expect(entries[at]).toMatchObject({ idx: 97, tag: "0097_full_accounting" });
     expect(entries[at - 1]).toMatchObject({ idx: 96 });
-    expect(BACKUP_SCHEMA_VERSION).toBe(114);
+    expect(BACKUP_SCHEMA_VERSION).toBe(115);
     expect(BACKUP_TABLES).toHaveLength(101);
     for (const t of [
       "chart_of_accounts",
