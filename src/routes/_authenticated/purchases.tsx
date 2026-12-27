@@ -375,7 +375,7 @@ function Receive({ branch }: { branch: string }) {
         {sel && (
           <p className="text-xs text-muted-foreground">
             {seeCost && productCosts?.get(sel.id) !== undefined
-              ? `Dealer/purchase price ${taka(productCosts.get(sel.id))} · `
+              ? `Dealer price (price list) ${taka(productCosts.get(sel.id))} · `
               : ""}
             Retail price {taka(sel.sale_price)}
           </p>

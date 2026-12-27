@@ -32,6 +32,7 @@ import { Route as AuthenticatedMyShopReportRouteImport } from './routes/_authent
 import { Route as AuthenticatedNightlyReportsRouteImport } from './routes/_authenticated/nightly-reports'
 import { Route as AuthenticatedPolicyIncentiveRouteImport } from './routes/_authenticated/policy-incentive'
 import { Route as AuthenticatedPosRouteImport } from './routes/_authenticated/pos'
+import { Route as AuthenticatedPriceListRouteImport } from './routes/_authenticated/price-list'
 import { Route as AuthenticatedPurchasesRouteImport } from './routes/_authenticated/purchases'
 import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticated/reports'
 import { Route as AuthenticatedRetailersRouteImport } from './routes/_authenticated/retailers'
@@ -183,6 +184,11 @@ const AuthenticatedPolicyIncentiveRoute =
 const AuthenticatedPosRoute = AuthenticatedPosRouteImport.update({
   id: '/pos',
   path: '/pos',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedPriceListRoute = AuthenticatedPriceListRouteImport.update({
+  id: '/price-list',
+  path: '/price-list',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedPurchasesRoute = AuthenticatedPurchasesRouteImport.update({
@@ -377,6 +383,7 @@ export interface FileRoutesByFullPath {
   '/nightly-reports': typeof AuthenticatedNightlyReportsRoute
   '/policy-incentive': typeof AuthenticatedPolicyIncentiveRoute
   '/pos': typeof AuthenticatedPosRoute
+  '/price-list': typeof AuthenticatedPriceListRoute
   '/purchases': typeof AuthenticatedPurchasesRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/retailers': typeof AuthenticatedRetailersRoute
@@ -433,6 +440,7 @@ export interface FileRoutesByTo {
   '/nightly-reports': typeof AuthenticatedNightlyReportsRoute
   '/policy-incentive': typeof AuthenticatedPolicyIncentiveRoute
   '/pos': typeof AuthenticatedPosRoute
+  '/price-list': typeof AuthenticatedPriceListRoute
   '/purchases': typeof AuthenticatedPurchasesRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/retailers': typeof AuthenticatedRetailersRoute
@@ -491,6 +499,7 @@ export interface FileRoutesById {
   '/_authenticated/nightly-reports': typeof AuthenticatedNightlyReportsRoute
   '/_authenticated/policy-incentive': typeof AuthenticatedPolicyIncentiveRoute
   '/_authenticated/pos': typeof AuthenticatedPosRoute
+  '/_authenticated/price-list': typeof AuthenticatedPriceListRoute
   '/_authenticated/purchases': typeof AuthenticatedPurchasesRoute
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
   '/_authenticated/retailers': typeof AuthenticatedRetailersRoute
@@ -549,6 +558,7 @@ export interface FileRouteTypes {
     | '/nightly-reports'
     | '/policy-incentive'
     | '/pos'
+    | '/price-list'
     | '/purchases'
     | '/reports'
     | '/retailers'
@@ -605,6 +615,7 @@ export interface FileRouteTypes {
     | '/nightly-reports'
     | '/policy-incentive'
     | '/pos'
+    | '/price-list'
     | '/purchases'
     | '/reports'
     | '/retailers'
@@ -662,6 +673,7 @@ export interface FileRouteTypes {
     | '/_authenticated/nightly-reports'
     | '/_authenticated/policy-incentive'
     | '/_authenticated/pos'
+    | '/_authenticated/price-list'
     | '/_authenticated/purchases'
     | '/_authenticated/reports'
     | '/_authenticated/retailers'
@@ -881,6 +893,13 @@ declare module '@tanstack/react-router' {
       path: '/pos'
       fullPath: '/pos'
       preLoaderRoute: typeof AuthenticatedPosRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/price-list': {
+      id: '/_authenticated/price-list'
+      path: '/price-list'
+      fullPath: '/price-list'
+      preLoaderRoute: typeof AuthenticatedPriceListRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/purchases': {
@@ -1131,6 +1150,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedNightlyReportsRoute: typeof AuthenticatedNightlyReportsRoute
   AuthenticatedPolicyIncentiveRoute: typeof AuthenticatedPolicyIncentiveRoute
   AuthenticatedPosRoute: typeof AuthenticatedPosRoute
+  AuthenticatedPriceListRoute: typeof AuthenticatedPriceListRoute
   AuthenticatedPurchasesRoute: typeof AuthenticatedPurchasesRoute
   AuthenticatedReportsRoute: typeof AuthenticatedReportsRoute
   AuthenticatedRetailersRoute: typeof AuthenticatedRetailersRoute
@@ -1168,6 +1188,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedNightlyReportsRoute: AuthenticatedNightlyReportsRoute,
   AuthenticatedPolicyIncentiveRoute: AuthenticatedPolicyIncentiveRoute,
   AuthenticatedPosRoute: AuthenticatedPosRoute,
+  AuthenticatedPriceListRoute: AuthenticatedPriceListRoute,
   AuthenticatedPurchasesRoute: AuthenticatedPurchasesRoute,
   AuthenticatedReportsRoute: AuthenticatedReportsRoute,
   AuthenticatedRetailersRoute: AuthenticatedRetailersRoute,

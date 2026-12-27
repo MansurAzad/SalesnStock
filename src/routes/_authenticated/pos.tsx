@@ -28,6 +28,7 @@ import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { calculatePartnerFinancing } from "@/lib/partner-financing";
 import { belowCostMessage, posDiscountNeedsApproval } from "@/lib/pos-discount";
 import { itemBelowCost } from "@/lib/cost";
+import { fetchPriceList, isBelowMinimum } from "@/lib/price-list";
 import {
   canAdminCustomerDue,
   canUseCustomerDueAtBranch,
@@ -58,6 +59,8 @@ type CartLine = {
   product_id: string | null;
   price: number;
   list_price: number;
+  // 0114 minimum selling price from the price list (null = none).
+  min_price: number | null;
   // No cost field: purchase_price is not readable by the client at all
   // (migration 0091). The below-cost check asks the item_below_cost RPC,
   // which answers a boolean and reveals no amount.
@@ -141,6 +144,14 @@ function POS() {
     },
   });
   const maxDiscountPct = Number(branches.find((b) => b.id === branch)?.max_discount_pct ?? 0);
+  // 0114: retail price + minimum from the price list (fallback:
+  // catalogue sale_price when offline / no price row).
+  const priceList = useQuery({
+    queryKey: ["price-list", "pos-default"],
+    queryFn: () => fetchPriceList(),
+    staleTime: 5 * 60_000,
+  });
+  const priceByProduct = new Map((priceList.data?.rows ?? []).map((r) => [r.product_id, r]));
 
   const soldOffline = offlineSoldIds(box.ops);
   const stock = allStock.filter((i) => !soldOffline.has(i.id));
@@ -280,7 +291,8 @@ function POS() {
   const belowCostPending =
     cart.length > 0 &&
     (debouncedBelowCostSnapshot !== belowCostSnapshot || belowCostQuery.isLoading);
-  const needsReason = discountAmount > 0 || effectiveDiscount > 0 || belowCost;
+  const belowMinimum = cart.some((c) => isBelowMinimum(c.price, c.min_price));
+  const needsReason = discountAmount > 0 || effectiveDiscount > 0 || belowCost || belowMinimum;
   // L-5: mirrors the server's own limit check (see src/lib/pos-discount.ts)
   // — effective discount vs the catalogue subtotal for cash sales, and for
   // partner sales the down-payment discount vs the down payment as well.
@@ -344,8 +356,19 @@ function POS() {
               brand: it.products?.brand ?? "",
               model: it.products?.model ?? "",
               product_id: it.products?.id ?? null,
-              price: Number(it.products?.sale_price ?? 0),
-              list_price: Number(it.products?.sale_price ?? 0),
+              price: Number(
+                (it.products?.id ? priceByProduct.get(it.products.id)?.retail_price : null) ??
+                  it.products?.sale_price ??
+                  0,
+              ),
+              list_price: Number(
+                (it.products?.id ? priceByProduct.get(it.products.id)?.retail_price : null) ??
+                  it.products?.sale_price ??
+                  0,
+              ),
+              min_price: it.products?.id
+                ? (priceByProduct.get(it.products.id)?.min_price ?? null)
+                : null,
             },
           ],
     );
@@ -362,7 +385,12 @@ function POS() {
         phone,
         cust_name: custName.trim() || matchedExisting?.name || "",
         nid,
-        items: cart.map((c) => ({ item_id: c.item_id, price: c.price })),
+        items: cart.map((c) => ({
+          item_id: c.item_id,
+          price: c.price,
+          list_price: c.list_price,
+          min_price: c.min_price,
+        })),
         discount: discountAmount,
         paid: saleType === "cash" ? total : downPayment,
         method,
@@ -707,6 +735,12 @@ function POS() {
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="e.g. Eid campaign, loyal customer"
                 />
+                {belowMinimum && (
+                  <p className="mt-1 text-xs text-destructive">
+                    Below minimum selling price — give an override reason. The server also checks
+                    this.
+                  </p>
+                )}
                 {belowCost && (
                   <p className="mt-1 text-xs text-destructive">
                     {/* L-21 + 0091: the client never holds the amount

@@ -6,7 +6,7 @@
  * and the auto-backup schedule live here so the Settings UI, the
  * server routes and the tests all share ONE definition. The server
  * half (zip, snapshot RPC, storage transfer) is admin-backup.server.ts;
- * the database half is migration 0089 (extended by 0092-0113), whose allowlist must match
+ * the database half is migration 0089 (extended by 0092-0114), whose allowlist must match
  * BACKUP_TABLES below (a completeness test parses every migration's
  * CREATE TABLE and fails if a public table is unclassified).
  *
@@ -24,13 +24,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0113). */
-export const BACKUP_SCHEMA_VERSION = 113;
+/** Highest migration the backup format understands (0114). */
+export const BACKUP_SCHEMA_VERSION = 114;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 98 application tables in FK-safe INSERT order (parents first).
+ * All 101 application tables in FK-safe INSERT order (parents first).
  * brand_bank_accounts precedes policy_claims (claim bank_account_id FK).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
@@ -133,6 +133,11 @@ export const BACKUP_TABLES = [
   "internal_transfer_lines",
   "internal_transfer_settlements",
   "internal_transfer_allocations",
+  // 0114 price list (product_prices after products; claims after
+  // policy_accruals; lines after claims).
+  "product_prices",
+  "price_protection_claims",
+  "price_protection_lines",
   // Legacy live-only tables (see LEGACY_LIVE_ONLY_TABLES below).
   "transfers",
   "employee_attendance",
@@ -189,6 +194,9 @@ export const BACKUP_TABLE_SINCE: Record<string, number> = {
   internal_transfer_lines: 112,
   internal_transfer_settlements: 112,
   internal_transfer_allocations: 112,
+  product_prices: 114,
+  price_protection_claims: 114,
+  price_protection_lines: 114,
 };
 
 /** Tables a backup of this schemaVersion must list. */
