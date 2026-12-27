@@ -11,6 +11,8 @@ import {
   type RetailerCollectionAllocation,
   type RetailerCreditSale,
   type RetailerLedgerEntry,
+  type RetailerWriteOff,
+  type RetailerWriteOffAllocation,
 } from "@/lib/retailer-credit";
 import {
   CUSTOM_COLUMN_LABELS,
@@ -72,6 +74,8 @@ export type RetailerReportsSectionProps = {
   sales: RetailerCreditSale[];
   collections: RetailerCollection[];
   allocations: RetailerCollectionAllocation[];
+  writeOffs?: RetailerWriteOff[];
+  writeOffAllocations?: RetailerWriteOffAllocation[];
   ledger: RetailerLedgerEntry[];
   srName: (userId: string) => string;
   today: string;
@@ -82,6 +86,11 @@ export type RetailerReportsSectionProps = {
 export function RetailerReportsSection(props: RetailerReportsSectionProps) {
   const { t } = useT();
   const { retailers, assignments, sales, collections, allocations, ledger, srName, today } = props;
+  const writeOffs = useMemo(() => props.writeOffs ?? [], [props.writeOffs]);
+  const writeOffAllocations = useMemo(
+    () => props.writeOffAllocations ?? [],
+    [props.writeOffAllocations],
+  );
   const [filters, setFilters] = useState<RetailerReportFilters>(EMPTY_REPORT_FILTERS);
   const [groupBy, setGroupBy] = useState<ReportGroupBy>("sr");
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -103,10 +112,21 @@ export function RetailerReportsSection(props: RetailerReportsSectionProps) {
         sales,
         collections,
         allocations,
+        writeOffAllocations,
         filters,
         today,
       }),
-    [retailers, assignments, ledger, sales, collections, allocations, filters, today],
+    [
+      retailers,
+      assignments,
+      ledger,
+      sales,
+      collections,
+      allocations,
+      writeOffAllocations,
+      filters,
+      today,
+    ],
   );
   const balanceRows = useMemo(() => retailerBalanceRows(rows), [rows]);
   const totals = useMemo(() => reportTotals(rows), [rows]);
@@ -125,7 +145,15 @@ export function RetailerReportsSection(props: RetailerReportsSectionProps) {
   const retailerById = useMemo(() => new Map(retailers.map((r) => [r.id, r])), [retailers]);
 
   function ageingSheet() {
-    const aging = agingReport({ sales, allocations, assignments, collections, today });
+    const aging = agingReport({
+      sales,
+      allocations,
+      assignments,
+      collections,
+      today,
+      writeOffs,
+      writeOffAllocations,
+    });
     const assignmentById = new Map(assignments.map((a) => [a.id, a]));
     return tableSheet(
       "Due ageing",
@@ -169,7 +197,7 @@ export function RetailerReportsSection(props: RetailerReportsSectionProps) {
   }
 
   function overdueSheet() {
-    const reminders = dueReminders(sales, allocations, today, collections);
+    const reminders = dueReminders(sales, allocations, today, collections, writeOffAllocations);
     return tableSheet(
       "Overdue list",
       ["Retailer", "Invoice", "Brand", "SR", "Due date", "Days overdue", "Balance due"],
@@ -273,7 +301,15 @@ export function RetailerReportsSection(props: RetailerReportsSectionProps) {
   }
 
   function printAgeingOverdue() {
-    const aging = agingReport({ sales, allocations, assignments, collections, today });
+    const aging = agingReport({
+      sales,
+      allocations,
+      assignments,
+      collections,
+      today,
+      writeOffs,
+      writeOffAllocations,
+    });
     const assignmentById = new Map(assignments.map((a) => [a.id, a]));
     printTable(
       t("Due ageing"),

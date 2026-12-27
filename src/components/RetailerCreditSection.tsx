@@ -18,6 +18,7 @@ import type { Retailer, RetailerSrAssignment } from "@/lib/retailers";
 import {
   RETAILER_METHOD_LABELS,
   RETAILER_PAYMENT_METHODS,
+  activeWriteOffAllocations,
   agingReport,
   assignmentBalances,
   canTransactAssignment,
@@ -36,6 +37,8 @@ import {
   fetchRetailerCreditSaleItems,
   fetchRetailerCreditSales,
   fetchRetailerLedger,
+  fetchRetailerWriteOffAllocations,
+  fetchRetailerWriteOffs,
   fetchSrCommissionAccruals,
   fifoAllocationPreview,
   isReturnedSale,
@@ -43,8 +46,10 @@ import {
   num,
   openingUnpaidPerAssignment,
   recordRetailerCollection,
+  recordRetailerWriteOff,
   returnRetailerCreditSale,
   saleBalance,
+  saleWrittenOff,
   salePaidTotal,
   searchStock,
   setRetailerChequeStatus,
@@ -56,12 +61,16 @@ import {
   validateCollectionInput,
   validateCreditSaleInput,
   validateReason,
+  validateWriteOffInput,
+  voidRetailerWriteOff,
   whatsappLink,
   type AllocationDraft,
   type DealerStockItem,
   type RetailerCollection,
   type RetailerCreditSale,
   type RetailerCreditSaleItem,
+  type RetailerWriteOff,
+  type RetailerWriteOffAllocation,
 } from "@/lib/retailer-credit";
 import { statementInRange, tableSheet } from "@/lib/retailer-reports";
 import { downloadXlsx } from "@/lib/xlsx";
@@ -144,7 +153,8 @@ type ReasonAction =
   | { kind: "return-sale"; sale: RetailerCreditSale }
   | { kind: "delete-collection"; collection: RetailerCollection }
   | { kind: "cheque-clear"; collection: RetailerCollection }
-  | { kind: "cheque-bounce"; collection: RetailerCollection };
+  | { kind: "cheque-bounce"; collection: RetailerCollection }
+  | { kind: "void-writeoff"; writeOff: RetailerWriteOff };
 
 export function RetailerCreditSection({
   retailers,
@@ -169,6 +179,7 @@ export function RetailerCreditSection({
   const [editSale, setEditSale] = useState<RetailerCreditSale | null>(null);
   const [reasonAction, setReasonAction] = useState<ReasonAction | null>(null);
   const [lastResult, setLastResult] = useState<LastResult | null>(null);
+  const [writeOffOpen, setWriteOffOpen] = useState(false);
   const [statementFrom, setStatementFrom] = useState("");
   const [statementTo, setStatementTo] = useState("");
 
@@ -196,6 +207,16 @@ export function RetailerCreditSection({
     queryFn: fetchRetailerLedger,
     retry: false,
   });
+  const writeOffsQuery = useQuery({
+    queryKey: ["retailer-credit-write-offs"],
+    queryFn: fetchRetailerWriteOffs,
+    retry: false,
+  });
+  const writeOffAllocationsQuery = useQuery({
+    queryKey: ["retailer-credit-write-off-allocations"],
+    queryFn: fetchRetailerWriteOffAllocations,
+    retry: false,
+  });
   const commissionsQuery = useQuery({
     queryKey: ["retailer-credit-commissions"],
     queryFn: fetchSrCommissionAccruals,
@@ -213,6 +234,15 @@ export function RetailerCreditSection({
   const allocations = useMemo(() => allocationsQuery.data ?? [], [allocationsQuery.data]);
   const ledger = useMemo(() => ledgerQuery.data ?? [], [ledgerQuery.data]);
   const commissions = useMemo(() => commissionsQuery.data ?? [], [commissionsQuery.data]);
+  const writeOffs = useMemo(() => writeOffsQuery.data ?? [], [writeOffsQuery.data]);
+  const writeOffAllocationsAll = useMemo(
+    () => writeOffAllocationsQuery.data ?? [],
+    [writeOffAllocationsQuery.data],
+  );
+  const writeOffAllocations = useMemo(
+    () => activeWriteOffAllocations(writeOffs, writeOffAllocationsAll),
+    [writeOffs, writeOffAllocationsAll],
+  );
   const stock = useMemo(() => stockQuery.data ?? [], [stockQuery.data]);
 
   const retailerById = useMemo(() => new Map(retailers.map((r) => [r.id, r])), [retailers]);
@@ -229,16 +259,32 @@ export function RetailerCreditSection({
 
   const balances = useMemo(() => assignmentBalances(ledger), [ledger]);
   const openingUnpaid = useMemo(
-    () => openingUnpaidPerAssignment(assignments, collections, allocations),
-    [assignments, collections, allocations],
+    () =>
+      openingUnpaidPerAssignment(
+        assignments,
+        collections,
+        allocations,
+        writeOffs,
+        writeOffAllocations,
+      ),
+    [assignments, collections, allocations, writeOffs, writeOffAllocations],
   );
   const aging = useMemo(
-    () => agingReport({ sales, allocations, assignments, collections, today }),
-    [sales, allocations, assignments, collections, today],
+    () =>
+      agingReport({
+        sales,
+        allocations,
+        assignments,
+        collections,
+        today,
+        writeOffs,
+        writeOffAllocations,
+      }),
+    [sales, allocations, assignments, collections, today, writeOffs, writeOffAllocations],
   );
   const reminders = useMemo(
-    () => dueReminders(sales, allocations, today, collections),
-    [sales, allocations, today, collections],
+    () => dueReminders(sales, allocations, today, collections, writeOffAllocations),
+    [sales, allocations, today, collections, writeOffAllocations],
   );
   const commissionRows = useMemo(() => commissionTotalsPerSr(commissions), [commissions]);
 
@@ -281,6 +327,7 @@ export function RetailerCreditSection({
   const shownCollections = collections.filter(
     (c) => selected === ALL || c.assignment_id === selected,
   );
+  const shownWriteOffs = writeOffs.filter((w) => selected === ALL || w.assignment_id === selected);
   const statementRange =
     selected === ALL
       ? { openingBalance: 0, rows: [], closingBalance: 0 }
@@ -293,6 +340,7 @@ export function RetailerCreditSection({
     collectionsQuery.error ??
     allocationsQuery.error ??
     ledgerQuery.error ??
+    writeOffsQuery.error ??
     commissionsQuery.error;
   const isLoading = salesQuery.isLoading || collectionsQuery.isLoading || ledgerQuery.isLoading;
 
@@ -334,7 +382,7 @@ export function RetailerCreditSection({
     const retailer = retailerById.get(sale.retailer_id);
     const assignment = assignmentById.get(sale.assignment_id);
     const items = itemsBySale.get(sale.id) ?? [];
-    const balance = saleBalance(sale, allocations, collections);
+    const balance = saleBalance(sale, allocations, collections, writeOffAllocations);
     const rows = items
       .map(
         (item) =>
@@ -352,13 +400,16 @@ export function RetailerCreditSection({
       `${escapeHtml(t("Discount"))}: ${taka(sale.discount)}<br>` +
       `<span class="total">${escapeHtml(t("Total"))}: ${taka(sale.total)}</span><br>` +
       `${escapeHtml(t("Paid"))}: ${taka(salePaidTotal(sale))}<br>` +
+      (saleWrittenOff(sale.id, writeOffAllocations) > 0
+        ? `${escapeHtml(t("Written off (মাফ)"))}: ${taka(saleWrittenOff(sale.id, writeOffAllocations))}<br>`
+        : "") +
       `<span class="total">${escapeHtml(t("Balance due"))}: ${taka(balance)}</span></p>`
     );
   }
 
   function invoiceWaText(sale: RetailerCreditSale): string {
     const retailer = retailerById.get(sale.retailer_id);
-    const balance = saleBalance(sale, allocations, collections);
+    const balance = saleBalance(sale, allocations, collections, writeOffAllocations);
     return [
       `${t("Retailer credit invoice")} ${sale.invoice_no}`,
       retailer?.shop_name ?? "",
@@ -476,6 +527,11 @@ export function RetailerCreditSection({
               </Button>
             </>
           )}
+          {superAdmin && assignments.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => setWriteOffOpen(true)}>
+              {t("Write off due (মাফ)")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -582,6 +638,8 @@ export function RetailerCreditSection({
             sales={sales}
             collections={collections}
             allocations={allocations}
+            writeOffs={writeOffs}
+            writeOffAllocations={writeOffAllocations}
             ledger={ledger}
             srName={srName}
             today={today}
@@ -606,7 +664,7 @@ export function RetailerCreditSection({
                 {shownSales.map((sale) => {
                   const retailer = retailerById.get(sale.retailer_id);
                   const assignment = assignmentById.get(sale.assignment_id);
-                  const balance = saleBalance(sale, allocations, collections);
+                  const balance = saleBalance(sale, allocations, collections, writeOffAllocations);
                   const items = itemsBySale.get(sale.id) ?? [];
                   const overdueDays = sale.due_date ? daysBetween(sale.due_date, today) : 0;
                   const wa = whatsappLink(retailer?.phone, invoiceWaText(sale));
@@ -637,6 +695,13 @@ export function RetailerCreditSection({
                           <span className="font-medium text-foreground">{taka(sale.total)}</span>
                           {" · "}
                           {t("Paid")} {taka(salePaidTotal(sale))}
+                          {saleWrittenOff(sale.id, writeOffAllocations) > 0 && (
+                            <>
+                              {" · "}
+                              {t("Written off (মাফ)")}{" "}
+                              {taka(saleWrittenOff(sale.id, writeOffAllocations))}
+                            </>
+                          )}
                           {" · "}
                           {t("Balance due")}{" "}
                           <span className="font-semibold text-foreground">{taka(balance)}</span>
@@ -827,6 +892,93 @@ export function RetailerCreditSection({
                           </>
                         )}
                       </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Due write-offs (মাফ) */}
+          <div>
+            <h3 className="mb-2 font-semibold">{t("Due write-offs (মাফ)")}</h3>
+            {shownWriteOffs.length === 0 ? (
+              <Card className="p-6 text-center text-sm text-muted-foreground">
+                {t("No due write-offs yet.")}
+              </Card>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {shownWriteOffs.map((writeOff) => {
+                  const retailer = retailerById.get(writeOff.retailer_id);
+                  const assignment = assignmentById.get(writeOff.assignment_id);
+                  const own = writeOffAllocationsAll.filter((a) => a.write_off_id === writeOff.id);
+                  return (
+                    <Card key={writeOff.id} className="flex flex-col gap-2 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold">{writeOff.voucher_no}</div>
+                          <div className="truncate text-sm text-muted-foreground">
+                            {retailer?.shop_name ?? t("Retailer")}
+                            {assignment ? ` · ${assignment.brand}` : ""} ·{" "}
+                            {srName(writeOff.sr_user_id)}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <div className="font-bold">{taka(writeOff.amount)}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {fmtDate(writeOff.written_off_on)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="space-y-0.5 text-sm text-muted-foreground">
+                        <div>
+                          {writeOff.status === "void" ? (
+                            <Badge variant="destructive">{t("Void")}</Badge>
+                          ) : (
+                            <Badge variant="secondary">{t("Written off (মাফ)")}</Badge>
+                          )}
+                        </div>
+                        <div>{writeOff.reason}</div>
+                        {own.length > 0 && (
+                          <div>
+                            {own
+                              .map((a) => {
+                                const sale = a.sale_id
+                                  ? sales.find((x) => x.id === a.sale_id)
+                                  : null;
+                                const label =
+                                  a.allocation_type === "invoice"
+                                    ? (sale?.invoice_no ?? t("Invoice"))
+                                    : t("Opening due");
+                                return `${label}: ${taka(a.amount)}`;
+                              })
+                              .join(" · ")}
+                          </div>
+                        )}
+                        {writeOff.commission_paid_flag && (
+                          <div className="font-medium text-amber-600">
+                            {t("Paid SR commission exists on this invoice — not changed.")}
+                          </div>
+                        )}
+                        {writeOff.status === "void" && writeOff.void_reason && (
+                          <div>
+                            {t("Void reason")}: {writeOff.void_reason} (
+                            {fmtDate(writeOff.voided_on)})
+                          </div>
+                        )}
+                      </div>
+                      {superAdmin && writeOff.status === "active" && (
+                        <div className="mt-auto border-t pt-3">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-destructive"
+                            onClick={() => setReasonAction({ kind: "void-writeoff", writeOff })}
+                          >
+                            {t("Void write-off")}
+                          </Button>
+                        </div>
+                      )}
                     </Card>
                   );
                 })}
@@ -1195,6 +1347,7 @@ export function RetailerCreditSection({
           sales={sales}
           allocations={allocations}
           collections={collections}
+          writeOffAllocations={writeOffAllocations}
           openingUnpaid={openingUnpaid}
           defaultAssignmentId={selected !== ALL ? selected : undefined}
           busy={busy !== null}
@@ -1275,6 +1428,34 @@ export function RetailerCreditSection({
         />
       )}
 
+      {writeOffOpen && (
+        <WriteOffDialog
+          assignments={assignments}
+          assignmentLabel={assignmentLabel}
+          balances={balances}
+          defaultAssignmentId={selected !== ALL ? selected : undefined}
+          busy={busy !== null}
+          onClose={() => setWriteOffOpen(false)}
+          onSubmit={async (input) => {
+            let created: Awaited<ReturnType<typeof recordRetailerWriteOff>> | null = null;
+            const ok = await run(
+              "record-write-off",
+              async () => {
+                created = await recordRetailerWriteOff(input);
+              },
+              "Due write-off recorded",
+            );
+            if (ok && created) {
+              const result = created as Awaited<ReturnType<typeof recordRetailerWriteOff>>;
+              if (result.commission_paid_flag)
+                toast.warning(t("Paid SR commission exists on this invoice — not changed."));
+              setWriteOffOpen(false);
+            }
+            return ok;
+          }}
+        />
+      )}
+
       {editSale && (
         <EditCreditSaleDialog
           sale={editSale}
@@ -1321,6 +1502,8 @@ export function RetailerCreditSection({
                   await deleteRetailerCollection(action.collection.id, reason);
                 else if (action.kind === "cheque-clear")
                   await setRetailerChequeStatus(action.collection.id, "cleared", reason);
+                else if (action.kind === "void-writeoff")
+                  await voidRetailerWriteOff(action.writeOff.id, reason);
                 else await setRetailerChequeStatus(action.collection.id, "bounced", reason);
               },
               action.kind === "delete-sale"
@@ -1331,7 +1514,9 @@ export function RetailerCreditSection({
                     ? "Collection deleted"
                     : action.kind === "cheque-clear"
                       ? "Cheque marked cleared"
-                      : "Cheque marked bounced",
+                      : action.kind === "void-writeoff"
+                        ? "Write-off voided — due restored"
+                        : "Cheque marked bounced",
             );
             if (ok) setReasonAction(null);
             return ok;
@@ -1353,6 +1538,7 @@ function entryTypeLabel(entryType: string): string {
     return: "Return",
     sale_return: "Return",
     adjustment: "Adjustment",
+    writeoff: "Due write-off (মাফ)",
     advance: "Advance",
     cheque_bounce: "Cheque bounced",
     cheque_clear: "Cheque cleared",
@@ -1760,6 +1946,7 @@ function CollectionDialog({
   sales,
   allocations,
   collections,
+  writeOffAllocations = [],
   openingUnpaid,
   defaultAssignmentId,
   busy,
@@ -1778,6 +1965,7 @@ function CollectionDialog({
     amount: number;
   }[];
   collections: RetailerCollection[];
+  writeOffAllocations?: RetailerWriteOffAllocation[];
   openingUnpaid: Map<string, number>;
   defaultAssignmentId?: string | undefined;
   busy: boolean;
@@ -1819,8 +2007,8 @@ function CollectionDialog({
 
   const today = creditLocalDate();
   const unpaid = useMemo(
-    () => unpaidInvoices(sales, allocations, today, assignmentId, collections),
-    [sales, allocations, today, assignmentId, collections],
+    () => unpaidInvoices(sales, allocations, today, assignmentId, collections, writeOffAllocations),
+    [sales, allocations, today, assignmentId, collections, writeOffAllocations],
   );
   // In edit mode this collection's own allocations are already deducted
   // from invoice balances, so add them back to what may be re-allocated.
@@ -2202,7 +2390,9 @@ function ReasonDialog({
           ? `${t("Delete collection")} — ${action.collection.receipt_no}`
           : action.kind === "cheque-clear"
             ? `${t("Cheque cleared")} — ${action.collection.receipt_no}`
-            : `${t("Cheque bounced")} — ${action.collection.receipt_no}`;
+            : action.kind === "void-writeoff"
+              ? `${t("Void write-off")} — ${action.writeOff.voucher_no}`
+              : `${t("Cheque bounced")} — ${action.collection.receipt_no}`;
   const description =
     action.kind === "delete-sale"
       ? t("Super Admin only. Stock, ledger and commission are reversed with the sale.")
@@ -2216,11 +2406,14 @@ function ReasonDialog({
             )
           : action.kind === "cheque-clear"
             ? t("Mark this cheque as cleared by the bank.")
-            : t("Mark this cheque as bounced — the due becomes payable again.");
+            : action.kind === "void-writeoff"
+              ? t("Super Admin only. The forgiven due becomes payable again.")
+              : t("Mark this cheque as bounced — the due becomes payable again.");
   const destructive =
     action.kind === "delete-sale" ||
     action.kind === "delete-collection" ||
-    action.kind === "cheque-bounce";
+    action.kind === "cheque-bounce" ||
+    action.kind === "void-writeoff";
   const confirmLabel =
     action.kind === "delete-sale" || action.kind === "delete-collection"
       ? t("Delete")
@@ -2228,7 +2421,9 @@ function ReasonDialog({
         ? t("Return")
         : action.kind === "cheque-clear"
           ? t("Cheque cleared")
-          : t("Cheque bounced");
+          : action.kind === "void-writeoff"
+            ? t("Void write-off")
+            : t("Cheque bounced");
 
   async function submit() {
     const errors = validateReason(reason);
@@ -2277,6 +2472,114 @@ function ReasonDialog({
             onClick={() => void submit()}
           >
             {confirmLabel}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Due write-off / মাফ dialog (Super Admin only; server re-checks)
+// ---------------------------------------------------------------------------
+
+function WriteOffDialog({
+  assignments,
+  assignmentLabel,
+  balances,
+  defaultAssignmentId,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  assignments: RetailerSrAssignment[];
+  assignmentLabel: (a: RetailerSrAssignment) => string;
+  balances: Map<string, number>;
+  defaultAssignmentId?: string | undefined;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (input: { assignmentId: string; amount: number; reason: string }) => Promise<boolean>;
+}) {
+  const { t } = useT();
+  const [assignmentId, setAssignmentId] = useState(
+    assignments.some((a) => a.id === defaultAssignmentId)
+      ? (defaultAssignmentId as string)
+      : (assignments[0]?.id ?? ""),
+  );
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const outstanding = Math.max(0, balances.get(assignmentId) ?? 0);
+
+  async function submit() {
+    const errors = validateWriteOffInput({
+      assignmentId,
+      amount: Number(amount || 0),
+      reason,
+      outstanding,
+    });
+    if (errors.length) {
+      toast.error(errors.map((e) => t(e)).join(" · "));
+      return;
+    }
+    await onSubmit({ assignmentId, amount: Number(amount || 0), reason });
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("Write off retailer due (মাফ)")}</DialogTitle>
+          <DialogDescription>
+            {t(
+              "Super Admin only. The oldest due is forgiven first. This is not cash — no money is received, and the amount becomes a write-off expense.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="write-off-assignment">{t("Retailer assignment")}</Label>
+            <Select value={assignmentId} onValueChange={setAssignmentId}>
+              <SelectTrigger id="write-off-assignment">
+                <SelectValue placeholder={t("Select a retailer assignment")} />
+              </SelectTrigger>
+              <SelectContent>
+                {assignments.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {assignmentLabel(a)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-sm text-muted-foreground">
+              {t("Outstanding due")} {taka(outstanding)}
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="write-off-amount">{t("Write-off amount (৳)")}</Label>
+            <Input
+              id="write-off-amount"
+              type="number"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="write-off-reason">{t("Reason")}</Label>
+            <Textarea
+              id="write-off-reason"
+              rows={3}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>
+            {t("Cancel")}
+          </Button>
+          <Button disabled={busy} onClick={() => void submit()}>
+            {t("Record write-off")}
           </Button>
         </div>
       </DialogContent>

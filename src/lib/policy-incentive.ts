@@ -881,6 +881,15 @@ export function recordPolicyAccrualsForSale(
   });
 }
 
+/** Admin repair: record missing accruals for retailer sales (0109). */
+export function backfillRetailerPolicyAccruals(): Promise<{
+  sales_checked: number;
+  accruals_created: number;
+  total: number;
+}> {
+  return rpc("backfill_retailer_policy_accruals", {});
+}
+
 export function recordCashbackGiven(input: {
   saleId: string;
   method: string;

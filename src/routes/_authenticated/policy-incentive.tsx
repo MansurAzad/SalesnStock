@@ -46,6 +46,7 @@ import {
   POLICY_TYPES,
   SETTLEMENT_METHODS,
   approveIncomeRecognition,
+  backfillRetailerPolicyAccruals,
   canUsePolicyCentre,
   cancelPolicy,
   createPolicyClaim,
@@ -1424,6 +1425,19 @@ function Cashback({
     onError: (e) => toast.error((e as Error).message),
   });
 
+  const backfillRetailer = useMutation({
+    mutationFn: () => backfillRetailerPolicyAccruals(),
+    onSuccess: (r) => {
+      toast.success(
+        r.accruals_created
+          ? `${r.accruals_created} missing retailer accrual(s) recorded · ${taka(r.total)}`
+          : "No missing retailer accruals",
+      );
+      refresh();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+
   const giveCashback = useMutation({
     mutationFn: () =>
       recordCashbackGiven({
@@ -1470,9 +1484,8 @@ function Cashback({
       <Card className="space-y-3 p-4">
         <h3 className="font-semibold">{t("Calculate for sale")}</h3>
         <p className="text-sm text-muted-foreground">
-          POS sales (cash, partner-financed installment and customer due) record accruals
-          automatically. Use this for retailer sales or any sale that was missed — calculating again
-          never duplicates.
+          POS sales and retailer credit sales (including SR sales) record accruals automatically at
+          sale time. Use this only for a sale that was missed — calculating again never duplicates.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -1500,6 +1513,14 @@ function Cashback({
             }}
           >
             Find invoice &amp; calculate
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={backfillRetailer.isPending}
+            onClick={() => backfillRetailer.mutate()}
+          >
+            {t("Repair missing retailer accruals")}
           </Button>
         </div>
         <div className="max-h-80 overflow-y-auto">

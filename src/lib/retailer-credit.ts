@@ -114,10 +114,59 @@ export type RetailerLedgerEntry = {
   balance_after: number | null;
   sale_id: string | null;
   collection_id: string | null;
+  write_off_id?: string | null;
   entry_date: string;
   note: string | null;
   created_at: string;
 };
+
+/** Retailer due write-off / বাকি মাফ (migration 0109, Super Admin). */
+export type RetailerWriteOff = {
+  id: string;
+  voucher_no: string;
+  assignment_id: string;
+  retailer_id: string;
+  sr_user_id: string;
+  branch_id: string | null;
+  amount: number;
+  reason: string;
+  status: string;
+  written_off_on: string;
+  commission_paid_flag: boolean;
+  created_by: string | null;
+  voided_on: string | null;
+  void_reason: string | null;
+  created_at: string;
+};
+
+export type RetailerWriteOffAllocation = {
+  id?: string;
+  write_off_id: string;
+  sale_id: string | null;
+  allocation_type: "invoice" | "opening" | string;
+  amount: number;
+};
+
+/** Allocations of ACTIVE write-offs only (void ones restore due). */
+export function activeWriteOffAllocations(
+  writeOffs: readonly RetailerWriteOff[],
+  allocations: readonly RetailerWriteOffAllocation[],
+): RetailerWriteOffAllocation[] {
+  const active = new Set(writeOffs.filter((w) => w.status === "active").map((w) => w.id));
+  return allocations.filter((a) => active.has(a.write_off_id));
+}
+
+/** Active write-off total against one invoice. */
+export function saleWrittenOff(
+  saleId: string,
+  writeOffAllocations: readonly RetailerWriteOffAllocation[] = [],
+): number {
+  return round2(
+    writeOffAllocations
+      .filter((a) => a.allocation_type === "invoice" && a.sale_id === saleId)
+      .reduce((sum, a) => sum + num(a.amount), 0),
+  );
+}
 
 export type SrCommissionAccrual = {
   id: string;
@@ -152,6 +201,21 @@ export type CreateCreditSaleResult = {
   total: number;
   discount: number;
   due_date: string | null;
+  balance: number;
+  /** Recorded atomically inside the sale transaction (0109). */
+  policy_accruals?: {
+    created: number;
+    total: number;
+    warning?: string | null;
+  };
+};
+
+export type RecordWriteOffResult = {
+  write_off_id: string;
+  voucher_no: string;
+  amount: number;
+  allocations: RetailerWriteOffAllocation[];
+  commission_paid_flag: boolean;
   balance: number;
 };
 
@@ -307,12 +371,16 @@ export function saleBalance(
   sale: RetailerCreditSale,
   allocations: readonly RetailerCollectionAllocation[] = [],
   collections: readonly RetailerCollection[] = [],
+  writeOffAllocations: readonly RetailerWriteOffAllocation[] = [],
 ): number {
   if (isReturnedSale(sale)) return 0;
   return round2(
     Math.max(
       0,
-      num(sale.total) - num(sale.paid) - salePendingAllocated(sale.id, allocations, collections),
+      num(sale.total) -
+        num(sale.paid) -
+        saleWrittenOff(sale.id, writeOffAllocations) -
+        salePendingAllocated(sale.id, allocations, collections),
     ),
   );
 }
@@ -335,12 +403,13 @@ export function unpaidInvoices(
   today: string = creditLocalDate(),
   assignmentId?: string,
   collections: readonly RetailerCollection[] = [],
+  writeOffAllocations: readonly RetailerWriteOffAllocation[] = [],
 ): UnpaidInvoice[] {
   return sales
     .filter((s) => !assignmentId || s.assignment_id === assignmentId)
     .map((sale) => ({
       sale,
-      balance: saleBalance(sale, allocations, collections),
+      balance: saleBalance(sale, allocations, collections, writeOffAllocations),
       daysOverdue: sale.due_date ? daysBetween(sale.due_date, today) : 0,
     }))
     .filter((u) => u.balance > 0.005)
@@ -359,6 +428,8 @@ export function openingUnpaidPerAssignment(
   assignments: readonly RetailerSrAssignment[],
   collections: readonly RetailerCollection[],
   allocations: readonly RetailerCollectionAllocation[],
+  writeOffs: readonly RetailerWriteOff[] = [],
+  writeOffAllocations: readonly RetailerWriteOffAllocation[] = [],
 ): Map<string, number> {
   const collectionAssignment = new Map(
     collections.filter((c) => c.status === "active").map((c) => [c.id, c.assignment_id]),
@@ -370,11 +441,26 @@ export function openingUnpaidPerAssignment(
     if (!assignmentId) continue;
     allocated.set(assignmentId, (allocated.get(assignmentId) ?? 0) + num(a.amount));
   }
+  const writtenOff = new Map<string, number>();
+  const writeOffAssignment = new Map(writeOffs.map((w) => [w.id, w.assignment_id]));
+  for (const a of writeOffAllocations) {
+    if (a.allocation_type !== "opening") continue;
+    const assignmentId = writeOffAssignment.get(a.write_off_id);
+    if (!assignmentId) continue;
+    writtenOff.set(assignmentId, (writtenOff.get(assignmentId) ?? 0) + num(a.amount));
+  }
   const result = new Map<string, number>();
   for (const assignment of assignments) {
     result.set(
       assignment.id,
-      round2(Math.max(0, num(assignment.opening_due) - (allocated.get(assignment.id) ?? 0))),
+      round2(
+        Math.max(
+          0,
+          num(assignment.opening_due) -
+            (allocated.get(assignment.id) ?? 0) -
+            (writtenOff.get(assignment.id) ?? 0),
+        ),
+      ),
     );
   }
   return result;
@@ -430,6 +516,8 @@ export function agingReport(input: {
   assignments: readonly RetailerSrAssignment[];
   collections: readonly RetailerCollection[];
   today?: string;
+  writeOffs?: readonly RetailerWriteOff[];
+  writeOffAllocations?: readonly RetailerWriteOffAllocation[];
 }): { totals: AgingBuckets; rows: AgingRow[] } {
   const today = input.today ?? creditLocalDate();
   const totals = emptyBuckets();
@@ -449,6 +537,7 @@ export function agingReport(input: {
     today,
     undefined,
     input.collections,
+    input.writeOffAllocations ?? [],
   )) {
     addToBucket(totals, unpaid.daysOverdue, unpaid.balance);
     addToBucket(bucketFor(unpaid.sale.assignment_id), unpaid.daysOverdue, unpaid.balance);
@@ -457,6 +546,8 @@ export function agingReport(input: {
     input.assignments,
     input.collections,
     input.allocations,
+    input.writeOffs ?? [],
+    input.writeOffAllocations ?? [],
   );
   for (const [assignmentId, amount] of opening) {
     if (amount <= 0.005) continue;
@@ -496,8 +587,9 @@ export function dueReminders(
   allocations: readonly RetailerCollectionAllocation[],
   today: string = creditLocalDate(),
   collections: readonly RetailerCollection[] = [],
+  writeOffAllocations: readonly RetailerWriteOffAllocation[] = [],
 ): UnpaidInvoice[] {
-  return unpaidInvoices(sales, allocations, today, undefined, collections)
+  return unpaidInvoices(sales, allocations, today, undefined, collections, writeOffAllocations)
     .filter((u) => u.daysOverdue > 0)
     .sort((a, b) => b.daysOverdue - a.daysOverdue || b.balance - a.balance);
 }
@@ -690,6 +782,23 @@ export function validateReason(reason: string): string[] {
   return reason.trim() ? [] : ["A reason is required"];
 }
 
+/** Super-Admin write-off / মাফ input (server re-checks everything). */
+export function validateWriteOffInput(input: {
+  assignmentId: string;
+  amount: number;
+  reason: string;
+  outstanding: number;
+}): string[] {
+  const errors: string[] = [];
+  if (!input.assignmentId) errors.push("Select a retailer assignment");
+  if (!Number.isFinite(input.amount) || input.amount <= 0)
+    errors.push("Write-off amount must be above zero");
+  if (input.amount > round2(Math.max(0, input.outstanding)) + 0.005)
+    errors.push("Write-off amount cannot be more than the outstanding due");
+  if (!input.reason.trim()) errors.push("A reason is required for a write-off");
+  return errors;
+}
+
 // ---------------------------------------------------------------------------
 // Dealer stock picker helpers
 // ---------------------------------------------------------------------------
@@ -799,6 +908,22 @@ export async function fetchRetailerLedger(): Promise<RetailerLedgerEntry[]> {
   }) as Promise<RetailerLedgerEntry[]>;
 }
 
+export async function fetchRetailerWriteOffs(): Promise<RetailerWriteOff[]> {
+  return fetchAllPages(
+    db.from("retailer_write_offs").select("*").order("written_off_on", { ascending: false }),
+    1000,
+    { tiebreaker: "id" },
+  ) as Promise<RetailerWriteOff[]>;
+}
+
+export async function fetchRetailerWriteOffAllocations(): Promise<RetailerWriteOffAllocation[]> {
+  return fetchAllPages(
+    db.from("retailer_write_off_allocations").select("*").order("write_off_id"),
+    1000,
+    { tiebreaker: "id" },
+  ) as Promise<RetailerWriteOffAllocation[]>;
+}
+
 export async function fetchSrCommissionAccruals(): Promise<SrCommissionAccrual[]> {
   return fetchAllPages(
     db.from("sr_commission_accruals").select("*").order("created_at", { ascending: false }),
@@ -879,6 +1004,9 @@ export function createRetailerCreditSale(input: {
   overrideReason?: string;
   note?: string;
 }): Promise<CreateCreditSaleResult> {
+  // 0109: policy accruals are recorded atomically inside this RPC's
+  // transaction (the old best-effort client call was denied for the
+  // SR and silently skipped). No second call, no silent failure.
   return rpc<CreateCreditSaleResult>("create_retailer_credit_sale", {
     _assignment: input.assignmentId,
     _items: input.items,
@@ -886,16 +1014,31 @@ export function createRetailerCreditSale(input: {
     _method: input.method,
     _override_reason: orNull(input.overrideReason),
     _note: orNull(input.note),
-  }).then(async (result) => {
-    // Policy hook (H5), best-effort: retailer credit sales earn
-    // policy accruals like any sale; failure never undoes the sale.
-    try {
-      const { recordPolicyAccrualsForSale } = await import("@/lib/policy-incentive");
-      await recordPolicyAccrualsForSale(result.sale_id, false, null);
-    } catch (e) {
-      console.error("[retailer-credit] policy accruals failed", e);
-    }
-    return result;
+  });
+}
+
+/** Super Admin only (server-enforced). FIFO oldest due first. */
+export function recordRetailerWriteOff(input: {
+  assignmentId: string;
+  amount: number;
+  reason: string;
+}): Promise<RecordWriteOffResult> {
+  return rpc<RecordWriteOffResult>("record_retailer_write_off", {
+    _assignment: input.assignmentId,
+    _amount: input.amount,
+    _reason: input.reason.trim(),
+    _allocations: null,
+  });
+}
+
+/** Super Admin only (server-enforced). Restores the due. */
+export function voidRetailerWriteOff(
+  writeOffId: string,
+  reason: string,
+): Promise<{ write_off_id: string; voucher_no: string; amount: number; balance: number }> {
+  return rpc("void_retailer_write_off", {
+    _write_off: writeOffId,
+    _reason: reason.trim(),
   });
 }
 
