@@ -43,6 +43,11 @@ import { fetchAllPages } from "@/lib/paginated-query";
 import { matchesImei } from "@/lib/imei";
 import { downloadCsv } from "@/lib/csv";
 import { localDayEndIso, localDayStartIso } from "@/lib/date";
+import { InternalTransferLedgerSection } from "@/components/InternalTransferLedgerSection";
+import {
+  receiveTransferWithExceptions,
+  reverseReceivedTransfer,
+} from "@/lib/internal-transfer-ledger";
 
 export const Route = createFileRoute("/_authenticated/transfers")({
   head: () => ({ meta: [{ title: "Stock transfers — Dealer ERP" }] }),
@@ -88,6 +93,10 @@ function Transfers() {
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [exceptionTransfer, setExceptionTransfer] = useState<string | null>(null);
+  const [damagedSel, setDamagedSel] = useState<Set<string>>(new Set());
+  const [lostSel, setLostSel] = useState<Set<string>>(new Set());
+  const [exceptionNote, setExceptionNote] = useState("");
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
 
   // Shared link reopens the same filters: URL -> local state.
@@ -174,6 +183,7 @@ function Transfers() {
       toast.success("Stock received");
       qc.invalidateQueries({ queryKey: ["transfers"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
+      qc.invalidateQueries({ queryKey: ["internal-transfer-ledger"] });
     } finally {
       releaseBusy(`receive:${id}`);
     }
@@ -195,10 +205,51 @@ function Transfers() {
       toast.success("Transfer cancelled and stock returned to the source branch");
       qc.invalidateQueries({ queryKey: ["transfers"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
+      qc.invalidateQueries({ queryKey: ["internal-transfer-ledger"] });
     } finally {
       releaseBusy(`cancel:${id}`);
     }
   }
+
+  async function receiveWithExceptions(id: string) {
+    if (!acquireBusy(`receive-ex:${id}`)) return;
+    try {
+      await receiveTransferWithExceptions(id, [...damagedSel], [...lostSel], exceptionNote);
+      toast.success(t("Stock received with damaged / lost flagged"));
+      setExceptionTransfer(null);
+      setDamagedSel(new Set());
+      setLostSel(new Set());
+      setExceptionNote("");
+      qc.invalidateQueries({ queryKey: ["transfers"] });
+      qc.invalidateQueries({ queryKey: ["inventory"] });
+      qc.invalidateQueries({ queryKey: ["internal-transfer-ledger"] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      releaseBusy(`receive-ex:${id}`);
+    }
+  }
+
+  async function reverseReceived(id: string) {
+    const reason = window.prompt(t("Reason for reversing this received transfer"));
+    if (!reason?.trim()) return;
+    if (!acquireBusy(`reverse:${id}`)) return;
+    try {
+      await reverseReceivedTransfer(id, reason.trim());
+      toast.success(t("Transfer reversed and stock returned to the source branch"));
+      qc.invalidateQueries({ queryKey: ["transfers"] });
+      qc.invalidateQueries({ queryKey: ["inventory"] });
+      qc.invalidateQueries({ queryKey: ["internal-transfer-ledger"] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      releaseBusy(`reverse:${id}`);
+    }
+  }
+
+  const canReverse =
+    !!me && me.roles.some((r) => ["super_admin", "dealer_admin", "dealer_manager"].includes(r));
+  const exceptionRow = list.find((tr) => tr.id === exceptionTransfer);
 
   // The database lets an HQ admin, or a branch manager / sales / accountant of
   // that branch, receive the stock.
@@ -456,6 +507,30 @@ function Transfers() {
                           {t("Receive")}
                         </Button>
                       )}
+                      {tr.status === "in_transit" && canReceive(tr.to_branch_id) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setDamagedSel(new Set());
+                            setLostSel(new Set());
+                            setExceptionNote("");
+                            setExceptionTransfer(tr.id);
+                          }}
+                        >
+                          {t("Damaged / lost")}
+                        </Button>
+                      )}
+                      {tr.status === "received" && canReverse && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyKeys.has(`reverse:${tr.id}`)}
+                          onClick={() => void reverseReceived(tr.id)}
+                        >
+                          {t("Reverse")}
+                        </Button>
+                      )}
                       {tr.status === "in_transit" && canCancel(tr.from_branch_id) && (
                         <Button
                           size="sm"
@@ -521,6 +596,94 @@ function Transfers() {
           </TableBody>
         </Table>
       </Card>
+      <InternalTransferLedgerSection />
+      {exceptionRow && (
+        <Dialog open onOpenChange={() => setExceptionTransfer(null)}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>
+                {t("Receive with damaged / lost")} — {exceptionRow.transfer_no}
+              </DialogTitle>
+              <DialogDescription>
+                {t(
+                  "Tick damaged or lost phones. They are flagged and excluded from what this shop owes until an admin resolves them.",
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="max-h-72 overflow-y-auto rounded-md border">
+              {exceptionRow.transfer_items.map((ti) => (
+                <div
+                  key={ti.id}
+                  className="flex items-center gap-3 border-b px-3 py-2 text-sm last:border-0"
+                >
+                  <span className="font-mono text-xs">
+                    {ti.inventory_items?.imei ?? ti.item_id}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {ti.inventory_items?.products
+                      ? `${ti.inventory_items.products.brand} ${ti.inventory_items.products.model}`
+                      : ""}
+                  </span>
+                  <label className="ml-auto flex items-center gap-1 text-xs">
+                    <Checkbox
+                      checked={damagedSel.has(ti.item_id)}
+                      onCheckedChange={(c) =>
+                        setDamagedSel((prev) => {
+                          const next = new Set(prev);
+                          if (c) {
+                            next.add(ti.item_id);
+                            setLostSel((l) => {
+                              const nl = new Set(l);
+                              nl.delete(ti.item_id);
+                              return nl;
+                            });
+                          } else next.delete(ti.item_id);
+                          return next;
+                        })
+                      }
+                    />
+                    {t("Damaged")}
+                  </label>
+                  <label className="flex items-center gap-1 text-xs">
+                    <Checkbox
+                      checked={lostSel.has(ti.item_id)}
+                      onCheckedChange={(c) =>
+                        setLostSel((prev) => {
+                          const next = new Set(prev);
+                          if (c) {
+                            next.add(ti.item_id);
+                            setDamagedSel((d) => {
+                              const nd = new Set(d);
+                              nd.delete(ti.item_id);
+                              return nd;
+                            });
+                          } else next.delete(ti.item_id);
+                          return next;
+                        })
+                      }
+                    />
+                    {t("Lost")}
+                  </label>
+                </div>
+              ))}
+            </div>
+            <Input
+              placeholder={t("Note (required when damaged / lost is ticked)")}
+              value={exceptionNote}
+              onChange={(e) => setExceptionNote(e.target.value)}
+            />
+            <Button
+              disabled={
+                busyKeys.has(`receive-ex:${exceptionRow.id}`) ||
+                ((damagedSel.size > 0 || lostSel.size > 0) && !exceptionNote.trim())
+              }
+              onClick={() => void receiveWithExceptions(exceptionRow.id)}
+            >
+              {t("Receive")}
+            </Button>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

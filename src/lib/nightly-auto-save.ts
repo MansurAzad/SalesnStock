@@ -129,12 +129,23 @@ export function unsavedFiles(files: readonly NightlyReportFileRow[]): NightlyRep
   ).map((f) => files.find((orig) => fileMarker(orig) === f.id)!);
 }
 
-/** Which files auto-save for this user: own branch, or combined for Super Admin. */
+/**
+ * Which files auto-save for this user: combined for super_admin /
+ * owner (0110 full audience), own branch for branch_manager /
+ * dealer_admin / dealer_manager pinned to a branch. An unpinned
+ * dealer_manager downloads manually from the reports page (their
+ * dealer house files are RLS-scoped there).
+ */
 export function autoSaveScope(me: { roles: string[]; branch_id: string | null }): {
   branchId: string | null;
 } | null {
-  if (me.roles.includes("super_admin")) return { branchId: null };
-  if ((me.roles.includes("branch_manager") || me.roles.includes("dealer_admin")) && me.branch_id) {
+  if (me.roles.includes("super_admin") || me.roles.includes("owner")) return { branchId: null };
+  if (
+    (me.roles.includes("branch_manager") ||
+      me.roles.includes("dealer_admin") ||
+      me.roles.includes("dealer_manager")) &&
+    me.branch_id
+  ) {
     return { branchId: me.branch_id };
   }
   return null;

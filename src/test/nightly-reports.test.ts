@@ -260,7 +260,13 @@ describe("nightly report shaping", () => {
     });
     expect(autoSaveScope({ roles: ["super_admin"], branch_id: null })).toEqual({ branchId: null });
     expect(autoSaveScope({ roles: ["sales"], branch_id: "b1" })).toBeNull();
-    expect(autoSaveScope({ roles: ["owner"], branch_id: null })).toBeNull();
+    // 0110: owner is a full audience (combined); dealer_manager
+    // auto-saves only when pinned to the dealer house branch.
+    expect(autoSaveScope({ roles: ["owner"], branch_id: null })).toEqual({ branchId: null });
+    expect(autoSaveScope({ roles: ["dealer_manager"], branch_id: "house" })).toEqual({
+      branchId: "house",
+    });
+    expect(autoSaveScope({ roles: ["dealer_manager"], branch_id: null })).toBeNull();
     expect(autoSaveScope({ roles: ["branch_manager"], branch_id: null })).toBeNull();
   });
 });

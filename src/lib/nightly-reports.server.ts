@@ -31,7 +31,10 @@ import type {
   RawSaleRow,
   RawStockRow,
 } from "@/lib/owner-reports";
+import { dealerSectionForVariant, type DealerNightlySection } from "@/lib/nightly-dealer";
+import { fetchDealerNightlySectionSafe } from "@/lib/nightly-dealer.server";
 import {
+  branchReportKinds,
   buildMonthlyReportPushPayload,
   buildNightlyReportPushPayload,
   combineBranchReports,
@@ -90,11 +93,14 @@ export type MonthlyRunResult = {
   superAdminPushSent: number;
 };
 
+type DealerFetch = { section: DealerNightlySection | null; error: string | null };
+
 async function fetchBranchReport(
   admin: Admin,
   branch: { id: string; name: string; brand: string | null; is_dealer_house: boolean | null },
   date: string,
   partnerName: (id: string) => string,
+  dealer?: DealerFetch,
 ): Promise<BranchNightlyReport> {
   const startIso = dhakaDayStartIso(date);
   const endIso = dhakaDayEndIso(date);
@@ -137,7 +143,7 @@ async function fetchBranchReport(
   if (stock.error) throw new Error(`stock: ${stock.error.message}`);
   if (dues.error) throw new Error(`dues: ${dues.error.message}`);
   if (managerDues.error) throw new Error(`manager dues: ${managerDues.error.message}`);
-  return shapeBranchReport({
+  const report = shapeBranchReport({
     branch,
     date,
     sales: sales as unknown as RawSaleRow[],
@@ -148,6 +154,14 @@ async function fetchBranchReport(
     financeCases: cases as unknown as RawFinanceCaseRow[],
     partnerName,
   });
+  // 0110: dealer section rides ONLY on the dealer house branch
+  // report, SAFE variant (no policy) — brand shops get nothing, so a
+  // brand-shop manager can never see dealer totals.
+  if (branch.is_dealer_house && dealer) {
+    report.dealer = dealer.section ? dealerSectionForVariant(dealer.section, "safe") : null;
+    report.dealerError = dealer.error;
+  }
+  return report;
 }
 
 async function storeFile(
@@ -202,6 +216,7 @@ async function storeFile(
 
 async function branchFiles(
   input: BranchNightlyReport,
+  onlyKinds?: readonly NightlyReportKind[],
 ): Promise<{ kind: NightlyReportKind; bytes: Uint8Array }[]> {
   // Manager branch files never show বাকি (customer credit).
   const b: BranchNightlyReport = input.managerCustomerDues
@@ -212,52 +227,79 @@ async function branchFiles(
         customerCreditDueTotal: 0,
       }
     : input;
-  const { renderBranchPdf, renderBranchImage } = await loadRender();
-  const files: { kind: NightlyReportKind; bytes: Uint8Array }[] = [
-    { kind: "pdf", bytes: await renderBranchPdf(b) },
-  ];
+  const { renderBranchPdf, renderBranchImage, renderBranchDealerImage } = await loadRender();
+  const wanted = (kind: NightlyReportKind) => !onlyKinds || onlyKinds.includes(kind);
+  const files: { kind: NightlyReportKind; bytes: Uint8Array }[] = [];
+  if (wanted("pdf")) files.push({ kind: "pdf", bytes: await renderBranchPdf(b) });
   for (const category of REPORT_CATEGORIES) {
-    files.push({
-      kind: kindForCategory(category, false),
-      bytes: await renderBranchImage(b, category),
-    });
+    const kind = kindForCategory(category, false);
+    if (wanted(kind)) files.push({ kind, bytes: await renderBranchImage(b, category) });
+  }
+  if (b.isDealerHouse && wanted("image_dealer")) {
+    files.push({ kind: "image_dealer", bytes: await renderBranchDealerImage(b) });
   }
   return files;
 }
 
 async function combinedFiles(
   c: CombinedNightlyReport,
+  onlyKinds?: readonly NightlyReportKind[],
 ): Promise<{ kind: NightlyReportKind; bytes: Uint8Array }[]> {
-  const { renderCombinedPdf, renderCombinedImage } = await loadRender();
-  const files: { kind: NightlyReportKind; bytes: Uint8Array }[] = [
-    { kind: "combined_pdf", bytes: await renderCombinedPdf(c) },
-    { kind: "combined_image_summary", bytes: await renderCombinedImage(c, "summary") },
-  ];
-  for (const category of REPORT_CATEGORIES) {
+  const { renderCombinedPdf, renderCombinedImage, renderCombinedDealerImage } = await loadRender();
+  const wanted = (kind: NightlyReportKind) => !onlyKinds || onlyKinds.includes(kind);
+  const files: { kind: NightlyReportKind; bytes: Uint8Array }[] = [];
+  if (wanted("combined_pdf"))
+    files.push({ kind: "combined_pdf", bytes: await renderCombinedPdf(c) });
+  if (wanted("combined_image_summary"))
     files.push({
-      kind: kindForCategory(category, true),
-      bytes: await renderCombinedImage(c, category),
+      kind: "combined_image_summary",
+      bytes: await renderCombinedImage(c, "summary"),
     });
+  for (const category of REPORT_CATEGORIES) {
+    const kind = kindForCategory(category, true);
+    if (wanted(kind)) files.push({ kind, bytes: await renderCombinedImage(c, category) });
   }
+  if (wanted("combined_image_dealer"))
+    files.push({ kind: "combined_image_dealer", bytes: await renderCombinedDealerImage(c) });
   return files;
 }
 
-/** Manager user ids for a branch: branch_manager/dealer_admin pinned to it. */
-async function managerIdsForBranch(admin: Admin, branchId: string): Promise<string[]> {
+/**
+ * Manager user ids for a branch: branch_manager/dealer_admin pinned
+ * to it. 0110: the dealer house also pushes its dealer_manager(s)
+ * (house-wide role, safe dealer section audience) even when their
+ * profile is not pinned to the branch.
+ */
+async function managerIdsForBranch(
+  admin: Admin,
+  branchId: string,
+  isDealerHouse = false,
+): Promise<string[]> {
   const { data: profiles, error } = await admin
     .from("profiles")
     .select("id")
     .eq("branch_id", branchId);
   if (error) throw new Error(`profiles: ${error.message}`);
   const ids = (profiles ?? []).map((p: { id: string }) => p.id);
-  if (ids.length === 0) return [];
-  const { data: roles, error: rolesError } = await admin
-    .from("user_roles")
-    .select("user_id,role")
-    .in("user_id", ids)
-    .in("role", ["branch_manager", "dealer_admin"]);
-  if (rolesError) throw new Error(`user_roles: ${rolesError.message}`);
-  return [...new Set((roles ?? []).map((r: { user_id: string }) => r.user_id))];
+  const found = new Set<string>();
+  if (ids.length > 0) {
+    const { data: roles, error: rolesError } = await admin
+      .from("user_roles")
+      .select("user_id,role")
+      .in("user_id", ids)
+      .in("role", ["branch_manager", "dealer_admin"]);
+    if (rolesError) throw new Error(`user_roles: ${rolesError.message}`);
+    for (const r of (roles ?? []) as { user_id: string }[]) found.add(r.user_id);
+  }
+  if (isDealerHouse) {
+    const { data: dealerManagers, error: dmError } = await admin
+      .from("user_roles")
+      .select("user_id")
+      .eq("role", "dealer_manager");
+    if (dmError) throw new Error(`user_roles: ${dmError.message}`);
+    for (const r of (dealerManagers ?? []) as { user_id: string }[]) found.add(r.user_id);
+  }
+  return [...found];
 }
 
 async function pushBranchManagers(
@@ -266,7 +308,7 @@ async function pushBranchManagers(
 ): Promise<{ sent: number; failed: number; configured: boolean }> {
   const { vapid } = vapidFromEnv();
   if (!vapid) return { sent: 0, failed: 0, configured: false };
-  const managerIds = await managerIdsForBranch(admin, b.branchId);
+  const managerIds = await managerIdsForBranch(admin, b.branchId, b.isDealerHouse);
   if (managerIds.length === 0) return { sent: 0, failed: 0, configured: true };
   const { data: subs, error } = await admin
     .from("push_subscriptions")
@@ -274,7 +316,12 @@ async function pushBranchManagers(
     .in("user_id", managerIds);
   if (error) throw new Error(`push_subscriptions: ${error.message}`);
   const payload = JSON.stringify(
-    buildNightlyReportPushPayload({ branchId: b.branchId, branchName: b.branchName, date: b.date }),
+    buildNightlyReportPushPayload({
+      branchId: b.branchId,
+      branchName: b.branchName,
+      date: b.date,
+      isDealerHouse: b.isDealerHouse,
+    }),
   );
   const result = await sendToSubscriptions(
     admin,
@@ -305,6 +352,8 @@ export async function runNightlyReports(admin: Admin, date: string): Promise<Nig
     pushConfigured: vapidFromEnv().vapid !== null,
   };
   const reports: BranchNightlyReport[] = [];
+  // 0110: one dealer fetch per run (failure-isolated, stamped).
+  const dealer = await fetchDealerNightlySectionSafe(admin, date);
 
   for (const branch of branches ?? []) {
     const entry: NightlyRunBranchResult = {
@@ -315,7 +364,7 @@ export async function runNightlyReports(admin: Admin, date: string): Promise<Nig
       pushFailed: 0,
     };
     try {
-      const report = await fetchBranchReport(admin, branch, date, partnerName);
+      const report = await fetchBranchReport(admin, branch, date, partnerName, dealer);
       reports.push(report);
       for (const file of await branchFiles(report)) {
         await storeFile(admin, { date, branchId: branch.id, ...file });
@@ -336,7 +385,7 @@ export async function runNightlyReports(admin: Admin, date: string): Promise<Nig
     if (reports.length === 0) throw new Error("no branch reports could be built");
     const loadedIds = new Set(reports.map((r) => r.branchId));
     const missing = (branches ?? []).filter((b) => !loadedIds.has(b.id)).map((b) => b.name);
-    const combined = combineBranchReports(date, reports, missing);
+    const combined = combineBranchReports(date, reports, missing, dealer);
     for (const file of await combinedFiles(combined)) {
       await storeFile(admin, { date, branchId: null, ...file });
       result.combinedFiles += 1;
@@ -373,6 +422,7 @@ async function fetchBranchMonthlyReport(
   branch: { id: string; name: string; brand: string | null; is_dealer_house: boolean | null },
   month: string,
   partnerName: (id: string) => string,
+  dealer?: DealerFetch,
 ): Promise<BranchMonthlyReport> {
   const { from, to } = monthRange(month);
   const startIso = dhakaDayStartIso(from);
@@ -443,7 +493,7 @@ async function fetchBranchMonthlyReport(
   if (stock.error) throw new Error(`stock: ${stock.error.message}`);
   if (dues.error) throw new Error(`dues: ${dues.error.message}`);
   if (managerDues.error) throw new Error(`manager dues: ${managerDues.error.message}`);
-  return shapeBranchMonthlyReport({
+  const report = shapeBranchMonthlyReport({
     branch,
     month,
     sales: sales as unknown as RawSaleRow[],
@@ -464,6 +514,11 @@ async function fetchBranchMonthlyReport(
     financeCases: cases as unknown as RawFinanceCaseRow[],
     partnerName,
   });
+  if (branch.is_dealer_house && dealer) {
+    report.dealer = dealer.section ? dealerSectionForVariant(dealer.section, "safe") : null;
+    report.dealerError = dealer.error;
+  }
+  return report;
 }
 
 async function pushToUsers(
@@ -507,6 +562,8 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
     superAdminPushSent: 0,
   };
   const reports: BranchMonthlyReport[] = [];
+  // 0110: dealer position as of month end (same generator).
+  const dealer = await fetchDealerNightlySectionSafe(admin, to);
   for (const branch of branches ?? []) {
     const entry: NightlyRunBranchResult = {
       branchId: branch.id,
@@ -516,7 +573,7 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
       pushFailed: 0,
     };
     try {
-      const report = await fetchBranchMonthlyReport(admin, branch, month, partnerName);
+      const report = await fetchBranchMonthlyReport(admin, branch, month, partnerName, dealer);
       reports.push(report);
       await storeFile(admin, {
         date: to,
@@ -539,7 +596,7 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
       entry.files = 1;
       const push = await pushToUsers(
         admin,
-        await managerIdsForBranch(admin, branch.id),
+        await managerIdsForBranch(admin, branch.id, branch.is_dealer_house ?? false),
         JSON.stringify(
           buildMonthlyReportPushPayload({
             branchId: branch.id,
@@ -564,7 +621,7 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
     if (reports.length === 0) throw new Error("no branch monthly reports could be built");
     const loadedIds = new Set(reports.map((r) => r.branchId));
     const missing = (branches ?? []).filter((b) => !loadedIds.has(b.id)).map((b) => b.name);
-    const combined = combineMonthlyReports(month, reports, missing);
+    const combined = combineMonthlyReports(month, reports, missing, dealer);
     await storeFile(admin, {
       date: to,
       branchId: null,
@@ -600,7 +657,14 @@ export const COMBINED_FILE_KINDS: NightlyReportKind[] = [
   "combined_pdf",
   "combined_image_summary",
   ...REPORT_CATEGORIES.map((c) => kindForCategory(c, true)),
+  "combined_image_dealer",
 ];
+
+/** Kinds that make ONE branch complete (dealer house has the extra
+ *  safe dealer image; brand shops never do). */
+export function branchFileKinds(isDealerHouse: boolean): NightlyReportKind[] {
+  return branchReportKinds(isDealerHouse);
+}
 
 export type NightlyChunkResult = {
   date: string;
@@ -648,21 +712,34 @@ export async function runNightlyReportsChunk(
     if (!kindsByBranch.has(r.branch_id)) kindsByBranch.set(r.branch_id, new Set());
     kindsByBranch.get(r.branch_id)!.add(r.kind);
   }
-  const isDone = (id: string) => BRANCH_FILE_KINDS.every((k) => kindsByBranch.get(id)?.has(k));
-  const missing = all.filter((b) => !isDone(b.id));
+  const isDone = (b: { id: string; is_dealer_house: boolean | null }) =>
+    branchFileKinds(b.is_dealer_house ?? false).every((k) => kindsByBranch.get(b.id)?.has(k));
+  const missing = all.filter((b) => !isDone(b));
   const errors: string[] = [];
   let generated = 0;
   if (missing.length > 0) {
     const partnerRows = await fetchAllPages(admin.from("finance_partners").select("id,name"));
     const partnerName = (id: string) =>
       (partnerRows as { id: string; name: string }[]).find((p) => p.id === id)?.name ?? "—";
+    const dealer = await fetchDealerNightlySectionSafe(admin, date);
     for (const branch of missing.slice(0, branchLimit)) {
       try {
-        const report = await fetchBranchReport(admin, branch, date, partnerName);
-        for (const file of await branchFiles(report)) {
+        const report = await fetchBranchReport(admin, branch, date, partnerName, dealer);
+        // Only the missing kinds: a date generated before 0110 needs
+        // just the dealer image, and regenerating the rest would
+        // re-push managers for files they already received.
+        const existing = kindsByBranch.get(branch.id) ?? new Set<string>();
+        const missingKinds = branchFileKinds(branch.is_dealer_house ?? false).filter(
+          (k) => !existing.has(k),
+        );
+        for (const file of await branchFiles(report, missingKinds)) {
           await storeFile(admin, { date, branchId: branch.id, ...file });
         }
-        await pushBranchManagers(admin, report);
+        // Push only on first completion: if the pre-0110 kinds were
+        // already complete, managers were already notified.
+        if (!BRANCH_FILE_KINDS.every((k) => existing.has(k))) {
+          await pushBranchManagers(admin, report);
+        }
         generated += 1;
       } catch (e) {
         errors.push(`${branch.name}: ${e instanceof Error ? e.message : String(e)}`);
@@ -691,10 +768,11 @@ export async function runNightlyReportsChunk(
   const partnerRows = await fetchAllPages(admin.from("finance_partners").select("id,name"));
   const partnerName = (id: string) =>
     (partnerRows as { id: string; name: string }[]).find((p) => p.id === id)?.name ?? "—";
+  const dealer = await fetchDealerNightlySectionSafe(admin, date);
   const reports: BranchNightlyReport[] = [];
   for (const branch of all) {
     try {
-      reports.push(await fetchBranchReport(admin, branch, date, partnerName));
+      reports.push(await fetchBranchReport(admin, branch, date, partnerName, dealer));
     } catch (e) {
       errors.push(`${branch.name}: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -705,9 +783,13 @@ export async function runNightlyReportsChunk(
     date,
     reports,
     all.filter((b) => !loadedIds.has(b.id)).map((b) => b.name),
+    dealer,
   );
-  let combinedCount = 0;
-  for (const file of await combinedFiles(combined)) {
+  // Only missing combined kinds (pre-0110 dates need just the
+  // dealer image; the rest already exist and stay untouched).
+  const missingCombined = COMBINED_FILE_KINDS.filter((k) => !combinedKinds.has(k));
+  let combinedCount = COMBINED_FILE_KINDS.length - missingCombined.length;
+  for (const file of await combinedFiles(combined, missingCombined)) {
     await storeFile(admin, { date, branchId: null, ...file });
     combinedCount += 1;
   }

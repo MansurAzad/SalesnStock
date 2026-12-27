@@ -29,6 +29,7 @@ import {
   restoreOwnedOutboxOperations,
 } from "@/lib/offline";
 import { decryptOfflineOperations, encryptOfflineOperations } from "@/lib/offline-backup";
+import { resolveOfflineRetailerCreditSale } from "@/lib/retailer-credit";
 import { useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { fetchAllPages } from "@/lib/paginated-query";
@@ -49,6 +50,11 @@ function SyncPage() {
   const qc = useQueryClient();
   const { data: me } = useMe();
   const canResolve = !!me && (me.canWriteHq || me.roles.includes("branch_manager"));
+  // Dealer approvers (server: is_dealer_approver) may apply an SR's
+  // conflicted offline retailer credit sale with an override reason.
+  const canDealerApprove =
+    !!me &&
+    me.roles.some((role) => ["super_admin", "dealer_admin", "dealer_manager"].includes(role));
   // Unknown-owner entries are shown for explicit review, but are never auto-synced.
   const box = useOutbox(me?.id);
   // deviceName() writes to localStorage — resolve it once, not on every render.
@@ -156,6 +162,40 @@ function SyncPage() {
     }
   }
 
+  function kindLabel(kind: string): string {
+    const labels: Record<string, string> = {
+      sale: "POS sale",
+      kisti: "Kisti collection",
+      expense: "Expense",
+      retailer_credit_sale: "Retailer credit sale (offline)",
+      retailer_collection: "Retailer collection (offline)",
+    };
+    return t(labels[kind] ?? kind);
+  }
+
+  async function approveRetailerSale(ref: string) {
+    const reason = window.prompt(
+      t(
+        "Override reason — apply this offline retailer credit sale despite the credit limit / overdue clash?",
+      ),
+    );
+    if (!reason?.trim()) return;
+    if (!acquireBusy(`approve:${ref}`)) return;
+    try {
+      const result = await resolveOfflineRetailerCreditSale({
+        clientRef: ref,
+        overrideReason: reason,
+      });
+      toast.success(`${t("Retailer credit sale applied")} ${result.invoice_no ?? ""}`.trim());
+      qc.invalidateQueries();
+    } catch (e) {
+      // e.g. the IMEI was sold first — first sync wins, stays conflict.
+      toast.error((e as Error).message);
+    } finally {
+      releaseBusy(`approve:${ref}`);
+    }
+  }
+
   async function exportOfflineQueue() {
     if (!me?.id) return;
     if (backupPassphrase.length < 12) {
@@ -240,7 +280,7 @@ function SyncPage() {
       <p className="mb-4 text-sm text-muted-foreground">
         Device: <span className="font-mono">{device}</span>.{" "}
         {t(
-          "Without internet, POS sales, kisti collections and expenses are saved here and sent automatically when the connection returns.",
+          "Without internet, POS sales, retailer credit sales and collections, kisti collections and expenses are saved here and sent automatically when the connection returns.",
         )}{" "}
         {t("Entries without a recorded owner are held for review and will not sync automatically.")}{" "}
         {t(
@@ -264,7 +304,10 @@ function SyncPage() {
                 <TableCell className="whitespace-nowrap text-xs">
                   {new Date(o.queued_at).toLocaleString()}
                 </TableCell>
-                <TableCell>{o.label}</TableCell>
+                <TableCell>
+                  {o.label}
+                  <span className="block text-xs text-muted-foreground">{kindLabel(o.kind)}</span>
+                </TableCell>
                 <TableCell>
                   {!o.user_id ? (
                     <span className="text-sm text-destructive">{t(o.error ?? "")}</span>
@@ -438,19 +481,30 @@ function SyncPage() {
                   {new Date(c.queued_at).toLocaleString()}
                 </TableCell>
                 <TableCell className="font-mono text-xs">{c.device}</TableCell>
-                <TableCell className="capitalize">{c.kind}</TableCell>
+                <TableCell>{kindLabel(c.kind)}</TableCell>
                 <TableCell className="text-sm text-destructive">{c.error}</TableCell>
                 <TableCell className="text-right">
-                  {canResolve && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busyKeys.has(`resolve:${c.client_ref}`)}
-                      onClick={() => void resolve(c.client_ref)}
-                    >
-                      Mark handled
-                    </Button>
-                  )}
+                  <div className="flex flex-wrap justify-end gap-2">
+                    {canDealerApprove && c.kind === "retailer_credit_sale" && (
+                      <Button
+                        size="sm"
+                        disabled={busyKeys.has(`approve:${c.client_ref}`)}
+                        onClick={() => void approveRetailerSale(c.client_ref)}
+                      >
+                        {t("Approve & apply")}
+                      </Button>
+                    )}
+                    {canResolve && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busyKeys.has(`resolve:${c.client_ref}`)}
+                        onClick={() => void resolve(c.client_ref)}
+                      >
+                        Mark handled
+                      </Button>
+                    )}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

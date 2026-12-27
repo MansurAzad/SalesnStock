@@ -205,11 +205,12 @@ export function canAccessMenu(
   // is not theirs. The branch itself is enforced on the page
   // (managerReportBranch fails closed on a missing branch).
   if (menu === "my-shop-report") return canAccessManagerReport(user.roles);
-  // Nightly 11pm reports: Super Admin (combined + all branches) and
-  // the branch managers who receive them (branch_manager for brand
-  // shops, dealer_admin for the dealer house). RLS (0086) scopes
-  // every manager to their own branch; owner/auditor/accountant/
-  // sales never qualify and it is not grantable via extra_menus.
+  // Nightly 11pm reports (0110): super_admin/owner/dealer_admin see
+  // combined + all branches (FULL dealer section); dealer_manager
+  // sees dealer house files only (SAFE section, no policy);
+  // branch_manager sees only their own branch (brand shops carry no
+  // dealer section). RLS (0110) enforces the same; auditor/
+  // accountant/sales never qualify, not grantable via extra_menus.
   // Customer Due centre (0101+0108): Super Admin + Dealer House
   // Admin every branch; branch managers their OWN branch only
   // (user rule 2026-12-24 evening). Never granted through
@@ -228,7 +229,7 @@ export function canAccessMenu(
     );
   if (menu === "nightly-reports")
     return user.roles.some((role) =>
-      ["super_admin", "branch_manager", "dealer_admin"].includes(role),
+      ["super_admin", "owner", "dealer_admin", "dealer_manager", "branch_manager"].includes(role),
     );
   // The owner sees ONLY the boss dashboard plus the nightly-settings
   // card inside Settings (reached from the boss dashboard, never from a

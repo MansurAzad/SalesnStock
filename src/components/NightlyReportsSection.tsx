@@ -44,6 +44,8 @@ const KIND_ORDER = [
   "combined_image_expense",
   "image_due",
   "combined_image_due",
+  "image_dealer",
+  "combined_image_dealer",
   "monthly_pdf",
   "combined_monthly_pdf",
 ];
@@ -269,15 +271,23 @@ export function ManagerNightlyReports({
         tab === "monthly"
           ? await fetchFiles(monthRange(month).to, "monthly")
           : await fetchFiles(date);
-      // RLS already scopes to own branch; filter again so the page
-      // can never render another branch even if policies change.
-      setFiles(rows.filter((r) => r.branch_id !== null && r.branch_id === me?.branch_id));
+      // RLS already scopes (own branch; dealer_manager: dealer
+      // house only); filter again so the page can never render a
+      // combined file or another branch even if policies change.
+      // A dealer_manager with no pinned branch sees the dealer
+      // house files RLS returned.
+      const unpinnedDealerManager = !me?.branch_id && me?.roles.includes("dealer_manager");
+      setFiles(
+        rows.filter(
+          (r) => r.branch_id !== null && (unpinnedDealerManager || r.branch_id === me?.branch_id),
+        ),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : t("Could not load reports"));
     } finally {
       setLoading(false);
     }
-  }, [date, month, tab, me?.branch_id, t]);
+  }, [date, month, tab, me?.branch_id, me?.roles, t]);
 
   useEffect(() => {
     if (me) void load();
@@ -352,6 +362,7 @@ export function NightlyReportsAdminSection({
   initialMonth?: string | undefined;
 }) {
   const { t } = useT();
+  const { data: me } = useMe();
   const { data: branches } = useBranches();
   const [tab, setTab] = useState<ReportTab>(initialTab ?? "daily");
   const [date, setDate] = useState(initialDate || dhakaDate(new Date()));
@@ -360,6 +371,9 @@ export function NightlyReportsAdminSection({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  // Manual generation stays Super Admin only (API enforces it);
+  // owner/dealer_admin get the read view (0110 full audience).
+  const canRun = me?.roles.includes("super_admin") ?? false;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -442,14 +456,16 @@ export function NightlyReportsAdminSection({
         ) : (
           <MonthPicker month={month} setMonth={setMonth} />
         )}
-        <Button onClick={() => void runNow()} disabled={running}>
-          <Play className="mr-2 h-4 w-4" />
-          {running
-            ? t("Creating reports…")
-            : tab === "monthly"
-              ? t("Create monthly report")
-              : t("Create now")}
-        </Button>
+        {canRun && (
+          <Button onClick={() => void runNow()} disabled={running}>
+            <Play className="mr-2 h-4 w-4" />
+            {running
+              ? t("Creating reports…")
+              : tab === "monthly"
+                ? t("Create monthly report")
+                : t("Create now")}
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={() => void load()}>
           <RefreshCw className="mr-1 h-4 w-4" /> {t("Refresh")}
         </Button>

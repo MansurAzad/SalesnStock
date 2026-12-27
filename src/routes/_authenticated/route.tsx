@@ -322,7 +322,9 @@ function Layout() {
             <span className="min-w-0 flex-1">
               {online
                 ? t("Online")
-                : t("Offline — sales, kisti and expenses are saved on this device")}
+                : t(
+                    "Offline — sales, retailer credit sales and collections, kisti and expenses are saved on this device",
+                  )}
               {box.pending > 0 && ` · ${box.pending} ${t("waiting to sync")}`}
               {box.conflicts > 0 && ` · ${box.conflicts} ${t("need attention")}`}
             </span>

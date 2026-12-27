@@ -143,6 +143,14 @@ export type SubledgerTotals = {
   retailer_writeoff_expense?: number;
   policy_brand_receivable?: number;
   policy_payable?: number;
+  /** 0112: branch view only — consolidated returns 0 (eliminated). */
+  internal_receivable?: number;
+  internal_payable?: number;
+  internal_receivable_gross?: number;
+  internal_payable_gross?: number;
+  internal_eliminated?: number;
+  internal_pending_cheque?: number;
+  internal_in_transit_value?: number;
   policy_income_recognized?: number;
   accessory_revenue?: number;
   accessory_cogs?: number;
@@ -473,10 +481,16 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
   add("1220", Math.max(0, data.allTime.retailer_receivable));
   add("1230", data.allTime.supplier_advance);
   add("1240", data.allTime.policy_brand_receivable ?? 0);
+  // 0112 internal transfer ledger: a branch shows its receivable /
+  // payable; consolidated totals arrive as 0 (eliminated server-side),
+  // so internal stock movement never grosses up group assets or
+  // creates revenue/profit.
+  add("1250", data.allTime.internal_receivable ?? 0);
   add("1300", assetCost);
   add("1310", -accumDep);
   add("2000", -data.allTime.supplier_payable);
   add("2210", -(data.allTime.policy_payable ?? 0));
+  add("2220", -(data.allTime.internal_payable ?? 0));
   add("2100", -loanBalanceTotal);
   add("3000", -introducedTo);
   add("3010", drawingsTo);

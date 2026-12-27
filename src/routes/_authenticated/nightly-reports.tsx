@@ -48,8 +48,10 @@ function NightlyReportsPage() {
   }
 
   const roles = me?.roles ?? [];
-  const isSuperAdmin = roles.includes("super_admin");
-  const isManager = roles.includes("branch_manager") || roles.includes("dealer_admin");
+  // 0110: full audience (combined + FULL dealer section) vs safe
+  // audience (dealer house / own branch files, no policy).
+  const isAdminView = roles.some((r) => ["super_admin", "owner", "dealer_admin"].includes(r));
+  const isManager = roles.includes("branch_manager") || roles.includes("dealer_manager");
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4 px-1 py-2 sm:px-2">
@@ -63,10 +65,10 @@ function NightlyReportsPage() {
           )}
         </p>
       </div>
-      {isSuperAdmin ? (
+      {isAdminView ? (
         <NightlyReportsAdminSection initialDate={date} initialTab={tab} initialMonth={month} />
       ) : isManager ? (
-        me?.branch_id ? (
+        me?.branch_id || roles.includes("dealer_manager") ? (
           <ManagerNightlyReports
             initialDate={date}
             saveLanding={save}

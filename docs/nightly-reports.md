@@ -6,13 +6,19 @@ all-branches set:
 
 | Who | Files |
 | --- | --- |
-| Each branch manager / dealer-house admin | Own branch only: 1 PDF + 4 PNG images (sales, stock, expense, due) |
-| Super Admin | Combined PDF + 5 images (summary + sales/stock/expense/due), plus every branch's files |
+| Brand-shop branch manager | Own branch only: 1 PDF + 4 PNG images (sales, stock, expense, due) — no dealer totals |
+| Dealer-house branch manager / dealer manager | Dealer house PDF + 5 images (the four above + dealer house image) with the **safe** Dealer House section: retailer due/overdue/ageing, supplier payable/advance/overdue, SR commission/target/collection — **no policy figures** (policy centre excludes dealer manager) |
+| Super Admin / Owner / Dealer House Admin | Combined PDF + 6 images (summary + sales/stock/expense/due + dealer house), plus every branch's files; combined carries the **full** Dealer House section including brand policy receivable/ageing/claim overdue/expected |
 
 Definitions: sales + expense are that Dhaka day; stock + due are the
 current position at generation time. Stock never includes IMEI numbers.
 Branch files never include purchase cost or profit (cost-price masking);
-only the combined Super Admin files show cost.
+only the combined files show cost. The Dealer House section (0110) is
+as of the report date from the retailer/supplier/SR/policy ledgers with
+the full-accounting definitions; the same section rides the monthly
+PDFs as of month end, and the full variant rides the 22:00 boss
+Telegram/email dealer-house summary. If the dealer fetch fails, files
+still generate with a stamped "হিসাব আনা যায়নি" warning.
 
 ## How it runs
 
@@ -26,8 +32,9 @@ only the combined Super Admin files show cost.
   (migration `0086_nightly_reports.sql` creates it; if it is missing after
   applying, create it in Dashboard → Storage, name `nightly-reports`,
   Private, then re-run 0086). One `nightly_reports` row per file; RLS:
-  Super Admin all, managers own branch only, combined Super-Admin-only,
-  no client writes.
+  super_admin/owner/dealer_admin all, dealer_manager dealer-house
+  branch files only, branch_manager own branch only, no client writes
+  (migration 0110 must be applied before dealer images can store).
 - After generation each branch's managers get a push notification
   ("আজকের রিপোর্ট তৈরি") deep-linking to `/nightly-reports?date=…&save=1`.
   This reuses the chat push setup (VAPID env + `push_subscriptions`);

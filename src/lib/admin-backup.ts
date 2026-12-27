@@ -6,7 +6,7 @@
  * and the auto-backup schedule live here so the Settings UI, the
  * server routes and the tests all share ONE definition. The server
  * half (zip, snapshot RPC, storage transfer) is admin-backup.server.ts;
- * the database half is migration 0089 (extended by 0092-0103), whose allowlist must match
+ * the database half is migration 0089 (extended by 0092-0112), whose allowlist must match
  * BACKUP_TABLES below (a completeness test parses every migration's
  * CREATE TABLE and fails if a public table is unclassified).
  *
@@ -24,13 +24,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0109). */
-export const BACKUP_SCHEMA_VERSION = 109;
+/** Highest migration the backup format understands (0112). */
+export const BACKUP_SCHEMA_VERSION = 112;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 94 application tables in FK-safe INSERT order (parents first).
+ * All 98 application tables in FK-safe INSERT order (parents first).
  * brand_bank_accounts precedes policy_claims (claim bank_account_id FK).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
@@ -127,6 +127,12 @@ export const BACKUP_TABLES = [
   "bank_reconciliations",
   "journal_entries",
   "journal_lines",
+  // 0112 internal transfer ledger (obligations/lines/settlements/
+  // allocations; every FK parent above).
+  "internal_transfer_obligations",
+  "internal_transfer_lines",
+  "internal_transfer_settlements",
+  "internal_transfer_allocations",
   // Legacy live-only tables (see LEGACY_LIVE_ONLY_TABLES below).
   "transfers",
   "employee_attendance",
@@ -179,6 +185,10 @@ export const BACKUP_TABLE_SINCE: Record<string, number> = {
   customer_due_obligations: 108,
   retailer_write_offs: 109,
   retailer_write_off_allocations: 109,
+  internal_transfer_obligations: 112,
+  internal_transfer_lines: 112,
+  internal_transfer_settlements: 112,
+  internal_transfer_allocations: 112,
 };
 
 /** Tables a backup of this schemaVersion must list. */

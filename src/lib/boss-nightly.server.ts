@@ -27,6 +27,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
 import { fetchAllPages } from "@/lib/paginated-query";
+import { fetchDealerNightlySectionSafe } from "@/lib/nightly-dealer.server";
 import {
   branchDailySummaryText,
   summaryRows,
@@ -90,6 +91,13 @@ export async function fetchBranchDailySummaries(
   const endIso = dhakaDayEndIso(day);
 
   const summaries: BranchDailySummary[] = [];
+  // 0110: Dealer House section for the dealer house summary only
+  // (boss channel = full variant). Failure-isolated: a dealer fetch
+  // error stamps a warning row, never blocks the nightly send.
+  const hasDealerHouse = (branches ?? []).some((b) => b.is_dealer_house);
+  const dealer = hasDealerHouse
+    ? await fetchDealerNightlySectionSafe(admin as never, day)
+    : { section: null, error: null };
   for (const branch of branches ?? []) {
     const sales = await fetchAllPages(
       admin
@@ -187,6 +195,7 @@ export async function fetchBranchDailySummaries(
       profit: totalSales - cogs,
       inStockCount: (stock ?? []).length,
       inStockValue: (stock ?? []).reduce((sum, i) => sum + Number(i.purchase_price), 0),
+      ...(branch.is_dealer_house ? { dealer: dealer.section, dealerError: dealer.error } : {}),
     });
   }
   return summaries;
