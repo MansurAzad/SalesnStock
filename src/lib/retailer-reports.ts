@@ -6,6 +6,7 @@ import {
   type RetailerCollectionAllocation,
   type RetailerCreditSale,
   type RetailerLedgerEntry,
+  type RetailerWriteOffAllocation,
   type StatementRow,
 } from "@/lib/retailer-credit";
 import type { XlsxSheet } from "@/lib/xlsx";
@@ -126,6 +127,7 @@ export function assignmentReportRows(input: {
   sales: readonly RetailerCreditSale[];
   collections: readonly RetailerCollection[];
   allocations: readonly RetailerCollectionAllocation[];
+  writeOffAllocations?: readonly RetailerWriteOffAllocation[];
   filters: RetailerReportFilters;
   today: string;
 }): AssignmentReportRow[] {
@@ -140,6 +142,7 @@ export function assignmentReportRows(input: {
     input.allocations,
     input.today,
     input.collections,
+    input.writeOffAllocations ?? [],
   )) {
     const id = reminder.sale.assignment_id;
     overdueByAssignment.set(id, round2((overdueByAssignment.get(id) ?? 0) + reminder.balance));

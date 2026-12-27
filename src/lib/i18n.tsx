@@ -53,6 +53,30 @@ const dict: Record<string, string> = {
   "Retailer payable": "রিটেইলারের পাওনা",
   "Received this month": "এই মাসে প্রাপ্তি",
   "Written off": "মওকুফ/ক্ষতি লেখা",
+  // 0109: retailer due write-off (মাফ) + SR policy accrual repair.
+  "Write off due (মাফ)": "বাকি মাফ করুন",
+  "Write off retailer due (মাফ)": "রিটেইলারের বাকি মাফ করুন",
+  "Due write-offs (মাফ)": "বাকি মাফের তালিকা",
+  "Due write-off (মাফ)": "বাকি মাফ",
+  "Written off (মাফ)": "মাফ করা হয়েছে",
+  "No due write-offs yet.": "এখনো কোনো বাকি মাফ হয়নি।",
+  "Due write-off recorded": "বাকি মাফ সংরক্ষিত হয়েছে",
+  "Write-off voided — due restored": "মাফ বাতিল হয়েছে — বাকি ফিরে এসেছে",
+  "Void write-off": "মাফ বাতিল করুন",
+  "Void reason": "বাতিলের কারণ",
+  "Outstanding due": "বকেয়া বাকি",
+  "Write-off amount (৳)": "মাফের পরিমাণ (৳)",
+  "Write-off amount must be above zero": "মাফের পরিমাণ শূন্যের বেশি হতে হবে",
+  "Write-off amount cannot be more than the outstanding due":
+    "মাফের পরিমাণ বকেয়া বাকির বেশি হতে পারবে না",
+  "A reason is required for a write-off": "মাফের জন্য কারণ লিখতে হবে",
+  "Paid SR commission exists on this invoice — not changed.":
+    "এই ইনভয়েসে SR-এর পরিশোধিত কমিশন আছে — তা বদলানো হয়নি।",
+  "Super Admin only. The oldest due is forgiven first. This is not cash — no money is received, and the amount becomes a write-off expense.":
+    "শুধু Super Admin পারবেন। সবচেয়ে পুরোনো বাকি আগে মাফ হবে। এটা নগদ টাকা নয় — কোনো টাকা পাওয়া যাচ্ছে না, পরিমাণটা মাফের খরচ হিসেবে যাবে।",
+  "Super Admin only. The forgiven due becomes payable again.":
+    "শুধু Super Admin পারবেন। মাফ করা বাকি আবার পরিশোধযোগ্য হবে।",
+  "Repair missing retailer accruals": "রিটেইলারের বাদ পড়া পলিসি পাওনা ঠিক করুন",
   Policies: "পলিসি",
   Accruals: "পাওনা তালিকা",
   Cashback: "ক্যাশব্যাক",

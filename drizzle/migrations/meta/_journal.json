@@ -764,6 +764,13 @@
       "when": 1767000000000,
       "tag": "0108_manager_customer_due_down_payment",
       "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1767100000000,
+      "tag": "0109_sr_policy_accrual_retailer_write_off",
+      "breakpoints": true
     }
   ]
 }

@@ -140,6 +140,7 @@ export type SubledgerTotals = {
   customer_receivable: number;
   customer_credit_receivable?: number;
   customer_writeoff_expense?: number;
+  retailer_writeoff_expense?: number;
   policy_brand_receivable?: number;
   policy_payable?: number;
   policy_income_recognized?: number;
