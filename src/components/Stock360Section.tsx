@@ -40,6 +40,12 @@ import { canSeeCost, fetchItemCosts, toCostMap, toCostRecord } from "@/lib/cost"
 import { setGlobalBranch } from "@/lib/global-branch";
 import { useT } from "@/lib/i18n";
 import { downloadXlsx, type XlsxSheet } from "@/lib/xlsx";
+import { enqueue, isNetworkError } from "@/lib/offline";
+import {
+  PAYMENT_METHODS,
+  PAYMENT_METHOD_LABELS,
+  buildAccessorySaleOfflinePayload,
+} from "@/lib/dealer-accounting-0113";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -219,6 +225,13 @@ export function Stock360Section({ branch, branches, me }: Stock360SectionProps) 
   const [accMoveOpen, setAccMoveOpen] = useState(false);
   const [reverseOf, setReverseOf] = useState<{ id: string; source: string } | null>(null);
   const [countCreateOpen, setCountCreateOpen] = useState(false);
+  const [editPaymentOf, setEditPaymentOf] = useState<{
+    id: string;
+    paymentMethod: string;
+    paymentReference: string;
+    chequeNo: string;
+    chequeDate: string;
+  } | null>(null);
   const [selCount, setSelCount] = useState("");
 
   const productsQ = useProducts();
@@ -248,7 +261,7 @@ export function Stock360Section({ branch, branches, me }: Stock360SectionProps) 
     queryFn: () =>
       fetchRows(
         "accessory_movements",
-        "id,product_id,branch_id,movement_type,qty_delta,qty,damaged_delta,sale_price,reference,reason,note,moved_on,transaction_id,transfer_group,reverses_id,reversed_by,reversed_at,created_by,created_at",
+        "id,product_id,branch_id,movement_type,qty_delta,qty,damaged_delta,sale_price,reference,reason,note,moved_on,transaction_id,transfer_group,reverses_id,reversed_by,reversed_at,created_by,created_at,payment_method,payment_status,cheque_no,cheque_date",
         "created_at",
         false,
         1000,
@@ -446,6 +459,11 @@ export function Stock360Section({ branch, branches, me }: Stock360SectionProps) 
         qty: n(r["qty"] ?? r["quantity"]),
         ref: s(r, "imei") || productLabelOf(s(r, "product_id")) || s(r, "item_id").slice(0, 8),
         note: s(r, "note") || s(r, "reason"),
+        paymentMethod: s(r, "payment_method"),
+        paymentStatus: s(r, "payment_status"),
+        paymentReference: s(r, "reference") || s(r, "cheque_no"),
+        chequeNo: s(r, "cheque_no"),
+        chequeDate: s(r, "cheque_date"),
         reversed: Boolean(r["reversed_at"] || r["reversed"]),
       }));
     return [...norm(movementsQ.data, "inventory"), ...norm(accMoveQ.data, "accessory")]
@@ -1039,8 +1057,9 @@ export function Stock360Section({ branch, branches, me }: Stock360SectionProps) 
                   <TableHead>{t("Item / product")}</TableHead>
                   <TableHead>{t("Branch")}</TableHead>
                   <TableHead className="text-right">{t("Qty")}</TableHead>
+                  <TableHead>{t("Payment method")}</TableHead>
                   <TableHead>{t("Note")}</TableHead>
-                  {superAdmin && <TableHead />}
+                  <TableHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -1058,10 +1077,93 @@ export function Stock360Section({ branch, branches, me }: Stock360SectionProps) 
                     <TableCell>{r.ref}</TableCell>
                     <TableCell>{branchName.get(r.branchId) ?? "—"}</TableCell>
                     <TableCell className="text-right">{r.qty}</TableCell>
+                    <TableCell>
+                      {r.paymentMethod ? (
+                        <>
+                          <Badge variant="secondary">
+                            {t(PAYMENT_METHOD_LABELS[r.paymentMethod] ?? r.paymentMethod)}
+                          </Badge>
+                          {r.paymentStatus && r.paymentStatus !== "cleared" && (
+                            <Badge variant="outline" className="ml-1">
+                              {t(r.paymentStatus)}
+                            </Badge>
+                          )}
+                          {r.paymentReference && (
+                            <span className="ml-1 text-xs text-muted-foreground">
+                              {r.paymentReference}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
                     <TableCell>{r.note || "—"}</TableCell>
-                    {superAdmin && (
-                      <TableCell>
-                        {!r.reversed && (
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1">
+                        {r.source === "accessory" &&
+                          r.kind === "sale" &&
+                          r.paymentMethod === "cheque" &&
+                          r.paymentStatus === "pending" &&
+                          !r.reversed && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy !== ""}
+                                onClick={() =>
+                                  void run(
+                                    "acc-cheque",
+                                    () =>
+                                      rpc("set_accessory_cheque_status", {
+                                        _movement: r.id,
+                                        _status: "cleared",
+                                        _reason: null,
+                                      }),
+                                    "Cheque cleared",
+                                  )
+                                }
+                              >
+                                {t("Cheque cleared")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy !== ""}
+                                onClick={() => {
+                                  const reason = window.prompt(t("Reason the cheque bounced"));
+                                  if (!reason?.trim()) return;
+                                  void run(
+                                    "acc-cheque",
+                                    () =>
+                                      rpc("set_accessory_cheque_status", {
+                                        _movement: r.id,
+                                        _status: "bounced",
+                                        _reason: reason.trim(),
+                                      }),
+                                    "Cheque bounced",
+                                  );
+                                }}
+                              >
+                                {t("Cheque bounced")}
+                              </Button>
+                            </>
+                          )}
+                        {superAdmin &&
+                          r.source === "accessory" &&
+                          r.kind === "sale" &&
+                          !r.reversed &&
+                          r.paymentStatus !== "bounced" && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy !== ""}
+                              onClick={() => setEditPaymentOf(r)}
+                            >
+                              <Pencil className="mr-1 h-4 w-4" /> {t("Edit payment")}
+                            </Button>
+                          )}
+                        {superAdmin && !r.reversed && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1070,8 +1172,8 @@ export function Stock360Section({ branch, branches, me }: Stock360SectionProps) 
                             <RotateCcw className="mr-1 h-4 w-4" /> {t("Reverse")}
                           </Button>
                         )}
-                      </TableCell>
-                    )}
+                      </div>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -1226,12 +1328,68 @@ export function Stock360Section({ branch, branches, me }: Stock360SectionProps) 
           busy={busy === "acc-move"}
           onClose={() => setAccMoveOpen(false)}
           onSave={async (args) => {
+            const queueOffline = async () => {
+              await enqueue(
+                "accessory_sale",
+                buildAccessorySaleOfflinePayload({
+                  productId: String(args["_product_id"]),
+                  branchId: String(args["_branch_id"]),
+                  qty: Number(args["_qty"]),
+                  movedOn: (args["_moved_on"] as string | null) ?? null,
+                  note: (args["_note"] as string | null) ?? null,
+                  method: String(args["_payment_method"] ?? "cash"),
+                  reference: (args["_reference"] as string | null) ?? null,
+                  chequeNo: (args["_cheque_no"] as string | null) ?? null,
+                  chequeDate: (args["_cheque_date"] as string | null) ?? null,
+                }),
+                `Accessory sale x${String(args["_qty"])} (${String(args["_payment_method"] ?? "cash")})`,
+                me?.id,
+              );
+              toast.success(
+                t(
+                  "Offline — accessory sale saved on this device and will sync when internet returns",
+                ),
+              );
+              setAccMoveOpen(false);
+            };
+            if (args["_kind"] === "sale" && !navigator.onLine) {
+              await queueOffline();
+              return;
+            }
+            setBusy("acc-move");
+            try {
+              await rpc("record_accessory_movement", args);
+              toast.success(t("Accessory movement recorded"));
+              await qc.invalidateQueries({
+                predicate: (q) => String(q.queryKey[0]).startsWith("stock360"),
+              });
+              setAccMoveOpen(false);
+            } catch (e) {
+              // Genuine transport failure only — a server rejection
+              // (stock, permission, method) is surfaced, never queued.
+              if (args["_kind"] === "sale" && isNetworkError(e)) {
+                await queueOffline();
+              } else {
+                toast.error(e instanceof Error ? e.message : String(e));
+              }
+            } finally {
+              setBusy("");
+            }
+          }}
+        />
+      )}
+      {editPaymentOf && (
+        <AccessoryPaymentEditDialog
+          movement={editPaymentOf}
+          busy={busy === "acc-pay-edit"}
+          onClose={() => setEditPaymentOf(null)}
+          onSave={async (args) => {
             const ok = await run(
-              "acc-move",
-              () => rpc("record_accessory_movement", args),
-              "Accessory movement recorded",
+              "acc-pay-edit",
+              () => rpc("update_accessory_sale_payment", args),
+              "Payment updated",
             );
-            if (ok) setAccMoveOpen(false);
+            if (ok) setEditPaymentOf(null);
           }}
         />
       )}
@@ -1684,6 +1842,10 @@ function AccessoryMovementDialog(props: {
     toBranchId: "",
     date: props.today,
     note: "",
+    method: "cash",
+    reference: "",
+    chequeNo: "",
+    chequeDate: "",
   });
   const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
   return (
@@ -1738,6 +1900,50 @@ function AccessoryMovementDialog(props: {
           <Field label={t("Date")}>
             <Input type="date" value={f.date} onChange={(e) => set("date")(e.target.value)} />
           </Field>
+          {f.kind === "sale" && (
+            <>
+              <Field label={t("Payment method")}>
+                <Select value={f.method} onValueChange={set("method")}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PAYMENT_METHODS.map((m) => (
+                      <SelectItem key={m} value={m}>
+                        {t(PAYMENT_METHOD_LABELS[m] ?? m)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label={t("Reference (bKash / bank / card no.)")}>
+                <Input
+                  value={f.reference}
+                  onChange={(e) => set("reference")(e.target.value)}
+                  placeholder={t("Transaction ID / reference")}
+                />
+              </Field>
+              {f.method === "cheque" && (
+                <>
+                  <Field label={t("Cheque number")}>
+                    <Input value={f.chequeNo} onChange={(e) => set("chequeNo")(e.target.value)} />
+                  </Field>
+                  <Field label={t("Cheque date")}>
+                    <Input
+                      type="date"
+                      value={f.chequeDate}
+                      onChange={(e) => set("chequeDate")(e.target.value)}
+                    />
+                  </Field>
+                </>
+              )}
+              <p className="text-xs text-muted-foreground sm:col-span-2">
+                {t(
+                  "Only cash counts in Daily Cash. bKash / Nagad / bank / card money goes to its own account.",
+                )}
+              </p>
+            </>
+          )}
           <div className="sm:col-span-2">
             <Field label={t("Note")}>
               <Textarea value={f.note} onChange={(e) => set("note")(e.target.value)} />
@@ -1765,6 +1971,105 @@ function AccessoryMovementDialog(props: {
                 _to_branch_id: f.kind === "transfer" ? f.toBranchId : null,
                 _moved_on: f.date || null,
                 _note: f.note.trim() || null,
+                _payment_method: f.kind === "sale" ? f.method : "cash",
+                _reference: f.kind === "sale" ? f.reference.trim() || null : null,
+                _cheque_no:
+                  f.kind === "sale" && f.method === "cheque" ? f.chequeNo.trim() || null : null,
+                _cheque_date:
+                  f.kind === "sale" && f.method === "cheque" ? f.chequeDate || null : null,
+              })
+            }
+          >
+            {t("Save")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AccessoryPaymentEditDialog(props: {
+  movement: {
+    id: string;
+    paymentMethod: string;
+    paymentReference: string;
+    chequeNo: string;
+    chequeDate: string;
+  };
+  busy: boolean;
+  onClose: () => void;
+  onSave: (args: Record<string, unknown>) => Promise<void>;
+}) {
+  const { t } = useT();
+  const [f, setF] = useState({
+    method: props.movement.paymentMethod || "cash",
+    reference: props.movement.paymentReference || "",
+    chequeNo: props.movement.chequeNo || "",
+    chequeDate: props.movement.chequeDate ? props.movement.chequeDate.slice(0, 10) : "",
+    reason: "",
+  });
+  const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  return (
+    <Dialog open onOpenChange={(o) => !o && props.onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("Edit payment")}</DialogTitle>
+          <DialogDescription>
+            {t("Correct the payment method of this accessory sale. Daily Cash follows the method.")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t("Payment method")}>
+            <Select value={f.method} onValueChange={set("method")}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAYMENT_METHODS.map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {t(PAYMENT_METHOD_LABELS[m] ?? m)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label={t("Reference (bKash / bank / card no.)")}>
+            <Input value={f.reference} onChange={(e) => set("reference")(e.target.value)} />
+          </Field>
+          {f.method === "cheque" && (
+            <>
+              <Field label={t("Cheque number")}>
+                <Input value={f.chequeNo} onChange={(e) => set("chequeNo")(e.target.value)} />
+              </Field>
+              <Field label={t("Cheque date")}>
+                <Input
+                  type="date"
+                  value={f.chequeDate}
+                  onChange={(e) => set("chequeDate")(e.target.value)}
+                />
+              </Field>
+            </>
+          )}
+          <div className="sm:col-span-2">
+            <Field label={t("Reason (required)")}>
+              <Textarea value={f.reason} onChange={(e) => set("reason")(e.target.value)} />
+            </Field>
+          </div>
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={props.onClose}>
+            {t("Cancel")}
+          </Button>
+          <Button
+            disabled={props.busy || !f.reason.trim()}
+            onClick={() =>
+              void props.onSave({
+                _movement: props.movement.id,
+                _method: f.method,
+                _reference: f.reference.trim() || null,
+                _cheque_no: f.method === "cheque" ? f.chequeNo.trim() || null : null,
+                _cheque_date: f.method === "cheque" ? f.chequeDate || null : null,
+                _reason: f.reason.trim(),
               })
             }
           >

@@ -169,6 +169,7 @@ function SyncPage() {
       expense: "Expense",
       retailer_credit_sale: "Retailer credit sale (offline)",
       retailer_collection: "Retailer collection (offline)",
+      accessory_sale: "Accessory sale (offline)",
     };
     return t(labels[kind] ?? kind);
   }
