@@ -102,7 +102,8 @@ export async function renderBranchDailySummaryPng(
   });
 }
 
-/** One-page A4 PDF with the same figures as the summary image. */
+/** A4 PDF with the same figures as the summary image (dealer-house
+ *  summaries flow onto a second page). */
 export async function renderBranchDailySummaryPdf(
   summary: BranchDailySummary,
 ): Promise<Uint8Array> {
@@ -118,7 +119,7 @@ export async function renderBranchDailySummaryPdf(
     subset: true,
   });
 
-  const page = doc.addPage([595, 842]); // A4 portrait
+  let page = doc.addPage([595, 842]); // A4 portrait
   const margin = 48;
   const width = 595 - margin * 2;
   const dark = rgb(0.06, 0.09, 0.16);
@@ -144,6 +145,12 @@ export async function renderBranchDailySummaryPdf(
 
   let y = 842 - 150;
   for (const [i, row] of summaryRows(summary).entries()) {
+    // 0110: dealer-house rows overflow one page — continue on a
+    // fresh page instead of drawing off the bottom.
+    if (y < 84) {
+      page = doc.addPage([595, 842]);
+      y = 842 - 72;
+    }
     if (i % 2 === 0) {
       page.drawRectangle({
         x: margin,
@@ -165,10 +172,12 @@ export async function renderBranchDailySummaryPdf(
     y -= 46;
   }
 
-  page.drawText(
-    "SalesnStock · Figures up to the send time; sales after that appear in the next nightly summary.",
-    { x: margin, y: 48, size: 10, font: regular, color: rgb(0.58, 0.64, 0.72) },
-  );
+  for (const p of doc.getPages()) {
+    p.drawText(
+      "SalesnStock · Figures up to the send time; sales after that appear in the next nightly summary.",
+      { x: margin, y: 48, size: 10, font: regular, color: rgb(0.58, 0.64, 0.72) },
+    );
+  }
   doc.setTitle(`Daily summary — ${summary.branchName} (${summary.date})`);
   doc.setCreator("SalesnStock nightly summary");
   return doc.save();

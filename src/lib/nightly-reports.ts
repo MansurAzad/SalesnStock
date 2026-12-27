@@ -1,4 +1,5 @@
 import { truncateGraphemes } from "@/lib/boss-nightly";
+import type { DealerNightlySection } from "@/lib/nightly-dealer";
 
 import {
   shapeCustomerDues,
@@ -58,12 +59,14 @@ export type NightlyReportKind =
   | "image_stock"
   | "image_expense"
   | "image_due"
+  | "image_dealer"
   | "combined_pdf"
   | "combined_image_summary"
   | "combined_image_sales"
   | "combined_image_stock"
   | "combined_image_expense"
   | "combined_image_due"
+  | "combined_image_dealer"
   | "monthly_pdf"
   | "combined_monthly_pdf";
 
@@ -82,7 +85,17 @@ export const COMBINED_REPORT_KINDS: readonly NightlyReportKind[] = [
   "combined_image_stock",
   "combined_image_expense",
   "combined_image_due",
+  "combined_image_dealer",
 ];
+
+/**
+ * 0110: the dealer house branch gets one extra image (safe dealer
+ * section, no policy); brand shops never do. Combined gets the full
+ * dealer image. Kinds are gated by migration 0110's check constraint.
+ */
+export function branchReportKinds(isDealerHouse: boolean): NightlyReportKind[] {
+  return isDealerHouse ? [...BRANCH_REPORT_KINDS, "image_dealer"] : [...BRANCH_REPORT_KINDS];
+}
 
 export type ReportCategory = "sales" | "stock" | "expense" | "due";
 
@@ -113,6 +126,9 @@ export function kindLabelBn(kind: string): string {
       return "মাসিক PDF রিপোর্ট";
     case "combined_image_summary":
       return "সারসংক্ষেপ ছবি";
+    case "image_dealer":
+    case "combined_image_dealer":
+      return "ডিলার হাউস রিপোর্ট (ছবি)";
     default: {
       const cat = REPORT_CATEGORIES.find((c) => kind.endsWith(`_${c}`));
       return cat ? `${CATEGORY_LABEL_BN[cat]} (ছবি)` : kind;
@@ -187,6 +203,11 @@ export type BranchNightlyReport = {
   managerCustomerDueTotal?: number;
   partnerGroups: PartnerGroup[];
   partnerTotal: number;
+  /** 0110 dealer section: SAFE variant on the dealer house branch
+   *  report, absent on brand shops. */
+  dealer?: DealerNightlySection | null;
+  /** Stamped on the files when the dealer fetch failed. */
+  dealerError?: string | null;
 };
 
 export type CombinedNightlyReport = {
@@ -196,6 +217,9 @@ export type CombinedNightlyReport = {
    * totals — stamped on every combined file so a partial combined
    * report never reads as complete. */
   missingBranches?: string[];
+  /** 0110 dealer section, FULL variant (combined audience only). */
+  dealer?: DealerNightlySection | null;
+  dealerError?: string | null;
   totals: {
     salesCount: number;
     salesTotal: number;
@@ -302,6 +326,7 @@ export function combineBranchReports(
   date: string,
   branches: readonly BranchNightlyReport[],
   missingBranches: readonly string[] = [],
+  dealer?: { section: DealerNightlySection | null; error: string | null },
 ): CombinedNightlyReport {
   const sum = (pick: (b: BranchNightlyReport) => number) =>
     branches.reduce((a, b) => a + pick(b), 0);
@@ -309,6 +334,8 @@ export function combineBranchReports(
     date,
     branches: [...branches],
     missingBranches: [...missingBranches],
+    dealer: dealer?.section ?? null,
+    dealerError: dealer?.error ?? null,
     totals: {
       salesCount: sum((b) => b.salesTotals.count),
       salesTotal: sum((b) => b.salesTotals.total),
@@ -428,11 +455,14 @@ export function buildNightlyReportPushPayload(input: {
   branchId: string;
   branchName: string;
   date: string;
+  isDealerHouse?: boolean;
 }): NightlyReportPushPayload {
   return {
     type: "nightly-report",
     title: "আজকের রিপোর্ট তৈরি",
-    body: `${input.branchName} — বিক্রি, স্টক, খরচ ও বকেয়া রিপোর্ট (PDF + ৪টি ছবি) তৈরি। ট্যাপ করে দেখুন / সেভ করুন।`,
+    body: input.isDealerHouse
+      ? `${input.branchName} — বিক্রি, স্টক, খরচ, বকেয়া ও ডিলার হাউস রিপোর্ট (PDF + ৫টি ছবি) তৈরি। ট্যাপ করে দেখুন / সেভ করুন।`
+      : `${input.branchName} — বিক্রি, স্টক, খরচ ও বকেয়া রিপোর্ট (PDF + ৪টি ছবি) তৈরি। ট্যাপ করে দেখুন / সেভ করুন।`,
     tag: `nightly-report-${input.date}-${input.branchId}`,
     url: `/nightly-reports?date=${encodeURIComponent(input.date)}&save=1`,
     date: input.date,
@@ -603,6 +633,10 @@ export type BranchMonthlyReport = {
   managerCustomerDueTotal?: number;
   partnerGroups: PartnerGroup[];
   partnerTotal: number;
+  /** 0110 dealer section as of month end: SAFE on the dealer house
+   *  branch monthly PDF, absent on brand shops. */
+  dealer?: DealerNightlySection | null;
+  dealerError?: string | null;
 };
 
 export type CombinedMonthlyReport = {
@@ -612,6 +646,9 @@ export type CombinedMonthlyReport = {
   branches: BranchMonthlyReport[];
   /** C-H4: see CombinedNightlyReport.missingBranches. */
   missingBranches?: string[];
+  /** 0110 dealer section, FULL variant. */
+  dealer?: DealerNightlySection | null;
+  dealerError?: string | null;
   totals: {
     salesCount: number;
     salesTotal: number;
@@ -693,6 +730,7 @@ export function combineMonthlyReports(
   month: string,
   branches: readonly BranchMonthlyReport[],
   missingBranches: readonly string[] = [],
+  dealer?: { section: DealerNightlySection | null; error: string | null },
 ): CombinedMonthlyReport {
   const { from, to } = monthRange(month);
   const sum = (pick: (b: BranchMonthlyReport) => number) =>
@@ -703,6 +741,8 @@ export function combineMonthlyReports(
     to,
     branches: [...branches],
     missingBranches: [...missingBranches],
+    dealer: dealer?.section ?? null,
+    dealerError: dealer?.error ?? null,
     totals: {
       salesCount: sum((b) => b.salesTotals.count),
       salesTotal: sum((b) => b.salesTotals.total),

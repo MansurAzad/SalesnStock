@@ -1,7 +1,12 @@
 # Boss nightly summary
 
 Every night, each branch's daily summary is rendered as an image and
-delivered to the boss. Three channels, each enabled only when configured:
+delivered to the boss. The dealer house summary also carries the full
+Dealer House section (0110: retailer due/overdue, supplier
+payable/overdue, SR commission/target, brand policy
+receivable/claim overdue/expected, as of the report date) in the
+image, PDF, Telegram caption and email. Three channels, each enabled
+only when configured:
 
 | Channel | What the boss gets | Works with no setup? |
 | --- | --- | --- |

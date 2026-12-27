@@ -21,6 +21,8 @@ import {
   activeWriteOffAllocations,
   agingReport,
   assignmentBalances,
+  buildRetailerCollectionOfflinePayload,
+  buildRetailerCreditSaleOfflinePayload,
   canTransactAssignment,
   collectionsInMonth,
   commissionTotalsPerSr,
@@ -45,8 +47,12 @@ import {
   isSuperAdmin,
   num,
   openingUnpaidPerAssignment,
+  provisionalOfflineRef,
+  queuedRetailerNetByAssignment,
+  queuedRetailerOps,
   recordRetailerCollection,
   recordRetailerWriteOff,
+  retailerOfflineDisplay,
   returnRetailerCreditSale,
   saleBalance,
   saleWrittenOff,
@@ -72,6 +78,14 @@ import {
   type RetailerWriteOff,
   type RetailerWriteOffAllocation,
 } from "@/lib/retailer-credit";
+import {
+  enqueue,
+  isNetworkError,
+  offlineSoldIds,
+  useOnline,
+  useOutbox,
+  type OutboxOp,
+} from "@/lib/offline";
 import { statementInRange, tableSheet } from "@/lib/retailer-reports";
 import { downloadXlsx } from "@/lib/xlsx";
 import { RetailerReportsSection } from "@/components/RetailerReportsSection";
@@ -245,6 +259,26 @@ export function RetailerCreditSection({
   );
   const stock = useMemo(() => stockQuery.data ?? [], [stockQuery.data]);
 
+  // Offline queue (0111): this device's queued retailer sales/collections.
+  const online = useOnline();
+  const meId = me?.id;
+  const box = useOutbox(meId);
+  const retailerOps = useMemo(
+    () => queuedRetailerOps(box.ops.filter((o) => o.user_id === meId)),
+    [box.ops, meId],
+  );
+  const queuedNet = useMemo(() => queuedRetailerNetByAssignment(retailerOps), [retailerOps]);
+  const queuedNetTotal = useMemo(
+    () => [...queuedNet.values()].reduce((sum, v) => sum + v, 0),
+    [queuedNet],
+  );
+  // Phones already handed over in a pending offline sale (POS or retailer
+  // credit) must not be offered again from the cached stock list.
+  const pickerStock = useMemo(() => {
+    const sold = offlineSoldIds(box.ops);
+    return sold.size ? stock.filter((item) => !sold.has(item.id)) : stock;
+  }, [stock, box.ops]);
+
   const retailerById = useMemo(() => new Map(retailers.map((r) => [r.id, r])), [retailers]);
   const assignmentById = useMemo(() => new Map(assignments.map((a) => [a.id, a])), [assignments]);
   const itemsBySale = useMemo(() => {
@@ -288,12 +322,21 @@ export function RetailerCreditSection({
   );
   const commissionRows = useMemo(() => commissionTotalsPerSr(commissions), [commissions]);
 
+  // Projected balances include this device's queued offline due /
+  // collections, so a second offline sale sees the first one's due in
+  // the credit-limit check instead of selling against a stale balance.
+  const projectedBalances = useMemo(() => {
+    const map = new Map(balances);
+    for (const [assignmentId, delta] of queuedNet)
+      map.set(assignmentId, (map.get(assignmentId) ?? 0) + delta);
+    return map;
+  }, [balances, queuedNet]);
   const retailerBalances = useMemo(() => {
     const map = new Map<string, number>();
     for (const a of assignments)
-      map.set(a.retailer_id, (map.get(a.retailer_id) ?? 0) + (balances.get(a.id) ?? 0));
+      map.set(a.retailer_id, (map.get(a.retailer_id) ?? 0) + (projectedBalances.get(a.id) ?? 0));
     return map;
-  }, [assignments, balances]);
+  }, [assignments, projectedBalances]);
   const overdueRetailerIds = useMemo(
     () => new Set(reminders.map((r) => r.sale.retailer_id)),
     [reminders],
@@ -493,6 +536,365 @@ export function RetailerCreditSection({
     );
   }
 
+  // --- Offline queue (0111) ------------------------------------------------
+  // Provisional documents: clearly marked not-yet-synced, numbered
+  // OFF-<ref8>. The final invoice/receipt number is issued by the server
+  // at sync; the server also re-checks stock, credit limit, overdue and
+  // override then, so a clash becomes a visible conflict (first sync
+  // wins) for a dealer approver — never a silent drop.
+
+  function provisionalSaleResult(op: OutboxOp, projectedBalance: number): LastResult {
+    const display = retailerOfflineDisplay(op);
+    const ref = provisionalOfflineRef(op.client_ref);
+    const paid = num(op.payload["paid"] as number);
+    const rows = (display.items ?? [])
+      .map(
+        (item) =>
+          `<tr><td>${escapeHtml(item.label)}</td>` +
+          `<td>${escapeHtml(item.imei)}</td><td class="n">${taka(item.price)}</td></tr>`,
+      )
+      .join("");
+    const warning = t(
+      "Provisional — saved offline on this device, not yet synced. The final invoice number will be issued after sync.",
+    );
+    return {
+      title: `${t("Provisional retailer credit invoice")} ${ref}`,
+      phone: display.retailer_phone,
+      waText: [
+        `${t("Provisional retailer credit invoice")} ${ref}`,
+        warning,
+        display.retailer_name,
+        `${t("Total")}: ${taka(display.total ?? 0)}`,
+        `${t("Paid")}: ${taka(paid)}`,
+        `${t("Balance due")}: ${taka(projectedBalance)}`,
+        display.due_date ? `${t("Due date")}: ${display.due_date}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      bodyHtml:
+        `<h1>${escapeHtml(t("Provisional retailer credit invoice"))} ${escapeHtml(ref)}</h1>` +
+        `<p><strong>${escapeHtml(warning)}</strong></p>` +
+        `<p class="muted">${escapeHtml(display.retailer_name)} · ${escapeHtml(display.brand)} · ` +
+        `${escapeHtml(t("Date"))}: ${fmtDate(op.queued_at)}` +
+        (display.due_date
+          ? ` · ${escapeHtml(t("Due date"))}: ${escapeHtml(display.due_date)}`
+          : "") +
+        `</p>` +
+        `<table><thead><tr><th>${escapeHtml(t("Phone model"))}</th><th>IMEI</th>` +
+        `<th class="n">${escapeHtml(t("Price"))}</th></tr></thead><tbody>${rows}</tbody></table>` +
+        `<p>${escapeHtml(t("Subtotal"))}: ${taka(display.subtotal ?? 0)}<br>` +
+        `${escapeHtml(t("Discount"))}: ${taka(display.discount ?? 0)}<br>` +
+        `<span class="total">${escapeHtml(t("Total"))}: ${taka(display.total ?? 0)}</span><br>` +
+        `${escapeHtml(t("Paid"))}: ${taka(paid)}<br>` +
+        `<span class="total">${escapeHtml(t("Balance due"))}: ${taka(projectedBalance)}</span></p>`,
+    };
+  }
+
+  function provisionalCollectionResult(op: OutboxOp, projectedBalance: number): LastResult {
+    const display = retailerOfflineDisplay(op);
+    const ref = provisionalOfflineRef(op.client_ref);
+    const amount = num(op.payload["amount"] as number);
+    const method = String(op.payload["method"] ?? "cash");
+    const warning = t(
+      "Provisional — saved offline on this device, not yet synced. The final receipt number will be issued after sync.",
+    );
+    return {
+      title: `${t("Provisional collection receipt")} ${ref}`,
+      phone: display.retailer_phone,
+      waText: [
+        `${t("Provisional collection receipt")} ${ref}`,
+        warning,
+        display.retailer_name,
+        `${t("Amount received")}: ${taka(amount)}`,
+        `${t("Method")}: ${t(RETAILER_METHOD_LABELS[method] ?? method)}`,
+        `${t("Balance due")}: ${taka(Math.max(0, projectedBalance))}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      bodyHtml:
+        `<h1>${escapeHtml(t("Provisional collection receipt"))} ${escapeHtml(ref)}</h1>` +
+        `<p><strong>${escapeHtml(warning)}</strong></p>` +
+        `<p class="muted">${escapeHtml(display.retailer_name)} · ${escapeHtml(display.brand)} · ` +
+        `${escapeHtml(t("Date"))}: ${escapeHtml(String(op.payload["collected_on"] ?? fmtDate(op.queued_at)))}</p>` +
+        `<p><span class="total">${escapeHtml(t("Amount received"))}: ${taka(amount)}</span><br>` +
+        `${escapeHtml(t("Method"))}: ${escapeHtml(t(RETAILER_METHOD_LABELS[method] ?? method))}` +
+        (op.payload["reference"]
+          ? `<br>${escapeHtml(t("Reference"))}: ${escapeHtml(String(op.payload["reference"]))}`
+          : "") +
+        (op.payload["cheque_no"]
+          ? `<br>${escapeHtml(t("Cheque"))}: ${escapeHtml(String(op.payload["cheque_no"]))} (${escapeHtml(String(op.payload["cheque_date"] ?? ""))})`
+          : "") +
+        `<br><span class="total">${escapeHtml(t("Balance due"))}: ${taka(Math.max(0, projectedBalance))}</span></p>`,
+    };
+  }
+
+  type CreditSaleInput = {
+    assignmentId: string;
+    items: { item_id: string; price: number }[];
+    paid: number;
+    method: string;
+    overrideReason: string;
+    note: string;
+  };
+
+  async function queueCreditSale(input: CreditSaleInput): Promise<boolean> {
+    const assignment = assignmentById.get(input.assignmentId);
+    const retailer = assignment ? retailerById.get(assignment.retailer_id) : undefined;
+    if (!assignment || !retailer || !me) {
+      toast.error(t("Select a retailer assignment"));
+      return false;
+    }
+    const snapshots = input.items.map((item) => {
+      const phone = stock.find((s) => s.id === item.item_id);
+      return {
+        item_id: item.item_id,
+        imei: phone?.imei ?? "",
+        label: phone ? stockItemLabel(phone) : "",
+        price: item.price,
+      };
+    });
+    const preview = creditSalePreview(
+      input.items.map((i) => i.price),
+      num(retailer.discount_pct),
+      input.paid,
+    );
+    try {
+      const op = await enqueue(
+        "retailer_credit_sale",
+        buildRetailerCreditSaleOfflinePayload({
+          assignmentId: input.assignmentId,
+          branchId: stock.find((s) => s.id === input.items[0]?.item_id)?.branch_id ?? null,
+          items: input.items,
+          paid: input.paid,
+          method: input.method,
+          overrideReason: input.overrideReason,
+          note: input.note,
+          retailerName: retailer.shop_name,
+          retailerPhone: retailer.phone,
+          brand: assignment.brand,
+          srUserId: assignment.sr_user_id,
+          discountPct: num(retailer.discount_pct),
+          paymentDays: num(retailer.payment_days),
+          queuedDate: creditLocalDate(),
+          itemSnapshots: snapshots,
+        }),
+        `Retailer credit sale ${taka(preview.total)} · ${retailer.shop_name} · ${input.items.length} pcs`,
+        me.id,
+      );
+      toast.success(
+        t("Offline — credit sale saved on this device and will sync when internet returns"),
+      );
+      setLastResult(
+        provisionalSaleResult(op, (projectedBalances.get(input.assignmentId) ?? 0) + preview.due),
+      );
+      setSaleOpen(false);
+      return true;
+    } catch (error) {
+      // Storage failed too: keep the dialog open so nothing is lost.
+      toast.error(
+        `${t("Could not save the sale on this device")}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+  }
+
+  async function submitCreditSale(input: CreditSaleInput): Promise<boolean> {
+    if (busy !== null) return false;
+    setBusy("create-credit-sale");
+    try {
+      if (!navigator.onLine) return await queueCreditSale(input);
+      let created: Awaited<ReturnType<typeof createRetailerCreditSale>>;
+      try {
+        created = await createRetailerCreditSale(input);
+      } catch (error) {
+        // Genuine transport failure only — a server rejection (limit,
+        // stock, permission) is surfaced, never queued.
+        if (isNetworkError(error)) return await queueCreditSale(input);
+        throw error;
+      }
+      toast.success(t("Credit sale saved"));
+      refresh();
+      const assignment = assignmentById.get(input.assignmentId);
+      const retailer = assignment ? retailerById.get(assignment.retailer_id) : undefined;
+      const itemRows = input.items
+        .map((item) => {
+          const phone = stock.find((s) => s.id === item.item_id);
+          return (
+            `<tr><td>${escapeHtml(phone ? stockItemLabel(phone) : "")}</td>` +
+            `<td>${escapeHtml(phone?.imei ?? "")}</td>` +
+            `<td class="n">${taka(item.price)}</td></tr>`
+          );
+        })
+        .join("");
+      setLastResult({
+        title: `${t("Retailer credit invoice")} ${created.invoice_no}`,
+        phone: retailer?.phone ?? null,
+        waText: [
+          `${t("Retailer credit invoice")} ${created.invoice_no}`,
+          retailer?.shop_name ?? "",
+          `${t("Total")}: ${taka(created.total)}`,
+          `${t("Balance due")}: ${taka(created.balance)}`,
+          `${t("Due date")}: ${fmtDate(created.due_date)}`,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        bodyHtml:
+          `<h1>${escapeHtml(t("Retailer credit invoice"))} ${escapeHtml(created.invoice_no)}</h1>` +
+          `<p class="muted">${escapeHtml(retailer?.shop_name ?? "")} · ${escapeHtml(assignment?.brand ?? "")} · ` +
+          `${escapeHtml(t("Due date"))}: ${fmtDate(created.due_date)}</p>` +
+          `<table><thead><tr><th>${escapeHtml(t("Phone model"))}</th><th>IMEI</th>` +
+          `<th class="n">${escapeHtml(t("Price"))}</th></tr></thead><tbody>${itemRows}</tbody></table>` +
+          `<p>${escapeHtml(t("Discount"))}: ${taka(created.discount)}<br>` +
+          `<span class="total">${escapeHtml(t("Total"))}: ${taka(created.total)}</span><br>` +
+          `<span class="total">${escapeHtml(t("Balance due"))}: ${taka(created.balance)}</span></p>`,
+      });
+      setSaleOpen(false);
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function queueCollection(input: CollectionSubmitInput): Promise<boolean> {
+    const assignment = assignmentById.get(input.assignmentId);
+    const retailer = assignment ? retailerById.get(assignment.retailer_id) : undefined;
+    if (!assignment || !retailer || !me) {
+      toast.error(t("Select a retailer assignment"));
+      return false;
+    }
+    try {
+      const op = await enqueue(
+        "retailer_collection",
+        buildRetailerCollectionOfflinePayload({
+          assignmentId: input.assignmentId,
+          // Dealer-house stock rows carry the house branch; if the cache
+          // has no stock the server fills it in at replay.
+          branchId: stock[0]?.branch_id ?? null,
+          amount: input.amount,
+          method: input.method,
+          reference: input.reference,
+          collectedOn: input.collectedOn,
+          allocations: input.allocations,
+          note: input.note,
+          chequeNo: input.chequeNo,
+          chequeDate: input.chequeDate,
+          retailerName: retailer.shop_name,
+          retailerPhone: retailer.phone,
+          brand: assignment.brand,
+          srUserId: assignment.sr_user_id,
+        }),
+        `Retailer collection ${taka(input.amount)} · ${retailer.shop_name}`,
+        me.id,
+      );
+      toast.success(
+        t("Offline — collection saved on this device and will sync when internet returns"),
+      );
+      setLastResult(
+        provisionalCollectionResult(
+          op,
+          (projectedBalances.get(input.assignmentId) ?? 0) - input.amount,
+        ),
+      );
+      setCollectionFor(null);
+      return true;
+    } catch (error) {
+      toast.error(
+        `${t("Could not save the collection on this device")}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+  }
+
+  async function submitCollection(input: CollectionSubmitInput): Promise<boolean> {
+    if (!collectionFor) return false;
+    if (collectionFor.mode === "edit") {
+      if (!navigator.onLine) {
+        toast.error(t("Editing a collection needs an internet connection."));
+        return false;
+      }
+      const ok = await run(
+        "update-collection",
+        async () => {
+          await updateRetailerCollection({
+            collectionId: collectionFor.collection.id,
+            amount: input.amount,
+            method: input.method,
+            reference: input.reference,
+            collectedOn: input.collectedOn,
+            allocations: input.allocations,
+            note: input.note,
+            reason: input.reason,
+          });
+        },
+        "Collection updated",
+      );
+      if (ok) setCollectionFor(null);
+      return ok;
+    }
+    if (busy !== null) return false;
+    setBusy("record-collection");
+    try {
+      if (!navigator.onLine) return await queueCollection(input);
+      let created: Awaited<ReturnType<typeof recordRetailerCollection>>;
+      try {
+        created = await recordRetailerCollection({
+          assignmentId: input.assignmentId,
+          amount: input.amount,
+          method: input.method,
+          reference: input.reference,
+          collectedOn: input.collectedOn,
+          allocations: input.allocations,
+          note: input.note,
+          chequeNo: input.chequeNo,
+          chequeDate: input.chequeDate,
+        });
+      } catch (error) {
+        if (isNetworkError(error)) return await queueCollection(input);
+        throw error;
+      }
+      toast.success(t("Collection recorded"));
+      refresh();
+      const assignment = assignmentById.get(input.assignmentId);
+      const retailer = assignment ? retailerById.get(assignment.retailer_id) : undefined;
+      setLastResult({
+        title: `${t("Collection receipt")} ${created.receipt_no}`,
+        phone: retailer?.phone ?? null,
+        waText: [
+          `${t("Collection receipt")} ${created.receipt_no}`,
+          retailer?.shop_name ?? "",
+          `${t("Amount received")}: ${taka(input.amount)}`,
+          `${t("Method")}: ${t(RETAILER_METHOD_LABELS[input.method] ?? input.method)}`,
+          `${t("Balance due")}: ${taka(created.balance)}`,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        bodyHtml:
+          `<h1>${escapeHtml(t("Collection receipt"))} ${escapeHtml(created.receipt_no)}</h1>` +
+          `<p class="muted">${escapeHtml(retailer?.shop_name ?? "")} · ${escapeHtml(assignment?.brand ?? "")} · ` +
+          `${escapeHtml(t("Date"))}: ${input.collectedOn}</p>` +
+          `<p><span class="total">${escapeHtml(t("Amount received"))}: ${taka(input.amount)}</span><br>` +
+          `${escapeHtml(t("Method"))}: ${escapeHtml(t(RETAILER_METHOD_LABELS[input.method] ?? input.method))}` +
+          (input.reference
+            ? `<br>${escapeHtml(t("Reference"))}: ${escapeHtml(input.reference)}`
+            : "") +
+          (input.method === "cheque" && input.chequeNo
+            ? `<br>${escapeHtml(t("Cheque"))}: ${escapeHtml(input.chequeNo)} (${input.chequeDate ?? ""})`
+            : "") +
+          `<br><span class="total">${escapeHtml(t("Balance due"))}: ${taka(created.balance)}</span></p>`,
+      });
+      setCollectionFor(null);
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
   // --- Render -------------------------------------------------------------
 
   if (!me || (!reader && !roles.includes("sr"))) return null;
@@ -547,6 +949,99 @@ export function RetailerCreditSection({
         <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
           {t("Could not load retailer credit data")}: {loadError.message}
         </p>
+      )}
+
+      {!online &&
+        (assignments.length === 0 && stock.length === 0 ? (
+          <p className="mb-4 rounded-md border border-amber-600/40 bg-amber-600/10 p-3 text-sm">
+            {t(
+              "Offline and no saved retailer data on this device yet. Connect to the internet once to load retailers, assignments and dealer-house stock; after that, credit sales and collections can be saved offline.",
+            )}
+          </p>
+        ) : (
+          <p className="mb-4 rounded-md border border-amber-600/40 bg-amber-600/10 p-3 text-sm">
+            {t(
+              "Offline — showing the last saved data, which may be out of date. New credit sales and collections are saved on this device with a provisional number and sync when internet returns; the server re-checks stock and credit limit at sync.",
+            )}
+          </p>
+        ))}
+      {online && loadError && (sales.length > 0 || stock.length > 0) && (
+        <p className="mb-4 rounded-md border border-amber-600/40 bg-amber-600/10 p-3 text-sm">
+          {t("Showing the last saved data — it may be out of date.")}
+        </p>
+      )}
+      {box.error && (
+        <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          {box.error}
+        </p>
+      )}
+
+      {retailerOps.length > 0 && (
+        <Card className="mb-4 border-amber-600/40 bg-amber-600/5 p-4">
+          <h3 className="mb-1 font-semibold">
+            {t("Waiting to sync (this device)")} · {retailerOps.length}
+          </h3>
+          <p className="mb-3 text-sm text-muted-foreground">
+            {t("Queued offline due/collections included in projected balances")}:{" "}
+            {taka(queuedNetTotal)}
+          </p>
+          <div className="grid gap-2">
+            {retailerOps.map((op) => {
+              const display = retailerOfflineDisplay(op);
+              const assignmentId = String(op.payload["assignment"] ?? "");
+              const result =
+                op.kind === "retailer_credit_sale"
+                  ? provisionalSaleResult(op, projectedBalances.get(assignmentId) ?? 0)
+                  : provisionalCollectionResult(op, projectedBalances.get(assignmentId) ?? 0);
+              const wa = whatsappLink(display.retailer_phone, result.waText);
+              return (
+                <div
+                  key={op.client_ref}
+                  className="flex flex-wrap items-center gap-2 rounded-md bg-card px-3 py-2 text-sm"
+                >
+                  <span className="font-mono font-medium">
+                    {provisionalOfflineRef(op.client_ref)}
+                  </span>
+                  <span>
+                    {op.kind === "retailer_credit_sale"
+                      ? t("Retailer credit sale (offline)")
+                      : t("Retailer collection (offline)")}
+                    {display.retailer_name ? ` · ${display.retailer_name}` : ""} ·{" "}
+                    {taka(
+                      op.kind === "retailer_credit_sale"
+                        ? (display.total ?? 0)
+                        : num(op.payload["amount"] as number),
+                    )}
+                  </span>
+                  <span className="text-muted-foreground">{fmtDate(op.queued_at)}</span>
+                  {op.state === "pending" ? (
+                    <Badge variant="secondary">{t("Waiting to sync")}</Badge>
+                  ) : (
+                    <span className="text-destructive">
+                      {t("Sync conflict")} — {op.error}
+                    </span>
+                  )}
+                  <span className="ml-auto flex flex-wrap gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => print(result.title, result.bodyHtml)}
+                    >
+                      <Printer className="mr-1 h-3.5 w-3.5" /> {t("Print provisional")}
+                    </Button>
+                    {wa && (
+                      <Button size="sm" variant="outline" asChild>
+                        <a href={wa} target="_blank" rel="noreferrer">
+                          <MessageCircle className="mr-1 h-3.5 w-3.5" /> {t("WhatsApp")}
+                        </a>
+                      </Button>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
       )}
 
       <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -613,8 +1108,14 @@ export function RetailerCreditSection({
           <span className="text-sm text-muted-foreground">
             {t("Balance due")}{" "}
             <span className="font-semibold text-foreground">
-              {taka(balances.get(selectedAssignment.id) ?? 0)}
+              {taka(projectedBalances.get(selectedAssignment.id) ?? 0)}
             </span>
+            {(queuedNet.get(selectedAssignment.id) ?? 0) !== 0 && (
+              <>
+                {" "}
+                ({t("includes queued offline")} {taka(queuedNet.get(selectedAssignment.id) ?? 0)})
+              </>
+            )}
             {(openingUnpaid.get(selectedAssignment.id) ?? 0) > 0 && (
               <>
                 {" · "}
@@ -1278,62 +1779,16 @@ export function RetailerCreditSection({
           overdueRetailerIds={overdueRetailerIds}
           retailerById={retailerById}
           assignmentLabel={assignmentLabel}
-          balances={balances}
-          stock={stock}
+          balances={projectedBalances}
+          queuedNet={queuedNet}
+          online={online}
+          stock={pickerStock}
           stockError={stockQuery.error}
           stockLoading={stockQuery.isLoading}
           defaultAssignmentId={selected !== ALL ? selected : undefined}
           busy={busy !== null}
           onClose={() => setSaleOpen(false)}
-          onSubmit={async (input) => {
-            let created: Awaited<ReturnType<typeof createRetailerCreditSale>> | null = null;
-            const ok = await run(
-              "create-credit-sale",
-              async () => {
-                created = await createRetailerCreditSale(input);
-              },
-              "Credit sale saved",
-            );
-            if (ok && created) {
-              const result = created as Awaited<ReturnType<typeof createRetailerCreditSale>>;
-              const assignment = assignmentById.get(input.assignmentId);
-              const retailer = assignment ? retailerById.get(assignment.retailer_id) : undefined;
-              const itemRows = input.items
-                .map((item) => {
-                  const phone = stock.find((s) => s.id === item.item_id);
-                  return (
-                    `<tr><td>${escapeHtml(phone ? stockItemLabel(phone) : "")}</td>` +
-                    `<td>${escapeHtml(phone?.imei ?? "")}</td>` +
-                    `<td class="n">${taka(item.price)}</td></tr>`
-                  );
-                })
-                .join("");
-              setLastResult({
-                title: `${t("Retailer credit invoice")} ${result.invoice_no}`,
-                phone: retailer?.phone ?? null,
-                waText: [
-                  `${t("Retailer credit invoice")} ${result.invoice_no}`,
-                  retailer?.shop_name ?? "",
-                  `${t("Total")}: ${taka(result.total)}`,
-                  `${t("Balance due")}: ${taka(result.balance)}`,
-                  `${t("Due date")}: ${fmtDate(result.due_date)}`,
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
-                bodyHtml:
-                  `<h1>${escapeHtml(t("Retailer credit invoice"))} ${escapeHtml(result.invoice_no)}</h1>` +
-                  `<p class="muted">${escapeHtml(retailer?.shop_name ?? "")} · ${escapeHtml(assignment?.brand ?? "")} · ` +
-                  `${escapeHtml(t("Due date"))}: ${fmtDate(result.due_date)}</p>` +
-                  `<table><thead><tr><th>${escapeHtml(t("Phone model"))}</th><th>IMEI</th>` +
-                  `<th class="n">${escapeHtml(t("Price"))}</th></tr></thead><tbody>${itemRows}</tbody></table>` +
-                  `<p>${escapeHtml(t("Discount"))}: ${taka(result.discount)}<br>` +
-                  `<span class="total">${escapeHtml(t("Total"))}: ${taka(result.total)}</span><br>` +
-                  `<span class="total">${escapeHtml(t("Balance due"))}: ${taka(result.balance)}</span></p>`,
-              });
-              setSaleOpen(false);
-            }
-            return ok;
-          }}
+          onSubmit={submitCreditSale}
         />
       )}
 
@@ -1349,82 +1804,11 @@ export function RetailerCreditSection({
           collections={collections}
           writeOffAllocations={writeOffAllocations}
           openingUnpaid={openingUnpaid}
+          online={online}
           defaultAssignmentId={selected !== ALL ? selected : undefined}
           busy={busy !== null}
           onClose={() => setCollectionFor(null)}
-          onSubmit={async (input) => {
-            if (collectionFor.mode === "edit") {
-              const ok = await run(
-                "update-collection",
-                async () => {
-                  await updateRetailerCollection({
-                    collectionId: collectionFor.collection.id,
-                    amount: input.amount,
-                    method: input.method,
-                    reference: input.reference,
-                    collectedOn: input.collectedOn,
-                    allocations: input.allocations,
-                    note: input.note,
-                    reason: input.reason,
-                  });
-                },
-                "Collection updated",
-              );
-              if (ok) setCollectionFor(null);
-              return ok;
-            }
-            let created: Awaited<ReturnType<typeof recordRetailerCollection>> | null = null;
-            const ok = await run(
-              "record-collection",
-              async () => {
-                created = await recordRetailerCollection({
-                  assignmentId: input.assignmentId,
-                  amount: input.amount,
-                  method: input.method,
-                  reference: input.reference,
-                  collectedOn: input.collectedOn,
-                  allocations: input.allocations,
-                  note: input.note,
-                  chequeNo: input.chequeNo,
-                  chequeDate: input.chequeDate,
-                });
-              },
-              "Collection recorded",
-            );
-            if (ok && created) {
-              const result = created as Awaited<ReturnType<typeof recordRetailerCollection>>;
-              const assignment = assignmentById.get(input.assignmentId);
-              const retailer = assignment ? retailerById.get(assignment.retailer_id) : undefined;
-              setLastResult({
-                title: `${t("Collection receipt")} ${result.receipt_no}`,
-                phone: retailer?.phone ?? null,
-                waText: [
-                  `${t("Collection receipt")} ${result.receipt_no}`,
-                  retailer?.shop_name ?? "",
-                  `${t("Amount received")}: ${taka(input.amount)}`,
-                  `${t("Method")}: ${t(RETAILER_METHOD_LABELS[input.method] ?? input.method)}`,
-                  `${t("Balance due")}: ${taka(result.balance)}`,
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
-                bodyHtml:
-                  `<h1>${escapeHtml(t("Collection receipt"))} ${escapeHtml(result.receipt_no)}</h1>` +
-                  `<p class="muted">${escapeHtml(retailer?.shop_name ?? "")} · ${escapeHtml(assignment?.brand ?? "")} · ` +
-                  `${escapeHtml(t("Date"))}: ${input.collectedOn}</p>` +
-                  `<p><span class="total">${escapeHtml(t("Amount received"))}: ${taka(input.amount)}</span><br>` +
-                  `${escapeHtml(t("Method"))}: ${escapeHtml(t(RETAILER_METHOD_LABELS[input.method] ?? input.method))}` +
-                  (input.reference
-                    ? `<br>${escapeHtml(t("Reference"))}: ${escapeHtml(input.reference)}`
-                    : "") +
-                  (input.method === "cheque" && input.chequeNo
-                    ? `<br>${escapeHtml(t("Cheque"))}: ${escapeHtml(input.chequeNo)} (${input.chequeDate ?? ""})`
-                    : "") +
-                  `<br><span class="total">${escapeHtml(t("Balance due"))}: ${taka(result.balance)}</span></p>`,
-              });
-              setCollectionFor(null);
-            }
-            return ok;
-          }}
+          onSubmit={submitCollection}
         />
       )}
 
@@ -1618,6 +2002,8 @@ function CreditSaleDialog({
   retailerById,
   assignmentLabel,
   balances,
+  queuedNet,
+  online,
   stock,
   stockError,
   stockLoading,
@@ -1632,7 +2018,10 @@ function CreditSaleDialog({
   overdueRetailerIds: Set<string>;
   retailerById: Map<string, Retailer>;
   assignmentLabel: (a: RetailerSrAssignment) => string;
+  /** Projected balances (server ledger + queued offline net). */
   balances: Map<string, number>;
+  queuedNet: Map<string, number>;
+  online: boolean;
   stock: DealerStockItem[];
   stockError: Error | null;
   stockLoading: boolean;
@@ -1698,7 +2087,18 @@ function CreditSaleDialog({
       method,
       discountPct,
     });
-    if (overLimit && !approver)
+    // All phones must sit at one dealer-house branch (server rule);
+    // catching it here keeps a doomed sale out of the offline queue.
+    const chosenBranches = new Set(
+      items.map((i) => stock.find((s) => s.id === i.item_id)?.branch_id).filter(Boolean),
+    );
+    if (chosenBranches.size > 1)
+      errors.push("All phones must be from the same dealer-house branch");
+    // Online, an SR over the limit is stopped here. Offline the sale is
+    // queued instead of lost in the field: at sync the server re-checks
+    // and it becomes a conflict a dealer approver can apply with an
+    // override reason (or reject) — it never applies silently.
+    if (overLimit && !approver && online)
       errors.push(
         "Credit limit exceeded or overdue invoice exists — a dealer approver must complete this sale",
       );
@@ -1755,6 +2155,19 @@ function CreditSaleDialog({
               <p className="text-sm text-muted-foreground">
                 {t("Credit limit")} {taka(creditLimit)} · {t("Discount")} {discountPct}% ·{" "}
                 {retailer.payment_days} {t("days")} · {t("Balance due")} {taka(currentBalance)}
+                {(queuedNet.get(assignmentId) ?? 0) !== 0 && (
+                  <>
+                    {" "}
+                    ({t("includes queued offline")} {taka(queuedNet.get(assignmentId) ?? 0)})
+                  </>
+                )}
+              </p>
+            )}
+            {!online && (
+              <p className="rounded-md border border-amber-600/40 bg-amber-600/10 p-2.5 text-sm">
+                {t(
+                  "Offline — this sale will be saved on this device with a provisional invoice number and sync when internet returns. Stock and credit limit are re-checked at sync.",
+                )}
               </p>
             )}
           </div>
@@ -1777,7 +2190,11 @@ function CreditSaleDialog({
             <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
           ) : shownStock.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              {t("No dealer-house stock for this brand.")}
+              {!online && stock.length === 0
+                ? t(
+                    "Offline and no saved dealer-house stock on this device yet. Connect to the internet once to load stock; after that, credit sales can be saved offline.",
+                  )
+                : t("No dealer-house stock for this brand.")}
             </p>
           ) : (
             <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
@@ -1884,7 +2301,9 @@ function CreditSaleDialog({
                 )}{" "}
                 ({taka(projected)} / {taka(creditLimit)})
                 {!approver &&
-                  ` ${t("A dealer approver must complete this sale with an override reason.")}`}
+                  (online
+                    ? ` ${t("A dealer approver must complete this sale with an override reason.")}`
+                    : ` ${t("Offline: the sale will queue and a dealer approver must approve it with an override reason at sync.")}`)}
               </p>
             )}
           </div>
@@ -1913,7 +2332,7 @@ function CreditSaleDialog({
             {t("Cancel")}
           </Button>
           <Button disabled={busy} onClick={() => void submit()}>
-            {t("Save credit sale")}
+            {online ? t("Save credit sale") : t("Save offline (provisional)")}
           </Button>
         </div>
       </DialogContent>
@@ -1948,6 +2367,7 @@ function CollectionDialog({
   collections,
   writeOffAllocations = [],
   openingUnpaid,
+  online,
   defaultAssignmentId,
   busy,
   onClose,
@@ -1967,6 +2387,7 @@ function CollectionDialog({
   collections: RetailerCollection[];
   writeOffAllocations?: RetailerWriteOffAllocation[];
   openingUnpaid: Map<string, number>;
+  online: boolean;
   defaultAssignmentId?: string | undefined;
   busy: boolean;
   onClose: () => void;
@@ -2109,6 +2530,15 @@ function CollectionDialog({
         </DialogHeader>
 
         <div className="grid gap-3">
+          {!online && (
+            <p className="rounded-md border border-amber-600/40 bg-amber-600/10 p-2.5 text-sm">
+              {mode === "edit"
+                ? t("Editing a collection needs an internet connection.")
+                : t(
+                    "Offline — this collection will be saved on this device with a provisional receipt number and sync when internet returns.",
+                  )}
+            </p>
+          )}
           <div className="space-y-1.5">
             <Label htmlFor="collection-assignment">{t("Retailer assignment")}</Label>
             <Select
@@ -2272,7 +2702,11 @@ function CollectionDialog({
             {t("Cancel")}
           </Button>
           <Button disabled={busy} onClick={() => void submit()}>
-            {mode === "edit" ? t("Save changes") : t("Save collection")}
+            {mode === "edit"
+              ? t("Save changes")
+              : online
+                ? t("Save collection")
+                : t("Save offline (provisional)")}
           </Button>
         </div>
       </DialogContent>

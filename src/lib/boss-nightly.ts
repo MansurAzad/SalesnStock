@@ -26,6 +26,7 @@
  */
 
 import type { DailyBranchData } from "@/lib/boss-daily";
+import { dealerSummaryLines, type DealerNightlySection } from "@/lib/nightly-dealer";
 
 /**
  * Truncate to at most `max` grapheme clusters (user-perceived
@@ -71,6 +72,15 @@ export type BranchDailySummary = {
   inStockCount: number;
   /** Purchase-cost value of the current stock. */
   inStockValue: number;
+  /**
+   * 0110 Dealer House section, FULL variant (incl. policy). Only on
+   * the dealer house summary: this channel is the boss's own
+   * configured Telegram/email, never a branch manager's. Absent on
+   * brand shops and on the in-app screen download.
+   */
+  dealer?: DealerNightlySection | null;
+  /** Stamped instead of dealer figures when the fetch failed. */
+  dealerError?: string | null;
 };
 
 /**
@@ -195,7 +205,7 @@ const IMAGE_WIDTH = 1080;
 export type SummaryRow = { label: string; value: string; highlight?: boolean };
 
 export function summaryRows(summary: BranchDailySummary): SummaryRow[] {
-  return [
+  const rows: SummaryRow[] = [
     { label: "Sales today", value: String(summary.salesCount) },
     { label: "Total sales", value: formatBdt(summary.totalSales) },
     { label: "Money received today (all methods)", value: formatBdt(summary.cashCollected) },
@@ -213,6 +223,18 @@ export function summaryRows(summary: BranchDailySummary): SummaryRow[] {
     { label: "In stock (at generation)", value: `${summary.inStockCount} pcs` },
     { label: "Stock value (cost)", value: formatBdt(summary.inStockValue) },
   ];
+  if (summary.dealer) {
+    rows.push(
+      ...dealerSummaryLines(summary.dealer, "full").map((l) => ({
+        label: l.label,
+        value: l.value,
+        ...(l.highlight ? { highlight: true } : {}),
+      })),
+    );
+  } else if (summary.dealerError) {
+    rows.push({ label: "ডিলার হাউস", value: "হিসাব আনা যায়নি — আবার তৈরি করুন" });
+  }
+  return rows;
 }
 
 /**
@@ -263,6 +285,13 @@ export function branchDailySummaryText(summary: BranchDailySummary): string {
     `Gross profit today (before expenses): ${formatBdt(summary.profit)}`,
     `In stock (at generation): ${summary.inStockCount} pcs (${formatBdt(summary.inStockValue)})`,
   ];
+  if (summary.dealer) {
+    lines.push(`ডিলার হাউস (${summary.dealer.date} পর্যন্ত):`);
+    for (const line of dealerSummaryLines(summary.dealer, "full"))
+      lines.push(`${line.label}: ${line.value}`);
+  } else if (summary.dealerError) {
+    lines.push("ডিলার হাউস: হিসাব আনা যায়নি — আবার তৈরি করুন");
+  }
   return lines.join("\n");
 }
 

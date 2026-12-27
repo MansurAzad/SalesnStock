@@ -4,10 +4,15 @@ import { supabase } from "@/integrations/supabase/client";
 import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 
 /**
- * Offline outbox: sales and expenses made without internet are stored on this
- * device and sent to the server (apply_offline_op) when online.
+ * Offline outbox: sales, expenses and retailer credit sales/collections
+ * (0111) made without internet are stored on this device and sent to the
+ * server (apply_offline_op) when online.
  * The server applies each op once (client_ref) and records clashes as "conflict"
- * — first sync wins.
+ * — first sync wins. A retailer credit sale replay calls the public
+ * create_retailer_credit_sale RPC, so credit-limit/overdue/override and the
+ * atomic policy accrual (0109) are re-checked exactly as online; a clash
+ * (e.g. the IMEI was sold first, or the limit no longer allows it) stays a
+ * visible conflict for a dealer approver instead of being dropped.
  *
  * Kisti collections are no longer queued: showroom collection is disabled and
  * installments are collected directly by the finance partner. The "kisti" kind
@@ -26,7 +31,7 @@ import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
  * read-merge-write across tabs where available; the merge alone still
  * protects the common case where they are not.
  */
-export type OpKind = "sale" | "kisti" | "expense";
+export type OpKind = "sale" | "kisti" | "expense" | "retailer_credit_sale" | "retailer_collection";
 export type OutboxOp = {
   client_ref: string;
   kind: OpKind;
@@ -279,12 +284,17 @@ export function deviceName() {
   }
 }
 
+/**
+ * Queue one offline op and return it, so the caller can show the
+ * provisional reference (OFF-<ref8>) on the printed/WhatsApp document.
+ * Existing callers may ignore the return value.
+ */
 export async function enqueue(
   kind: OpKind,
   payload: Record<string, unknown>,
   label: string,
   userId?: string,
-) {
+): Promise<OutboxOp> {
   // A failed initial read does not block queueing: save() re-reads and
   // merges, and throws (surfaced to the caller) only if storage truly fails.
   await load();
@@ -295,19 +305,18 @@ export async function enqueue(
     owner = data.session?.user.id;
   }
   if (!owner) throw new Error("Sign in before saving an offline operation.");
-  ops = [
-    ...ops,
-    {
-      client_ref: uuid(),
-      kind,
-      payload,
-      label,
-      queued_at: new Date().toISOString(),
-      state: "pending",
-      user_id: owner,
-    },
-  ];
+  const op: OutboxOp = {
+    client_ref: uuid(),
+    kind,
+    payload,
+    label,
+    queued_at: new Date().toISOString(),
+    state: "pending",
+    user_id: owner,
+  };
+  ops = [...ops, op];
   await save();
+  return op;
 }
 
 export async function dismiss(ref: string) {
@@ -488,7 +497,10 @@ export async function syncNow(): Promise<SyncResult> {
         conflicts++;
       } else {
         // Policy accruals / offline cashback (H5): record against
-        // the synced sale, best-effort — the sale itself applied.
+        // the synced POS sale, best-effort — the sale itself applied.
+        // Retailer credit sales need no such call: accruals are recorded
+        // atomically inside create_retailer_credit_sale (0109), including
+        // on offline replay (0111).
         const saleId = (data as { result?: { sale_id?: string } })?.result?.sale_id;
         if (op.kind === "sale" && saleId) {
           try {
@@ -558,11 +570,23 @@ export function useOnline() {
   return on;
 }
 
-/** Item ids sold offline on this device — hide them from the local stock view. */
+/**
+ * Item ids sold offline on this device — hide them from the local stock
+ * view. Covers POS sales and retailer credit sales (0111): a phone handed
+ * to a retailer offline must not be offered again from the cached stock
+ * list. Only pending ops hide stock; a conflicted op is shown with its
+ * error for a manager/approver to resolve (first sync wins).
+ */
 export function offlineSoldIds(list: OutboxOp[]) {
   return new Set(
     list
-      .filter((o) => o.kind === "sale" && o.state === "pending")
-      .flatMap((o) => ((o.payload["items"] as { item_id: string }[]) ?? []).map((i) => i.item_id)),
+      .filter(
+        (o) => (o.kind === "sale" || o.kind === "retailer_credit_sale") && o.state === "pending",
+      )
+      .flatMap((o) =>
+        ((o.payload["items"] as { item_id?: string }[]) ?? [])
+          .map((i) => i.item_id)
+          .filter((id): id is string => typeof id === "string" && id.length > 0),
+      ),
   );
 }

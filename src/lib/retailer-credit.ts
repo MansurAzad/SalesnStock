@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAllPages } from "@/lib/paginated-query";
 import type { RetailerSrAssignment } from "@/lib/retailers";
+import type { OutboxOp } from "@/lib/offline";
 
 // Dealer House 360° Phase 2+3: retailer credit sales, collections,
 // ledger/statement, ageing and SR commission accruals.
@@ -826,6 +827,210 @@ export function stockItemLabel(item: Pick<DealerStockItem, "brand" | "model" | "
 }
 
 // ---------------------------------------------------------------------------
+// Offline queue payloads (0111)
+//
+// A retailer credit sale / collection made without internet is queued in
+// the shared outbox (src/lib/offline.ts) and replayed through
+// apply_offline_op, which calls the same public RPCs as the online flow —
+// so the server re-checks assignment/retailer status, stock/IMEI, credit
+// limit, overdue and override at sync time (first sync wins; a clash is a
+// visible conflict, never a silent drop). The payload mirrors the RPC
+// arguments and carries a display snapshot taken from the cached data, so
+// the provisional invoice/receipt (OFF-<ref8>) can be printed or sent on
+// WhatsApp offline and re-printed after a reload. The snapshot is display
+// only: totals/discount/due date are recomputed by the server from the
+// queued date, and the final invoice number replaces the provisional one
+// after sync.
+// ---------------------------------------------------------------------------
+
+export type RetailerOfflineSaleItemSnapshot = {
+  item_id: string;
+  imei: string;
+  label: string;
+  price: number;
+};
+
+export type RetailerOfflineDisplay = {
+  retailer_name: string;
+  retailer_phone: string | null;
+  brand: string;
+  sr_user_id: string;
+  /** Sale snapshot (absent on a collection). */
+  items?: RetailerOfflineSaleItemSnapshot[] | undefined;
+  subtotal?: number | undefined;
+  discount?: number | undefined;
+  total?: number | undefined;
+  due?: number | undefined;
+  discount_pct?: number | undefined;
+  payment_days?: number | undefined;
+  /** Provisional: queued date + payment days; the server recomputes it. */
+  due_date?: string | undefined;
+};
+
+/** Provisional document number for a queued op, e.g. OFF-1a2b3c4d. */
+export function provisionalOfflineRef(clientRef: string): string {
+  const clean = clientRef.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8);
+  return `OFF-${clean || "pending"}`;
+}
+
+/** YYYY-MM-DD + n days (UTC arithmetic on the date only, no TZ drift). */
+export function addCreditDays(ymd: string, days: number): string {
+  const base = Date.parse(`${ymd.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(base)) return ymd.slice(0, 10);
+  return new Date(base + Math.trunc(days) * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function buildRetailerCreditSaleOfflinePayload(input: {
+  assignmentId: string;
+  branchId: string | null;
+  items: { item_id: string; price: number }[];
+  paid: number;
+  method: string;
+  overrideReason?: string;
+  note?: string;
+  retailerName: string;
+  retailerPhone: string | null;
+  brand: string;
+  srUserId: string;
+  discountPct: number;
+  paymentDays: number;
+  /** Local (Dhaka) date the sale is being queued on, YYYY-MM-DD. */
+  queuedDate: string;
+  itemSnapshots: RetailerOfflineSaleItemSnapshot[];
+}): Record<string, unknown> {
+  const preview = creditSalePreview(
+    input.items.map((i) => i.price),
+    input.discountPct,
+    input.paid,
+  );
+  const display: RetailerOfflineDisplay = {
+    retailer_name: input.retailerName,
+    retailer_phone: input.retailerPhone,
+    brand: input.brand,
+    sr_user_id: input.srUserId,
+    items: input.itemSnapshots,
+    subtotal: preview.subtotal,
+    discount: preview.discount,
+    total: preview.total,
+    due: preview.due,
+    discount_pct: num(input.discountPct),
+    payment_days: Math.trunc(num(input.paymentDays)),
+    due_date: addCreditDays(input.queuedDate, num(input.paymentDays)),
+  };
+  return {
+    // apply_offline_op stores this as offline_ops.branch_id, which is what
+    // lets a dealer approver/manager see the conflict on the Sync page.
+    branch: input.branchId,
+    assignment: input.assignmentId,
+    items: input.items,
+    paid: num(input.paid),
+    method: input.method,
+    override_reason: input.overrideReason?.trim() || null,
+    note: input.note?.trim() || null,
+    display,
+  };
+}
+
+export function buildRetailerCollectionOfflinePayload(input: {
+  assignmentId: string;
+  branchId: string | null;
+  amount: number;
+  method: string;
+  reference?: string;
+  collectedOn: string;
+  allocations: AllocationDraft[] | null;
+  note?: string;
+  chequeNo?: string;
+  chequeDate?: string;
+  retailerName: string;
+  retailerPhone: string | null;
+  brand: string;
+  srUserId: string;
+}): Record<string, unknown> {
+  const display: RetailerOfflineDisplay = {
+    retailer_name: input.retailerName,
+    retailer_phone: input.retailerPhone,
+    brand: input.brand,
+    sr_user_id: input.srUserId,
+  };
+  return {
+    branch: input.branchId,
+    assignment: input.assignmentId,
+    amount: num(input.amount),
+    method: input.method,
+    reference: input.reference?.trim() || null,
+    collected_on: input.collectedOn,
+    // null = FIFO at replay (opening, then oldest invoice). Manual
+    // allocations are re-validated by the server; an invoice paid
+    // meanwhile makes the op a visible conflict instead of over-applying.
+    allocations: input.allocations,
+    note: input.note?.trim() || null,
+    cheque_no: input.method === "cheque" ? input.chequeNo?.trim() || null : null,
+    cheque_date: input.method === "cheque" ? input.chequeDate || null : null,
+    display,
+  };
+}
+
+export function isRetailerOfflineOp(op: OutboxOp): boolean {
+  return op.kind === "retailer_credit_sale" || op.kind === "retailer_collection";
+}
+
+/** This device's retailer ops (pending + conflict), oldest first. */
+export function queuedRetailerOps(ops: readonly OutboxOp[]): OutboxOp[] {
+  return ops
+    .filter(isRetailerOfflineOp)
+    .slice()
+    .sort((a, b) => a.queued_at.localeCompare(b.queued_at));
+}
+
+export function retailerOfflineDisplay(op: OutboxOp): RetailerOfflineDisplay {
+  const raw = op.payload["display"];
+  const display = (raw && typeof raw === "object" ? raw : {}) as Partial<RetailerOfflineDisplay>;
+  return {
+    retailer_name: typeof display.retailer_name === "string" ? display.retailer_name : "",
+    retailer_phone: typeof display.retailer_phone === "string" ? display.retailer_phone : null,
+    brand: typeof display.brand === "string" ? display.brand : "",
+    sr_user_id: typeof display.sr_user_id === "string" ? display.sr_user_id : "",
+    items: Array.isArray(display.items) ? display.items : undefined,
+    subtotal: display.subtotal === undefined ? undefined : num(display.subtotal),
+    discount: display.discount === undefined ? undefined : num(display.discount),
+    total: display.total === undefined ? undefined : num(display.total),
+    due: display.due === undefined ? undefined : num(display.due),
+    discount_pct: display.discount_pct === undefined ? undefined : num(display.discount_pct),
+    payment_days: display.payment_days === undefined ? undefined : num(display.payment_days),
+    due_date: typeof display.due_date === "string" ? display.due_date : undefined,
+  };
+}
+
+/**
+ * Net queued change per assignment from PENDING retailer ops: a queued
+ * credit sale adds its unpaid due, a queued collection subtracts its
+ * amount. Projected balance = server ledger balance + this. Conflicted
+ * ops are excluded — they have not applied and may never apply; they are
+ * listed separately with their error.
+ */
+export function queuedRetailerNetByAssignment(ops: readonly OutboxOp[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const op of ops) {
+    if (!isRetailerOfflineOp(op) || op.state !== "pending") continue;
+    const assignment = op.payload["assignment"];
+    if (typeof assignment !== "string" || !assignment) continue;
+    let delta = 0;
+    if (op.kind === "retailer_credit_sale") {
+      const display = retailerOfflineDisplay(op);
+      delta =
+        display.due !== undefined
+          ? display.due
+          : Math.max(0, num(display.total) - num(op.payload["paid"] as number));
+    } else {
+      delta = -num(op.payload["amount"] as number);
+    }
+    if (delta !== 0) map.set(assignment, round2((map.get(assignment) ?? 0) + delta));
+  }
+  return map;
+}
+
+// ---------------------------------------------------------------------------
 // Reads (RLS scopes rows to what the viewer may see)
 // ---------------------------------------------------------------------------
 
@@ -1014,6 +1219,23 @@ export function createRetailerCreditSale(input: {
     _method: input.method,
     _override_reason: orNull(input.overrideReason),
     _note: orNull(input.note),
+  });
+}
+
+/**
+ * Dealer approver only (server-enforced, 0111): apply an SR's conflicted
+ * offline retailer credit sale with an override reason — e.g. it clashed
+ * on the credit limit/overdue rule at sync. The sale keeps its queued
+ * date; the op is marked applied and audit-logged. An IMEI clash still
+ * fails (first sync wins) and the op stays a visible conflict.
+ */
+export function resolveOfflineRetailerCreditSale(input: {
+  clientRef: string;
+  overrideReason: string;
+}): Promise<CreateCreditSaleResult & { client_ref: string; status: string }> {
+  return rpc("resolve_offline_retailer_credit_sale", {
+    _client_ref: input.clientRef,
+    _override_reason: input.overrideReason.trim(),
   });
 }
 

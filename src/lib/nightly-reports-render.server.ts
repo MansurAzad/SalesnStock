@@ -45,6 +45,12 @@ import {
   type CombinedNightlyReport,
   type ReportCategory,
 } from "@/lib/nightly-reports";
+import {
+  dealerSectionTables,
+  dealerSummaryLines,
+  type DealerNightlySection,
+  type DealerNightlyVariant,
+} from "@/lib/nightly-dealer";
 
 // ---------------------------------------------------------------------------
 // Generic table model shared by PDF + PNG
@@ -220,7 +226,69 @@ function branchSummaryLines(b: BranchNightlyReport, includeCost: boolean): [stri
       : []),
     ["পার্টনার পাওনা", formatTaka(b.partnerTotal)],
   );
+  lines.push(...dealerSummary(b.dealer, b.dealerError, "safe"));
   return lines;
+}
+
+/** 0110 dealer tables, or a stamped warning when the fetch failed —
+ *  a missing dealer section must never read as "no dealer dues". */
+function dealerTables(
+  section: DealerNightlySection | null | undefined,
+  error: string | null | undefined,
+  variant: DealerNightlyVariant,
+): Table[] {
+  if (section) return dealerSectionTables(section, variant);
+  if (error) {
+    return [
+      {
+        title: "ডিলার হাউস",
+        subtitle: "এই রিপোর্টে ডিলার হাউস অংশ তৈরি হয়নি",
+        columns: [
+          { label: "খাত", w: 0.65 },
+          { label: "পরিমাণ", w: 0.35, align: "right" },
+        ],
+        rows: [["ডিলার হাউস হিসাব আনা যায়নি — আবার তৈরি করুন", "—"]],
+        emptyText: "ডিলার হাউস হিসাব আনা যায়নি",
+      },
+    ];
+  }
+  return [];
+}
+
+function dealerSummary(
+  section: DealerNightlySection | null | undefined,
+  error: string | null | undefined,
+  variant: DealerNightlyVariant,
+): [string, string][] {
+  if (section) return dealerSummaryLines(section, variant).map((l) => [l.label, l.value]);
+  if (error) return [["ডিলার হাউস", "হিসাব আনা যায়নি — আবার তৈরি করুন"]];
+  return [];
+}
+
+/** One flattened table for the dealer PNG (tablePng renders one). */
+function dealerImageTable(
+  section: DealerNightlySection | null | undefined,
+  error: string | null | undefined,
+  variant: DealerNightlyVariant,
+): Table {
+  const tables = dealerTables(section, error, variant);
+  const rows: string[][] = [];
+  for (const t of tables) {
+    rows.push([t.title, ""]);
+    for (const row of t.rows) rows.push([row[0] ?? "", row[row.length - 1] ?? ""]);
+    if (t.totalRow) rows.push([t.totalRow[0] ?? "মোট", t.totalRow[t.totalRow.length - 1] ?? ""]);
+    if (t.rows.length === 0) rows.push([t.emptyText, ""]);
+  }
+  return {
+    title: variant === "full" ? "ডিলার হাউস — পুরো হিসাব" : "ডিলার হাউস হিসাব",
+    ...(section ? { subtitle: `${section.date} তারিখ পর্যন্ত হিসাব` } : {}),
+    columns: [
+      { label: "খাত", w: 0.65 },
+      { label: "পরিমাণ", w: 0.35, align: "right" },
+    ],
+    rows,
+    emptyText: "ডিলার হাউসে কোনো বকেয়া, দেনা বা পাওনা নেই",
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -470,9 +538,12 @@ export async function renderBranchPdf(b: BranchNightlyReport): Promise<Uint8Arra
   return buildPdf(b.branchName, `দৈনিক রিপোর্ট · ${formatDateBn(b.date)}`, [
     {
       summary: branchSummaryLines(b, false),
-      tables: (["sales", "stock", "expense", "due"] as ReportCategory[]).map((c) =>
-        branchTable(b, c, false),
-      ),
+      tables: [
+        ...(["sales", "stock", "expense", "due"] as ReportCategory[]).map((c) =>
+          branchTable(b, c, false),
+        ),
+        ...dealerTables(b.dealer, b.dealerError, "safe"),
+      ],
     },
   ]);
 }
@@ -524,13 +595,16 @@ export async function renderCombinedPdf(c: CombinedNightlyReport): Promise<Uint8
             ? [["এর মধ্যে বাকি", formatTaka(t.customerCreditDueTotal)] as [string, string]]
             : []),
           ["পার্টনার পাওনা", formatTaka(t.partnerTotal)],
+          ...dealerSummary(c.dealer, c.dealerError, "full"),
         ],
-        tables: [summaryTable],
+        tables: [summaryTable, ...dealerTables(c.dealer, c.dealerError, "full")],
       },
+      // Per-branch sections carry no dealer block: the full section
+      // above is the one copy (branch copies are the safe variant).
       ...c.branches.map((b) => ({
         title: b.branchName,
         pageBreakBefore: true,
-        summary: branchSummaryLines(b, true),
+        summary: branchSummaryLines({ ...b, dealer: null, dealerError: null }, true),
         tables: (["sales", "stock", "expense", "due"] as ReportCategory[]).map((cat) =>
           branchTable(b, cat, true),
         ),
@@ -726,6 +800,27 @@ export async function renderBranchImage(
   });
 }
 
+/** 0110 dealer-house branch image (safe variant, no policy). */
+export async function renderBranchDealerImage(b: BranchNightlyReport): Promise<Uint8Array> {
+  return tablePng({
+    heading: b.branchName,
+    subheading: `ডিলার হাউস রিপোর্ট · ${formatDateBn(b.date)}`,
+    table: dealerImageTable(b.dealer, b.dealerError, "safe"),
+    summary: dealerSummary(b.dealer, b.dealerError, "safe").slice(0, 4),
+  });
+}
+
+/** 0110 combined dealer image (full variant incl. policy). */
+export async function renderCombinedDealerImage(c: CombinedNightlyReport): Promise<Uint8Array> {
+  const warning = missingBranchesWarning(c.missingBranches);
+  return tablePng({
+    heading: "সব শাখার রিপোর্ট",
+    subheading: `ডিলার হাউস রিপোর্ট · ${formatDateBn(c.date)}${warning ? ` · ${warning}` : ""}`,
+    table: dealerImageTable(c.dealer, c.dealerError, "full"),
+    summary: dealerSummary(c.dealer, c.dealerError, "full").slice(0, 4),
+  });
+}
+
 function combinedCategoryTable(c: CombinedNightlyReport, category: ReportCategory): Table {
   const t = c.totals;
   switch (category) {
@@ -890,6 +985,8 @@ function monthlyAsDaily(b: BranchMonthlyReport): BranchNightlyReport {
     customerOverdueTotal: b.customerOverdueTotal,
     partnerGroups: b.partnerGroups,
     partnerTotal: b.partnerTotal,
+    dealer: b.dealer ?? null,
+    dealerError: b.dealerError ?? null,
   };
 }
 
@@ -972,6 +1069,9 @@ export function monthlySummaryLines(
     ["গ্রাহক বকেয়া (তৈরির সময়)", formatTaka(b.customerDueTotal)],
     ["পার্টনার পাওনা (তৈরির সময়)", formatTaka(b.partnerTotal)],
   );
+  // Dealer section is as of month end; variant follows the copy the
+  // server attached (safe on branch, full only in combined header).
+  lines.push(...dealerSummary(b.dealer, b.dealerError, b.dealer?.policy ? "full" : "safe"));
   return lines;
 }
 
@@ -990,9 +1090,10 @@ export function monthlyTables(b: BranchMonthlyReport, includeCost: boolean): Tab
   const due = dueTable(daily);
   due.subtitle = "রিপোর্ট তৈরির সময়ের বকেয়া · গ্রাহক বকেয়া ও পার্টনার কোম্পানির পাওনা আলাদা";
   // C-H1: no purchase table in manager files.
-  return includeCost
+  const base = includeCost
     ? [sales, purchaseTable(b), expense, cashTable(b), due, stock]
     : [sales, expense, cashTable(b), due, stock];
+  return [...base, ...dealerTables(b.dealer, b.dealerError, b.dealer?.policy ? "full" : "safe")];
 }
 
 export async function renderBranchMonthlyPdf(b: BranchMonthlyReport): Promise<Uint8Array> {
@@ -1047,14 +1148,15 @@ export async function renderCombinedMonthlyPdf(c: CombinedMonthlyReport): Promis
           ["মাস শেষে মোট ক্যাশ", formatTaka(t.closingCash)],
           ["মোট স্টক", `${t.stockQty}টি · ক্রয়মূল্য ${formatTaka(t.stockCostValue)}`],
           ["বকেয়া + পাওনা", formatTaka(t.customerDueTotal + t.partnerTotal)],
+          ...dealerSummary(c.dealer, c.dealerError, "full"),
         ],
-        tables: [summaryTable],
+        tables: [summaryTable, ...dealerTables(c.dealer, c.dealerError, "full")],
       },
       ...c.branches.map((b) => ({
         title: b.branchName,
         pageBreakBefore: true,
-        summary: monthlySummaryLines(b, true),
-        tables: monthlyTables(b, true),
+        summary: monthlySummaryLines({ ...b, dealer: null, dealerError: null }, true),
+        tables: monthlyTables({ ...b, dealer: null, dealerError: null }, true),
       })),
     ],
   );
