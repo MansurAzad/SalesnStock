@@ -47,6 +47,7 @@ import { Route as AuthenticatedSrFieldRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedSyncRouteImport } from './routes/_authenticated/sync'
 import { Route as AuthenticatedTransfersRouteImport } from './routes/_authenticated/transfers'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
+import { Route as AuthenticatedVatMushakRouteImport } from './routes/_authenticated/vat-mushak'
 import { Route as ApiBossNightlyRouteImport } from './routes/api/boss-nightly'
 import { Route as ApiBossNightlyStatusRouteImport } from './routes/api/boss-nightly-status'
 import { Route as ApiBossNightlyTestRouteImport } from './routes/api/boss-nightly-test'
@@ -267,6 +268,11 @@ const AuthenticatedUsersRoute = AuthenticatedUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedVatMushakRoute = AuthenticatedVatMushakRouteImport.update({
+  id: '/vat-mushak',
+  path: '/vat-mushak',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const ApiBossNightlyRoute = ApiBossNightlyRouteImport.update({
   id: '/api/boss-nightly',
   path: '/api/boss-nightly',
@@ -429,6 +435,7 @@ export interface FileRoutesByFullPath {
   '/sync': typeof AuthenticatedSyncRoute
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/vat-mushak': typeof AuthenticatedVatMushakRoute
   '/api/boss-nightly': typeof ApiBossNightlyRoute
   '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
   '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
@@ -491,6 +498,7 @@ export interface FileRoutesByTo {
   '/sync': typeof AuthenticatedSyncRoute
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/vat-mushak': typeof AuthenticatedVatMushakRoute
   '/api/boss-nightly': typeof ApiBossNightlyRoute
   '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
   '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
@@ -555,6 +563,7 @@ export interface FileRoutesById {
   '/_authenticated/sync': typeof AuthenticatedSyncRoute
   '/_authenticated/transfers': typeof AuthenticatedTransfersRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
+  '/_authenticated/vat-mushak': typeof AuthenticatedVatMushakRoute
   '/api/boss-nightly': typeof ApiBossNightlyRoute
   '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
   '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
@@ -619,6 +628,7 @@ export interface FileRouteTypes {
     | '/sync'
     | '/transfers'
     | '/users'
+    | '/vat-mushak'
     | '/api/boss-nightly'
     | '/api/boss-nightly-status'
     | '/api/boss-nightly-test'
@@ -681,6 +691,7 @@ export interface FileRouteTypes {
     | '/sync'
     | '/transfers'
     | '/users'
+    | '/vat-mushak'
     | '/api/boss-nightly'
     | '/api/boss-nightly-status'
     | '/api/boss-nightly-test'
@@ -744,6 +755,7 @@ export interface FileRouteTypes {
     | '/_authenticated/sync'
     | '/_authenticated/transfers'
     | '/_authenticated/users'
+    | '/_authenticated/vat-mushak'
     | '/api/boss-nightly'
     | '/api/boss-nightly-status'
     | '/api/boss-nightly-test'
@@ -1061,6 +1073,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsersRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/vat-mushak': {
+      id: '/_authenticated/vat-mushak'
+      path: '/vat-mushak'
+      fullPath: '/vat-mushak'
+      preLoaderRoute: typeof AuthenticatedVatMushakRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/api/boss-nightly': {
       id: '/api/boss-nightly'
       path: '/api/boss-nightly'
@@ -1261,6 +1280,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSyncRoute: typeof AuthenticatedSyncRoute
   AuthenticatedTransfersRoute: typeof AuthenticatedTransfersRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
+  AuthenticatedVatMushakRoute: typeof AuthenticatedVatMushakRoute
   AuthenticatedCustomersCustomerIdRoute: typeof AuthenticatedCustomersCustomerIdRoute
   AuthenticatedImeiImeiRoute: typeof AuthenticatedImeiImeiRoute
   AuthenticatedKistiReceiptInstallmentIdRoute: typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -1304,6 +1324,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSyncRoute: AuthenticatedSyncRoute,
   AuthenticatedTransfersRoute: AuthenticatedTransfersRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
+  AuthenticatedVatMushakRoute: AuthenticatedVatMushakRoute,
   AuthenticatedCustomersCustomerIdRoute: AuthenticatedCustomersCustomerIdRoute,
   AuthenticatedImeiImeiRoute: AuthenticatedImeiImeiRoute,
   AuthenticatedKistiReceiptInstallmentIdRoute:

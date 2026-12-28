@@ -163,12 +163,13 @@ describe("0120 migration contract", () => {
     expect(fn).toContain("right(");
   });
 
-  it("no new table; backup stays 118, schema 120, journal last", () => {
+  it("no new table in 0120; backup/schema moved on with 0121", () => {
     expect(mig).not.toContain("CREATE TABLE");
-    expect(BACKUP_TABLES.length).toBe(118);
-    expect(BACKUP_SCHEMA_VERSION).toBe(120);
+    expect(BACKUP_TABLES.length).toBe(121);
+    expect(BACKUP_SCHEMA_VERSION).toBe(121);
     const entries = (journal as { entries: { idx: number; tag: string }[] }).entries;
-    expect(entries[entries.length - 1]).toMatchObject({
+    const at = entries.findIndex((e) => e.idx === 120);
+    expect(entries[at]).toMatchObject({
       idx: 120,
       tag: "0120_dealer_manager_readonly_view",
     });

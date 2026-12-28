@@ -848,6 +848,13 @@
       "when": 1768200000000,
       "tag": "0120_dealer_manager_readonly_view",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1768300000000,
+      "tag": "0121_vat_mushak_360",
+      "breakpoints": true
     }
   ]
 }
