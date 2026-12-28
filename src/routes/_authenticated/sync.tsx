@@ -170,6 +170,7 @@ function SyncPage() {
       retailer_credit_sale: "Retailer credit sale (offline)",
       retailer_collection: "Retailer collection (offline)",
       accessory_sale: "Accessory sale (offline)",
+      sales_order: "Sales order (offline)",
     };
     return t(labels[kind] ?? kind);
   }

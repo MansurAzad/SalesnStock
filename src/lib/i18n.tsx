@@ -3,6 +3,49 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 type Lang = "en" | "bn";
 
 const dict: Record<string, string> = {
+  // 0117 Sales order 360.
+  "Sales orders": "সেলস অর্ডার",
+  "Retailer order → approval (credit check) → IMEI reservation → challan and invoice at delivery. No stock or ledger moves until delivery.":
+    "রিটেইলার অর্ডার → অনুমোদন (ক্রেডিট যাচাই) → IMEI রিজার্ভ → ডেলিভারিতে চালান ও ইনভয়েস। ডেলিভারির আগে স্টক বা লেজার নড়ে না।",
+  "You are offline — new orders will queue on this device.":
+    "আপনি অফলাইনে আছেন — নতুন অর্ডার এই ডিভাইসে জমা থাকবে।",
+  "Open orders": "খোলা অর্ডার",
+  "All orders": "সব অর্ডার",
+  "Partially delivered": "আংশিক ডেলিভারি",
+  "Reserved IMEIs": "রিজার্ভ IMEI",
+  "Expiring in 2 days": "২ দিনে মেয়াদ শেষ",
+  "Expiring soon": "মেয়াদ শেষের পথে",
+  "Retailer overdue": "রিটেইলারের বকেয়া মেয়াদোত্তীর্ণ",
+  "No sales orders found.": "কোনো সেলস অর্ডার পাওয়া যায়নি।",
+  "New sales order": "নতুন সেলস অর্ডার",
+  "Retailer (SR assignment)": "রিটেইলার (SR অ্যাসাইনমেন্ট)",
+  "Select retailer": "রিটেইলার বাছুন",
+  "Valid for (days)": "মেয়াদ (দিন)",
+  "Unit price (blank = retailer price)": "একক দাম (খালি = রিটেইলার দাম)",
+  "Create order": "অর্ডার তৈরি করুন",
+  "Queue order offline": "অফলাইনে অর্ডার জমা রাখুন",
+  "created — pending approval": "তৈরি হয়েছে — অনুমোদনের অপেক্ষায়",
+  "Offline: order queued on this device and will sync when online":
+    "অফলাইন: অর্ডার এই ডিভাইসে জমা আছে, অনলাইন হলে সিঙ্ক হবে",
+  "Print order": "অর্ডার প্রিন্ট",
+  "Print challan": "চালান প্রিন্ট",
+  "IMEI allocations": "IMEI বরাদ্দ",
+  "Allocate IMEIs from dealer-house stock": "ডিলার হাউসের স্টক থেকে IMEI বরাদ্দ করুন",
+  "Auto-allocate oldest stock": "সবচেয়ে পুরোনো স্টক অটো-বরাদ্দ",
+  "Reserve selected IMEIs": "বাছাই করা IMEI রিজার্ভ করুন",
+  "IMEIs reserved": "IMEI রিজার্ভ হয়েছে",
+  "Deliver + invoice": "ডেলিভারি + ইনভয়েস",
+  "Issue challan + invoice": "চালান + ইনভয়েস দিন",
+  "Challans / invoices": "চালান / ইনভয়েস",
+  "Cancel order": "অর্ডার বাতিল",
+  "Expire stale orders": "মেয়াদোত্তীর্ণ অর্ডার শেষ করুন",
+  "orders expired": "অর্ডারের মেয়াদ শেষ হয়েছে",
+  "Pending value by SR": "SR অনুযায়ী বাকি মূল্য",
+  "Pending value by brand": "ব্র্যান্ড অনুযায়ী বাকি মূল্য",
+  "Ageing (open orders)": "বয়স (খোলা অর্ডার)",
+  "Delivered in period": "এই সময়ে ডেলিভারি",
+  "Credit check: this order needs an override reason (limit exceeded, no credit limit, or overdue invoice).":
+    "ক্রেডিট যাচাই: এই অর্ডারে ওভাররাইডের কারণ লাগবে (লিমিট ছাড়িয়েছে, ক্রেডিট লিমিট নেই, বা মেয়াদোত্তীর্ণ ইনভয়েস আছে)।",
   // 0116 DOA / warranty claim 360.
   "DOA & warranty": "DOA ও ওয়ারেন্টি",
   "DOA & warranty claims": "DOA ও ওয়ারেন্টি ক্লেইম",
