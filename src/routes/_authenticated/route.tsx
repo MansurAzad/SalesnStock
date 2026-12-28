@@ -54,6 +54,7 @@ import {
   ClipboardList,
   MapPin,
   Scale,
+  Percent,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -127,6 +128,9 @@ const nav = [
   // Super Admin preview; accounting/policy reading only, no
   // entry, settlement or approval (canAccessMenu + 0120 RPCs).
   { key: "dealer-view", to: "/dealer-view", label: "Dealer Manager view", icon: Eye },
+  // VAT / Mushak (0121, DEFAULT OFF): admins/accountant
+  // manage, dealer manager read-only (canAccessMenu + RPCs).
+  { key: "vat-mushak", to: "/vat-mushak", label: "VAT / Mushak", icon: Percent },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },
