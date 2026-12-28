@@ -23,6 +23,7 @@ import { Route as AuthenticatedClaimsRouteImport } from './routes/_authenticated
 import { Route as AuthenticatedCustomerDueRouteImport } from './routes/_authenticated/customer-due'
 import { Route as AuthenticatedCustomersRouteImport } from './routes/_authenticated/customers'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
+import { Route as AuthenticatedDealerViewRouteImport } from './routes/_authenticated/dealer-view'
 import { Route as AuthenticatedEmployeesRouteImport } from './routes/_authenticated/employees'
 import { Route as AuthenticatedExpensesRouteImport } from './routes/_authenticated/expenses'
 import { Route as AuthenticatedFinanceRouteImport } from './routes/_authenticated/finance'
@@ -139,6 +140,11 @@ const AuthenticatedCustomersRoute = AuthenticatedCustomersRouteImport.update({
 const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedDealerViewRoute = AuthenticatedDealerViewRouteImport.update({
+  id: '/dealer-view',
+  path: '/dealer-view',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedEmployeesRoute = AuthenticatedEmployeesRouteImport.update({
@@ -399,6 +405,7 @@ export interface FileRoutesByFullPath {
   '/customer-due': typeof AuthenticatedCustomerDueRoute
   '/customers': typeof AuthenticatedCustomersRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/dealer-view': typeof AuthenticatedDealerViewRoute
   '/employees': typeof AuthenticatedEmployeesRoute
   '/expenses': typeof AuthenticatedExpensesRoute
   '/finance': typeof AuthenticatedFinanceRoute
@@ -460,6 +467,7 @@ export interface FileRoutesByTo {
   '/customer-due': typeof AuthenticatedCustomerDueRoute
   '/customers': typeof AuthenticatedCustomersRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/dealer-view': typeof AuthenticatedDealerViewRoute
   '/employees': typeof AuthenticatedEmployeesRoute
   '/expenses': typeof AuthenticatedExpensesRoute
   '/finance': typeof AuthenticatedFinanceRoute
@@ -523,6 +531,7 @@ export interface FileRoutesById {
   '/_authenticated/customer-due': typeof AuthenticatedCustomerDueRoute
   '/_authenticated/customers': typeof AuthenticatedCustomersRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
+  '/_authenticated/dealer-view': typeof AuthenticatedDealerViewRoute
   '/_authenticated/employees': typeof AuthenticatedEmployeesRoute
   '/_authenticated/expenses': typeof AuthenticatedExpensesRoute
   '/_authenticated/finance': typeof AuthenticatedFinanceRoute
@@ -586,6 +595,7 @@ export interface FileRouteTypes {
     | '/customer-due'
     | '/customers'
     | '/dashboard'
+    | '/dealer-view'
     | '/employees'
     | '/expenses'
     | '/finance'
@@ -647,6 +657,7 @@ export interface FileRouteTypes {
     | '/customer-due'
     | '/customers'
     | '/dashboard'
+    | '/dealer-view'
     | '/employees'
     | '/expenses'
     | '/finance'
@@ -709,6 +720,7 @@ export interface FileRouteTypes {
     | '/_authenticated/customer-due'
     | '/_authenticated/customers'
     | '/_authenticated/dashboard'
+    | '/_authenticated/dealer-view'
     | '/_authenticated/employees'
     | '/_authenticated/expenses'
     | '/_authenticated/finance'
@@ -879,6 +891,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof AuthenticatedDashboardRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/dealer-view': {
+      id: '/_authenticated/dealer-view'
+      path: '/dealer-view'
+      fullPath: '/dealer-view'
+      preLoaderRoute: typeof AuthenticatedDealerViewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/employees': {
@@ -1218,6 +1237,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedCustomerDueRoute: typeof AuthenticatedCustomerDueRoute
   AuthenticatedCustomersRoute: typeof AuthenticatedCustomersRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
+  AuthenticatedDealerViewRoute: typeof AuthenticatedDealerViewRoute
   AuthenticatedEmployeesRoute: typeof AuthenticatedEmployeesRoute
   AuthenticatedExpensesRoute: typeof AuthenticatedExpensesRoute
   AuthenticatedFinanceRoute: typeof AuthenticatedFinanceRoute
@@ -1260,6 +1280,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedCustomerDueRoute: AuthenticatedCustomerDueRoute,
   AuthenticatedCustomersRoute: AuthenticatedCustomersRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
+  AuthenticatedDealerViewRoute: AuthenticatedDealerViewRoute,
   AuthenticatedEmployeesRoute: AuthenticatedEmployeesRoute,
   AuthenticatedExpensesRoute: AuthenticatedExpensesRoute,
   AuthenticatedFinanceRoute: AuthenticatedFinanceRoute,

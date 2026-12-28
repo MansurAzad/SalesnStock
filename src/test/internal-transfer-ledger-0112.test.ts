@@ -388,7 +388,7 @@ describe("migration 0112", () => {
   });
 
   it("backup tables + schema bump to 112 / 98 tables", () => {
-    expect(BACKUP_SCHEMA_VERSION).toBe(119);
+    expect(BACKUP_SCHEMA_VERSION).toBe(120);
     expect(BACKUP_TABLES).toHaveLength(118);
     for (const table of [
       "internal_transfer_obligations",

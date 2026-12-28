@@ -96,7 +96,7 @@ describe("0116 migration wiring", () => {
       tag: "0116_doa_warranty_claim_360",
     });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 115 });
-    expect(BACKUP_SCHEMA_VERSION).toBe(119);
+    expect(BACKUP_SCHEMA_VERSION).toBe(120);
     expect(BACKUP_TABLES).toHaveLength(118);
     for (const t of ["device_claims", "device_claim_events"]) {
       expect(BACKUP_TABLES).toContain(t);

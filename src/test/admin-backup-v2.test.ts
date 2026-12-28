@@ -84,7 +84,7 @@ describe("0089 journal + completeness", () => {
     const at = journal.entries.findIndex((e) => e.idx === 89);
     expect(journal.entries[at]).toMatchObject({ idx: 89, tag: "0089_admin_backup_v2" });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 88, tag: "0088_nightly_delivery_log" });
-    expect(BACKUP_SCHEMA_VERSION).toBe(119);
+    expect(BACKUP_SCHEMA_VERSION).toBe(120);
   });
 
   it("every public table in every migration is classified", () => {
@@ -351,7 +351,7 @@ describe("manifest validation", () => {
 
   it("refuses newer schema and unsafe storage paths", () => {
     const m = validManifest();
-    m.schemaVersion = 120;
+    m.schemaVersion = 121;
     expect(validateManifest(m).problems.join(" ")).toContain("newer");
     const m2 = validManifest();
     m2.storage = [
@@ -832,6 +832,6 @@ describe("auto-backup store parts (2026-12-20 size failure)", () => {
     expect(mig100).toContain("1073741824");
     expect(mig100).toContain("on conflict (id) do update");
     // No schema change: backup format version stays 98.
-    expect(BACKUP_SCHEMA_VERSION).toBe(119);
+    expect(BACKUP_SCHEMA_VERSION).toBe(120);
   });
 });

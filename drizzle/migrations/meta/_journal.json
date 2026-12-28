@@ -841,6 +841,13 @@
       "when": 1768100000000,
       "tag": "0119_bank_recon_360",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1768200000000,
+      "tag": "0120_dealer_manager_readonly_view",
+      "breakpoints": true
     }
   ]
 }
