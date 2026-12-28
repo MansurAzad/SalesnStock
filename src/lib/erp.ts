@@ -104,7 +104,8 @@ export type MenuKey =
   | "sr-field"
   | "bank-recon"
   | "dealer-view"
-  | "vat-mushak";
+  | "vat-mushak"
+  | "whatsapp";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -319,6 +320,16 @@ export function canAccessMenu(
     return user.roles.some((role) =>
       ["super_admin", "dealer_admin", "accountant", "dealer_manager"].includes(role),
     );
+  // WhatsApp centre (0122): super/dealer admin + dealer
+  // manager manage; SR own retailers; branch manager own
+  // branch; sales limited own-branch customer/own rows.
+  // Never granted through extra_menus; 0122 RPCs/RLS enforce.
+  if (menu === "whatsapp")
+    return user.roles.some((role) =>
+      ["super_admin", "dealer_admin", "dealer_manager", "sr", "branch_manager", "sales"].includes(
+        role,
+      ),
+    );
   if (menu === "nightly-reports")
     return user.roles.some((role) =>
       ["super_admin", "owner", "dealer_admin", "dealer_manager", "branch_manager"].includes(role),
@@ -371,6 +382,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
       "bank-recon",
       "dealer-view",
       "vat-mushak",
+      "whatsapp",
     ] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;
