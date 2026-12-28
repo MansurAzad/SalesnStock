@@ -269,12 +269,12 @@ describe("migration 0118 contract", () => {
     expect(libRaw).toContain("uploadSrVisitPhoto");
   });
 
-  it("accounting only gains information keys; backup is 114 tables / schema 118", () => {
+  it("accounting only gains information keys; backup is now 118 tables / schema 119 (0119)", () => {
     expect(mig).toContain("acct_subledger_totals_0118_inner");
     expect(mig).toContain("sr_visits_completed_period");
     expect(mig).toContain("backup tables % <> 114");
-    expect(BACKUP_SCHEMA_VERSION).toBe(118);
-    expect(BACKUP_TABLES).toHaveLength(114);
+    expect(BACKUP_SCHEMA_VERSION).toBe(119);
+    expect(BACKUP_TABLES).toHaveLength(118);
     for (const t of [
       "sr_routes",
       "sr_route_stops",
