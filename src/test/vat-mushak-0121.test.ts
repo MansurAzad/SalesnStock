@@ -258,8 +258,8 @@ describe("0121 migration: OFF by default, existing flows untouched", () => {
   });
 
   it("backup grows to 121 tables, schema 121, reset scopes wired", () => {
-    expect(BACKUP_SCHEMA_VERSION).toBe(123);
-    expect(BACKUP_TABLES).toHaveLength(132);
+    expect(BACKUP_SCHEMA_VERSION).toBe(124);
+    expect(BACKUP_TABLES).toHaveLength(138);
     for (const t of ["vat_rates", "vat_entries", "vat_notes"]) {
       expect(BACKUP_TABLES).toContain(t);
       expect(BACKUP_TABLE_SINCE[t]).toBe(121);

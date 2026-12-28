@@ -138,6 +138,8 @@ const nav = [
   { key: "whatsapp", to: "/whatsapp", label: "WhatsApp centre", icon: MessageCircle },
   // SIM/spare/bin/import (0123): canAccessMenu + RPCs enforce scope/cost.
   { key: "stock-extras", to: "/stock-extras", label: "SIM, spare, bins & import", icon: Boxes },
+  // Payroll + retailer portal (0124): canAccessMenu + RPCs enforce privacy.
+  { key: "payroll", to: "/payroll", label: "Payroll & retailer portal", icon: Wallet },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },

@@ -33,6 +33,7 @@ import { Route as AuthenticatedInventoryRouteImport } from './routes/_authentica
 import { Route as AuthenticatedLabelsRouteImport } from './routes/_authenticated/labels'
 import { Route as AuthenticatedMyShopReportRouteImport } from './routes/_authenticated/my-shop-report'
 import { Route as AuthenticatedNightlyReportsRouteImport } from './routes/_authenticated/nightly-reports'
+import { Route as AuthenticatedPayrollRouteImport } from './routes/_authenticated/payroll'
 import { Route as AuthenticatedPolicyIncentiveRouteImport } from './routes/_authenticated/policy-incentive'
 import { Route as AuthenticatedPosRouteImport } from './routes/_authenticated/pos'
 import { Route as AuthenticatedPriceListRouteImport } from './routes/_authenticated/price-list'
@@ -61,6 +62,7 @@ import { Route as ApiIceServersRouteImport } from './routes/api/ice-servers'
 import { Route as ApiInsightsRouteImport } from './routes/api/insights'
 import { Route as ApiNightlyCatchupRouteImport } from './routes/api/nightly-catchup'
 import { Route as ApiWhatsappSendRouteImport } from './routes/api/whatsapp-send'
+import { Route as RetailerPortalTokenRouteImport } from './routes/retailer-portal.$token'
 import { Route as AuthenticatedCustomersCustomerIdRouteImport } from './routes/_authenticated/customers_.$customerId'
 import { Route as AuthenticatedImeiImeiRouteImport } from './routes/_authenticated/imei.$imei'
 import { Route as AuthenticatedKistiReceiptInstallmentIdRouteImport } from './routes/_authenticated/kisti-receipt.$installmentId'
@@ -199,6 +201,11 @@ const AuthenticatedNightlyReportsRoute =
     path: '/nightly-reports',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedPayrollRoute = AuthenticatedPayrollRouteImport.update({
+  id: '/payroll',
+  path: '/payroll',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedPolicyIncentiveRoute =
   AuthenticatedPolicyIncentiveRouteImport.update({
     id: '/policy-incentive',
@@ -342,6 +349,11 @@ const ApiWhatsappSendRoute = ApiWhatsappSendRouteImport.update({
   path: '/api/whatsapp-send',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RetailerPortalTokenRoute = RetailerPortalTokenRouteImport.update({
+  id: '/retailer-portal/$token',
+  path: '/retailer-portal/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedCustomersCustomerIdRoute =
   AuthenticatedCustomersCustomerIdRouteImport.update({
     id: '/customers_/$customerId',
@@ -440,6 +452,7 @@ export interface FileRoutesByFullPath {
   '/labels': typeof AuthenticatedLabelsRoute
   '/my-shop-report': typeof AuthenticatedMyShopReportRoute
   '/nightly-reports': typeof AuthenticatedNightlyReportsRoute
+  '/payroll': typeof AuthenticatedPayrollRoute
   '/policy-incentive': typeof AuthenticatedPolicyIncentiveRoute
   '/pos': typeof AuthenticatedPosRoute
   '/price-list': typeof AuthenticatedPriceListRoute
@@ -468,6 +481,7 @@ export interface FileRoutesByFullPath {
   '/api/insights': typeof ApiInsightsRoute
   '/api/nightly-catchup': typeof ApiNightlyCatchupRoute
   '/api/whatsapp-send': typeof ApiWhatsappSendRoute
+  '/retailer-portal/$token': typeof RetailerPortalTokenRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -506,6 +520,7 @@ export interface FileRoutesByTo {
   '/labels': typeof AuthenticatedLabelsRoute
   '/my-shop-report': typeof AuthenticatedMyShopReportRoute
   '/nightly-reports': typeof AuthenticatedNightlyReportsRoute
+  '/payroll': typeof AuthenticatedPayrollRoute
   '/policy-incentive': typeof AuthenticatedPolicyIncentiveRoute
   '/pos': typeof AuthenticatedPosRoute
   '/price-list': typeof AuthenticatedPriceListRoute
@@ -534,6 +549,7 @@ export interface FileRoutesByTo {
   '/api/insights': typeof ApiInsightsRoute
   '/api/nightly-catchup': typeof ApiNightlyCatchupRoute
   '/api/whatsapp-send': typeof ApiWhatsappSendRoute
+  '/retailer-portal/$token': typeof RetailerPortalTokenRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -574,6 +590,7 @@ export interface FileRoutesById {
   '/_authenticated/labels': typeof AuthenticatedLabelsRoute
   '/_authenticated/my-shop-report': typeof AuthenticatedMyShopReportRoute
   '/_authenticated/nightly-reports': typeof AuthenticatedNightlyReportsRoute
+  '/_authenticated/payroll': typeof AuthenticatedPayrollRoute
   '/_authenticated/policy-incentive': typeof AuthenticatedPolicyIncentiveRoute
   '/_authenticated/pos': typeof AuthenticatedPosRoute
   '/_authenticated/price-list': typeof AuthenticatedPriceListRoute
@@ -602,6 +619,7 @@ export interface FileRoutesById {
   '/api/insights': typeof ApiInsightsRoute
   '/api/nightly-catchup': typeof ApiNightlyCatchupRoute
   '/api/whatsapp-send': typeof ApiWhatsappSendRoute
+  '/retailer-portal/$token': typeof RetailerPortalTokenRoute
   '/_authenticated/customers_/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/_authenticated/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/_authenticated/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -642,6 +660,7 @@ export interface FileRouteTypes {
     | '/labels'
     | '/my-shop-report'
     | '/nightly-reports'
+    | '/payroll'
     | '/policy-incentive'
     | '/pos'
     | '/price-list'
@@ -670,6 +689,7 @@ export interface FileRouteTypes {
     | '/api/insights'
     | '/api/nightly-catchup'
     | '/api/whatsapp-send'
+    | '/retailer-portal/$token'
     | '/customers/$customerId'
     | '/imei/$imei'
     | '/kisti-receipt/$installmentId'
@@ -708,6 +728,7 @@ export interface FileRouteTypes {
     | '/labels'
     | '/my-shop-report'
     | '/nightly-reports'
+    | '/payroll'
     | '/policy-incentive'
     | '/pos'
     | '/price-list'
@@ -736,6 +757,7 @@ export interface FileRouteTypes {
     | '/api/insights'
     | '/api/nightly-catchup'
     | '/api/whatsapp-send'
+    | '/retailer-portal/$token'
     | '/customers/$customerId'
     | '/imei/$imei'
     | '/kisti-receipt/$installmentId'
@@ -775,6 +797,7 @@ export interface FileRouteTypes {
     | '/_authenticated/labels'
     | '/_authenticated/my-shop-report'
     | '/_authenticated/nightly-reports'
+    | '/_authenticated/payroll'
     | '/_authenticated/policy-incentive'
     | '/_authenticated/pos'
     | '/_authenticated/price-list'
@@ -803,6 +826,7 @@ export interface FileRouteTypes {
     | '/api/insights'
     | '/api/nightly-catchup'
     | '/api/whatsapp-send'
+    | '/retailer-portal/$token'
     | '/_authenticated/customers_/$customerId'
     | '/_authenticated/imei/$imei'
     | '/_authenticated/kisti-receipt/$installmentId'
@@ -833,6 +857,7 @@ export interface RootRouteChildren {
   ApiInsightsRoute: typeof ApiInsightsRoute
   ApiNightlyCatchupRoute: typeof ApiNightlyCatchupRoute
   ApiWhatsappSendRoute: typeof ApiWhatsappSendRoute
+  RetailerPortalTokenRoute: typeof RetailerPortalTokenRoute
   ApiAdminBackupAutoRunRoute: typeof ApiAdminBackupAutoRunRoute
   ApiAdminBackupAutoStatusRoute: typeof ApiAdminBackupAutoStatusRoute
   ApiAdminBackupExportRoute: typeof ApiAdminBackupExportRoute
@@ -1011,6 +1036,13 @@ declare module '@tanstack/react-router' {
       path: '/nightly-reports'
       fullPath: '/nightly-reports'
       preLoaderRoute: typeof AuthenticatedNightlyReportsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/payroll': {
+      id: '/_authenticated/payroll'
+      path: '/payroll'
+      fullPath: '/payroll'
+      preLoaderRoute: typeof AuthenticatedPayrollRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/policy-incentive': {
@@ -1209,6 +1241,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiWhatsappSendRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/retailer-portal/$token': {
+      id: '/retailer-portal/$token'
+      path: '/retailer-portal/$token'
+      fullPath: '/retailer-portal/$token'
+      preLoaderRoute: typeof RetailerPortalTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_authenticated/customers_/$customerId': {
       id: '/_authenticated/customers_/$customerId'
       path: '/customers/$customerId'
@@ -1325,6 +1364,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedLabelsRoute: typeof AuthenticatedLabelsRoute
   AuthenticatedMyShopReportRoute: typeof AuthenticatedMyShopReportRoute
   AuthenticatedNightlyReportsRoute: typeof AuthenticatedNightlyReportsRoute
+  AuthenticatedPayrollRoute: typeof AuthenticatedPayrollRoute
   AuthenticatedPolicyIncentiveRoute: typeof AuthenticatedPolicyIncentiveRoute
   AuthenticatedPosRoute: typeof AuthenticatedPosRoute
   AuthenticatedPriceListRoute: typeof AuthenticatedPriceListRoute
@@ -1371,6 +1411,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedLabelsRoute: AuthenticatedLabelsRoute,
   AuthenticatedMyShopReportRoute: AuthenticatedMyShopReportRoute,
   AuthenticatedNightlyReportsRoute: AuthenticatedNightlyReportsRoute,
+  AuthenticatedPayrollRoute: AuthenticatedPayrollRoute,
   AuthenticatedPolicyIncentiveRoute: AuthenticatedPolicyIncentiveRoute,
   AuthenticatedPosRoute: AuthenticatedPosRoute,
   AuthenticatedPriceListRoute: AuthenticatedPriceListRoute,
@@ -1415,6 +1456,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiInsightsRoute: ApiInsightsRoute,
   ApiNightlyCatchupRoute: ApiNightlyCatchupRoute,
   ApiWhatsappSendRoute: ApiWhatsappSendRoute,
+  RetailerPortalTokenRoute: RetailerPortalTokenRoute,
   ApiAdminBackupAutoRunRoute: ApiAdminBackupAutoRunRoute,
   ApiAdminBackupAutoStatusRoute: ApiAdminBackupAutoStatusRoute,
   ApiAdminBackupExportRoute: ApiAdminBackupExportRoute,

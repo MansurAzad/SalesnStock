@@ -320,8 +320,8 @@ describe("migration 0119 contract", () => {
     expect(mig).toContain("acct_subledger_totals_0119_inner");
     expect(mig).toContain("bank_recon_unmatched_lines");
     expect(mig).toContain("backup tables % <> 118");
-    expect(BACKUP_SCHEMA_VERSION).toBe(123);
-    expect(BACKUP_TABLES).toHaveLength(132);
+    expect(BACKUP_SCHEMA_VERSION).toBe(124);
+    expect(BACKUP_TABLES).toHaveLength(138);
     for (const t of [
       "bank_statement_accounts",
       "bank_statement_imports",

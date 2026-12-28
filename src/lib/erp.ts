@@ -106,7 +106,8 @@ export type MenuKey =
   | "dealer-view"
   | "vat-mushak"
   | "whatsapp"
-  | "stock-extras";
+  | "stock-extras"
+  | "payroll";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -347,6 +348,16 @@ export function canAccessMenu(
         "sales",
       ].includes(role),
     );
+  // Payroll + retailer portal (0124): salary is private —
+  // super/dealer admin + accountant manage, owner/auditor read,
+  // branch manager own-branch staff only; dealer manager/sales/SR
+  // none. Never extra_menus; 0124 RPCs enforce.
+  if (menu === "payroll")
+    return user.roles.some((role) =>
+      ["super_admin", "dealer_admin", "accountant", "owner", "auditor", "branch_manager"].includes(
+        role,
+      ),
+    );
   if (menu === "nightly-reports")
     return user.roles.some((role) =>
       ["super_admin", "owner", "dealer_admin", "dealer_manager", "branch_manager"].includes(role),
@@ -401,6 +412,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
       "vat-mushak",
       "whatsapp",
       "stock-extras",
+      "payroll",
     ] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;

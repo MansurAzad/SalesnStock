@@ -137,12 +137,12 @@ describe("0123 migration guards", () => {
     expect(mig).toContain("sim_spare_cogs");
     expect(mig).toContain("backup tables % <> 132");
     const journal = JSON.parse(journalRaw) as { entries: { tag: string }[] };
-    expect(journal.entries.at(-1)?.tag).toBe("0123_sim_spare_bin_import_360");
+    expect(journal.entries.map((e) => e.tag)).toContain("0123_sim_spare_bin_import_360");
   });
 
-  it("backup grows to 132 tables, schema 123, reset clears new tables", () => {
-    expect(BACKUP_SCHEMA_VERSION).toBe(123);
-    expect(BACKUP_TABLES).toHaveLength(132);
+  it("backup tables include 0123 (now 138, schema 124), reset clears new tables", () => {
+    expect(BACKUP_SCHEMA_VERSION).toBe(124);
+    expect(BACKUP_TABLES).toHaveLength(138);
     for (const t of [
       "stock_locations",
       "sim_spare_items",
