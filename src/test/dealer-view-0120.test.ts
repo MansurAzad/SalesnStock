@@ -165,8 +165,8 @@ describe("0120 migration contract", () => {
 
   it("no new table in 0120; backup/schema moved on with 0121", () => {
     expect(mig).not.toContain("CREATE TABLE");
-    expect(BACKUP_TABLES.length).toBe(124);
-    expect(BACKUP_SCHEMA_VERSION).toBe(122);
+    expect(BACKUP_TABLES.length).toBe(132);
+    expect(BACKUP_SCHEMA_VERSION).toBe(123);
     const entries = (journal as { entries: { idx: number; tag: string }[] }).entries;
     const at = entries.findIndex((e) => e.idx === 120);
     expect(entries[at]).toMatchObject({

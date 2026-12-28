@@ -862,6 +862,13 @@
       "when": 1768400000000,
       "tag": "0122_whatsapp_queue_360",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1768500000000,
+      "tag": "0123_sim_spare_bin_import_360",
+      "breakpoints": true
     }
   ]
 }

@@ -136,6 +136,8 @@ const nav = [
   // sent; managers all, SR own retailers, branch manager own
   // branch, sales limited (canAccessMenu + 0122 RPCs).
   { key: "whatsapp", to: "/whatsapp", label: "WhatsApp centre", icon: MessageCircle },
+  // SIM/spare/bin/import (0123): canAccessMenu + RPCs enforce scope/cost.
+  { key: "stock-extras", to: "/stock-extras", label: "SIM, spare, bins & import", icon: Boxes },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },
