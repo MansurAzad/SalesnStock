@@ -827,6 +827,13 @@
       "when": 1767900000000,
       "tag": "0117_sales_order_360",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1768000000000,
+      "tag": "0118_sr_field_360",
+      "breakpoints": true
     }
   ]
 }

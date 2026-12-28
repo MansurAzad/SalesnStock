@@ -6,7 +6,7 @@
  * and the auto-backup schedule live here so the Settings UI, the
  * server routes and the tests all share ONE definition. The server
  * half (zip, snapshot RPC, storage transfer) is admin-backup.server.ts;
- * the database half is migration 0089 (extended by 0092-0117), whose allowlist must match
+ * the database half is migration 0089 (extended by 0092-0118), whose allowlist must match
  * BACKUP_TABLES below (a completeness test parses every migration's
  * CREATE TABLE and fails if a public table is unclassified).
  *
@@ -24,8 +24,8 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0117). */
-export const BACKUP_SCHEMA_VERSION = 117;
+/** Highest migration the backup format understands (0118). */
+export const BACKUP_SCHEMA_VERSION = 118;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
@@ -150,6 +150,16 @@ export const BACKUP_TABLES = [
   "sales_order_challans",
   "sales_order_allocations",
   "sales_order_events",
+  // 0118 SR field (routes after profiles; stops after
+  // routes/retailers/assignments; workdays after profiles;
+  // visits after orders/collections; points after workdays/
+  // visits; targets after profiles).
+  "sr_routes",
+  "sr_route_stops",
+  "sr_workdays",
+  "sr_visits",
+  "sr_location_points",
+  "sr_field_targets",
   // Legacy live-only tables (see LEGACY_LIVE_ONLY_TABLES below).
   "transfers",
   "employee_attendance",
@@ -216,6 +226,12 @@ export const BACKUP_TABLE_SINCE: Record<string, number> = {
   sales_order_challans: 117,
   sales_order_allocations: 117,
   sales_order_events: 117,
+  sr_routes: 118,
+  sr_route_stops: 118,
+  sr_workdays: 118,
+  sr_visits: 118,
+  sr_location_points: 118,
+  sr_field_targets: 118,
 };
 
 /** Tables a backup of this schemaVersion must list. */
@@ -289,7 +305,15 @@ export const BACKUP_BUCKETS = [
   "avatars",
   "call-recordings",
   "nightly-reports",
+  // 0118 SR visit photos.
+  "sr-visit-photos",
 ] as const;
+
+/** Migration that introduced each post-0089 bucket; older
+ *  backups legitimately do not list it. */
+export const BACKUP_BUCKET_SINCE: Record<string, number> = {
+  "sr-visit-photos": 118,
+};
 
 export type BackupBucket = (typeof BACKUP_BUCKETS)[number];
 
@@ -430,7 +454,10 @@ export function validateManifest(raw: unknown): {
     problems.push("buckets must be an array");
   } else {
     const names = buckets.map((b) => b["bucket"]);
-    for (const expected of BACKUP_BUCKETS) {
+    const bucketSchemaVersion = typeof m["schemaVersion"] === "number" ? m["schemaVersion"] : 89;
+    for (const expected of BACKUP_BUCKETS.filter(
+      (b) => (BACKUP_BUCKET_SINCE[b] ?? 89) <= bucketSchemaVersion,
+    )) {
       if (!names.includes(expected)) problems.push(`manifest is missing bucket ${expected}`);
     }
     for (const b of buckets) {

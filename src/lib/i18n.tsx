@@ -3,6 +3,49 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 type Lang = "en" | "bn";
 
 const dict: Record<string, string> = {
+  // 0118 SR field package.
+  "SR field": "SR ফিল্ড",
+  "Route plan, shop visits, daily activity and target. GPS only during work, only with your consent — never tracked all the time.":
+    "রুট প্ল্যান, দোকান ভিজিট, দৈনিক কাজ ও টার্গেট। GPS শুধু কাজের সময়, শুধু আপনার সম্মতিতে — সবসময় ট্র্যাক করা হয় না।",
+  "You are offline — field entries will queue on this device.":
+    "আপনি অফলাইনে আছেন — ফিল্ড এন্ট্রি এই ডিভাইসে জমা থাকবে।",
+  "Planned visits": "পরিকল্পিত ভিজিট",
+  "Visits done": "সম্পন্ন ভিজিট",
+  "Missed visits": "বাদ পড়া ভিজিট",
+  "Orders today": "আজকের অর্ডার",
+  "Collections today": "আজকের কালেকশন",
+  "New retailers": "নতুন রিটেইলার",
+  Workday: "কাজের দিন",
+  "Start workday": "কাজ শুরু করুন",
+  "End workday": "কাজ শেষ করুন",
+  "I agree to GPS during work only": "শুধু কাজের সময় GPS-এ আমি রাজি",
+  "Today's route": "আজকের রুট",
+  "Check in": "চেক-ইন",
+  "Check out": "চেক-আউট",
+  "Visit outcome": "ভিজিটের ফলাফল",
+  "Order taken": "অর্ডার নেওয়া হয়েছে",
+  "Order + collection": "অর্ডার + কালেকশন",
+  "Stock check": "স্টক যাচাই",
+  "No order": "অর্ডার হয়নি",
+  "Shop closed": "দোকান বন্ধ",
+  "Owner absent": "মালিক নেই",
+  "New retailer": "নতুন রিটেইলার",
+  "No-order reason": "অর্ডার না হওয়ার কারণ",
+  "Follow-up date": "ফলো-আপের তারিখ",
+  "Stock check note": "স্টক যাচাইয়ের নোট",
+  "Route plans": "রুট প্ল্যান",
+  "New route": "নতুন রুট",
+  "Daily activity": "দৈনিক কাজ",
+  "Target vs actual": "টার্গেট বনাম অর্জন",
+  "Manager view": "ম্যানেজার ভিউ",
+  "Capture shop location": "দোকানের লোকেশন নিন",
+  "Register new retailer": "নতুন রিটেইলার যোগ করুন",
+  "Route point (GPS)": "রুট পয়েন্ট (GPS)",
+  "Visit photo": "ভিজিটের ছবি",
+  "Open in map": "ম্যাপে খুলুন",
+  "No visits found.": "কোনো ভিজিট পাওয়া যায়নি।",
+  "Offline: field entry queued on this device and will sync when online":
+    "অফলাইন: ফিল্ড এন্ট্রি এই ডিভাইসে জমা আছে, অনলাইন হলে সিঙ্ক হবে",
   // 0117 Sales order 360.
   "Sales orders": "সেলস অর্ডার",
   "Retailer order → approval (credit check) → IMEI reservation → challan and invoice at delivery. No stock or ledger moves until delivery.":

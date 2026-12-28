@@ -100,7 +100,8 @@ export type MenuKey =
   | "policy-incentive"
   | "price-list"
   | "claims"
-  | "sales-orders";
+  | "sales-orders"
+  | "sr-field";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -267,6 +268,22 @@ export function canAccessMenu(
         "owner",
       ].includes(role),
     );
+  // SR field (0118): dealer approvers manage routes/targets
+  // and view all, SR own only, accountant/auditor/owner
+  // read-only. Branch manager and sales get nothing. Never
+  // granted through extra_menus; 0118 RPCs/RLS enforce it.
+  if (menu === "sr-field")
+    return user.roles.some((role) =>
+      [
+        "super_admin",
+        "dealer_admin",
+        "dealer_manager",
+        "sr",
+        "accountant",
+        "auditor",
+        "owner",
+      ].includes(role),
+    );
   if (menu === "nightly-reports")
     return user.roles.some((role) =>
       ["super_admin", "owner", "dealer_admin", "dealer_manager", "branch_manager"].includes(role),
@@ -315,6 +332,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
       "price-list",
       "claims",
       "sales-orders",
+      "sr-field",
     ] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;
