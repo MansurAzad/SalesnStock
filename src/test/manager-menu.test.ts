@@ -3,8 +3,10 @@ import { createHash } from "node:crypto";
 import {
   MANAGER_ESSENTIAL_MESSAGES,
   MANAGER_ESSENTIAL_PATHS,
+  TwoFingerTapGestureTracker,
   TwoFingerTripleTapDetector,
   filterEssentialNav,
+  isLongPress,
   isManagerMenuSimplified,
   isMenuToggleShortcut,
   isTwoFingerTap,
@@ -112,13 +114,13 @@ describe("two-finger triple tap", () => {
     // Fingers spread apart = pinch zoom, not a tap.
     expect(
       isTwoFingerTap(start, 1150, [
-        { clientX: 40, clientY: 200 },
-        { clientX: 220, clientY: 200 },
+        { clientX: 20, clientY: 200 },
+        { clientX: 240, clientY: 200 },
       ]),
     ).toBe(false);
     // Long press.
     expect(
-      isTwoFingerTap(start, 1600, [
+      isTwoFingerTap(start, 1800, [
         { clientX: 100, clientY: 200 },
         { clientX: 160, clientY: 200 },
       ]),
@@ -152,9 +154,24 @@ describe("two-finger triple tap", () => {
     expect(d.registerTap(4000)).toBe(false);
     const e = new TwoFingerTripleTapDetector();
     expect(e.registerTap(0)).toBe(false);
-    expect(e.registerTap(600)).toBe(false);
-    // Third tap too late for the window.
-    expect(e.registerTap(1500)).toBe(false);
+    expect(e.registerTap(1000)).toBe(false);
+    // Third tap after too long a gap starts over.
+    expect(e.registerTap(2600)).toBe(false);
+    expect(e.count).toBe(1);
+  });
+
+  it("forgiving limits: slower, wobblier taps still count", () => {
+    // 600ms hold, ~40px wobble: a real manager tap, not a pinch.
+    expect(
+      isTwoFingerTap(start, 1600, [
+        { clientX: 132, clientY: 224 },
+        { clientX: 128, clientY: 176 },
+      ]),
+    ).toBe(true);
+    const d = new TwoFingerTripleTapDetector();
+    expect(d.registerTap(0)).toBe(false);
+    expect(d.registerTap(1000)).toBe(false);
+    expect(d.registerTap(2000)).toBe(true);
   });
 
   it("desktop shortcut is Ctrl/Cmd+Shift+M only", () => {
@@ -171,9 +188,130 @@ describe("two-finger triple tap", () => {
     expect(libRaw).not.toMatch(/sessionStorage\s*\./);
     expect(libRaw).toContain("useState(false)");
     // Passive listeners: scroll/zoom/scanning are never blocked.
-    expect(libRaw).toContain("{ passive: true }");
+    expect(libRaw).toContain("passive: true");
     // Touch handlers never preventDefault (only the desktop shortcut does).
     expect(libRaw.match(/\.preventDefault\(\)/g)).toHaveLength(1);
+  });
+});
+
+describe("real phone touch sequences", () => {
+  const f1 = { identifier: 1, clientX: 100, clientY: 300 };
+  const f2 = { identifier: 2, clientX: 170, clientY: 300 };
+
+  /** One realistic tap: fingers land and lift one after the other. */
+  function tap(
+    tr: TwoFingerTapGestureTracker,
+    t: number,
+    opts: { stagger?: number; hold?: number; wobble?: number } = {},
+  ) {
+    const stagger = opts.stagger ?? 90;
+    const hold = opts.hold ?? 140;
+    const w = opts.wobble ?? 6;
+    // First finger lands alone — this used to wipe the tap count.
+    tr.touchStart(t, [f1]);
+    tr.touchStart(t + stagger, [f1, f2]);
+    tr.touchMove([
+      { ...f1, clientX: f1.clientX + w },
+      { ...f2, clientX: f2.clientX - w },
+    ]);
+    // Fingers lift one after the other.
+    const mid = tr.touchEnd(
+      t + stagger + hold,
+      [f2],
+      [{ ...f1, clientX: f1.clientX + w, clientY: f1.clientY + w }],
+    );
+    expect(mid.toggled).toBe(false);
+    return tr.touchEnd(
+      t + stagger + hold + 70,
+      [],
+      [{ ...f2, clientX: f2.clientX - w, clientY: f2.clientY - w }],
+    );
+  }
+
+  it("REGRESSION 2026-12-28: staggered fingers accumulate to a toggle", () => {
+    const tr = new TwoFingerTapGestureTracker();
+    expect(tap(tr, 0)).toEqual({ tapCount: 1, toggled: false });
+    expect(tap(tr, 500)).toEqual({ tapCount: 2, toggled: false });
+    expect(tap(tr, 1000)).toEqual({ tapCount: 0, toggled: true });
+    // And again to hide.
+    expect(tap(tr, 1600).tapCount).toBe(1);
+    expect(tap(tr, 2100).tapCount).toBe(2);
+    expect(tap(tr, 2600).toggled).toBe(true);
+  });
+
+  it("one-finger touches between taps never reset the count", () => {
+    const tr = new TwoFingerTapGestureTracker();
+    tap(tr, 0);
+    // Ordinary one-finger tap and scroll in between.
+    tr.touchStart(400, [f1]);
+    tr.touchEnd(480, [], [f1]);
+    tr.touchStart(520, [f1]);
+    tr.touchMove([{ ...f1, clientY: 180 }]);
+    tr.touchEnd(700, [], [{ ...f1, clientY: 180 }]);
+    expect(tap(tr, 800).tapCount).toBe(2);
+    expect(tap(tr, 1300).toggled).toBe(true);
+  });
+
+  it("slow, wobbly, late-second-finger taps still count", () => {
+    const tr = new TwoFingerTapGestureTracker();
+    expect(tap(tr, 0, { stagger: 350, hold: 550, wobble: 35 }).tapCount).toBe(1);
+    expect(tap(tr, 1400, { stagger: 250, hold: 300, wobble: 30 }).tapCount).toBe(2);
+    expect(tap(tr, 2600, { stagger: 120, hold: 200 }).toggled).toBe(true);
+  });
+
+  it("pinch, two-finger scroll, long hold and 3 fingers never toggle", () => {
+    const tr = new TwoFingerTapGestureTracker();
+    tap(tr, 0);
+    tap(tr, 500);
+    // Pinch: fingers spread far apart.
+    tr.touchStart(1000, [f1]);
+    tr.touchStart(1080, [f1, f2]);
+    tr.touchMove([
+      { ...f1, clientX: 10 },
+      { ...f2, clientX: 280 },
+    ]);
+    tr.touchEnd(1250, [f2], [{ ...f1, clientX: 10 }]);
+    const pinch = tr.touchEnd(1300, [], [{ ...f2, clientX: 280 }]);
+    expect(pinch).toEqual({ tapCount: 0, toggled: false });
+    // Long two-finger hold.
+    tap(tr, 1600);
+    tr.touchStart(2100, [f1]);
+    tr.touchStart(2180, [f1, f2]);
+    tr.touchEnd(3100, [f2], [f1]);
+    expect(tr.touchEnd(3150, [], [f2]).tapCount).toBe(0);
+    // Three fingers.
+    tap(tr, 3400);
+    const three = tr.touchStart(3900, [f1, f2, { identifier: 3, clientX: 240, clientY: 300 }]);
+    expect(three.tapCount).toBe(0);
+  });
+
+  it("touchcancel keeps counted taps; very late second finger is no tap", () => {
+    const tr = new TwoFingerTapGestureTracker();
+    tap(tr, 0);
+    tr.touchStart(500, [f1]);
+    tr.touchStart(580, [f1, f2]);
+    expect(tr.touchCancel().tapCount).toBe(1);
+    // Second finger 600ms after the first: not one tap, count kept
+    // only if still in time — here the gap rule decides on next tap.
+    const tr2 = new TwoFingerTapGestureTracker();
+    expect(tap(tr2, 0, { stagger: 600 }).tapCount).toBe(0);
+  });
+
+  it("works anywhere: no typing-target exclusion on touch", () => {
+    // The tracker takes no target at all; the hook must not filter
+    // touch by target either (keyboard shortcut still does).
+    expect(libRaw).not.toMatch(/onTouchStart[\s\S]{0,200}isTypingTarget/);
+    expect(libRaw).toContain("capture: true");
+    expect(libRaw).toContain("passive: true");
+  });
+
+  it("long-press Menu backup: 800ms threshold", () => {
+    expect(isLongPress(1000, 1700)).toBe(false);
+    expect(isLongPress(1000, 1800)).toBe(true);
+    expect(isLongPress(1000, 2600)).toBe(true);
+    expect(routeRaw).toContain("MENU_LONG_PRESS_MS");
+    expect(routeRaw).toContain("menuLongPressed");
+    expect(routeRaw).toContain("Tap with two fingers 2 more times");
   });
 });
 

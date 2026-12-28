@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * Manager menu simplification (user rule 2026-12-28).
@@ -62,12 +62,24 @@ export function filterEssentialNav<T extends { to: string }>(permitted: readonly
 /* Two-finger triple-tap gesture                                       */
 /* ------------------------------------------------------------------ */
 
-/** A two-finger tap must be quick and nearly still (not a pinch/scroll). */
-export const TAP_MAX_MS = 350;
-export const TAP_MAX_MOVE_PX = 28;
+/**
+ * Forgiving limits, tuned for real phones (fix 2026-12-28: the first
+ * version never fired because every tap's FIRST finger landing alone
+ * reset the tap count, and the limits were too strict besides).
+ * Two real fingers never land in the same event, so the second
+ * finger may follow the first by up to STAGGER_MAX_MS; the tap clock
+ * runs from when both fingers are down. A one-finger touch NEVER
+ * resets the count — only a genuine invalid two/three-finger
+ * gesture (pinch/scroll movement, long hold, 3+ fingers) does.
+ */
+export const TAP_MAX_MS = 700;
+export const TAP_MAX_MOVE_PX = 56;
+export const TAP_STAGGER_MAX_MS = 400;
 /** Three taps must land inside this window, with no long gap. */
-export const TRIPLE_TAP_WINDOW_MS = 1400;
-export const TRIPLE_TAP_MAX_GAP_MS = 650;
+export const TRIPLE_TAP_WINDOW_MS = 2500;
+export const TRIPLE_TAP_MAX_GAP_MS = 1100;
+/** Backup for managers: long-press the bottom Menu button. */
+export const MENU_LONG_PRESS_MS = 800;
 
 export interface TouchPointLike {
   clientX: number;
@@ -75,15 +87,16 @@ export interface TouchPointLike {
 }
 
 export interface TwoFingerTapStart {
+  /** When the SECOND finger landed (both fingers down). */
   time: number;
   points: [TouchPointLike, TouchPointLike];
 }
 
 /**
  * Decide whether a finished touch sequence was one clean two-finger
- * tap: exactly two fingers down together, both lifted quickly, and
- * neither finger travelled (so pinch-zoom and two-finger scroll,
- * which move, never count).
+ * tap: both fingers lifted within TAP_MAX_MS of both being down,
+ * and neither finger travelled far (so pinch-zoom and two-finger
+ * scroll, which move a lot, never count; a slight wobble does).
  */
 export function isTwoFingerTap(
   start: TwoFingerTapStart,
@@ -105,6 +118,11 @@ export function isTwoFingerTap(
 export class TwoFingerTripleTapDetector {
   private taps: number[] = [];
 
+  /** Taps counted so far toward the next toggle (0, 1 or 2). */
+  get count(): number {
+    return this.taps.length;
+  }
+
   /** Feed one two-finger tap time; returns true on the third in time. */
   registerTap(time: number): boolean {
     const last = this.taps[this.taps.length - 1];
@@ -121,6 +139,163 @@ export class TwoFingerTripleTapDetector {
   reset(): void {
     this.taps = [];
   }
+}
+
+/** One touch as the tracker sees it (identifier survives lift order). */
+export interface GestureTouch extends TouchPointLike {
+  identifier: number;
+}
+
+export interface GestureResult {
+  /** Taps counted toward the next toggle after this event. */
+  tapCount: number;
+  /** True when this event completed the third tap (toggle now). */
+  toggled: boolean;
+}
+
+interface Candidate {
+  firstDownTime: number;
+  /** When the second finger landed; null while only one is down. */
+  bothDownTime: number | null;
+  starts: Map<number, TouchPointLike>;
+  lifted: Map<number, TouchPointLike>;
+  /** Pinch/scroll movement or a late second finger spoiled it. */
+  spoiled: boolean;
+}
+
+/**
+ * Whole-gesture state machine over raw touch events, extracted so
+ * realistic phone event sequences are unit-testable: fingers land
+ * one after the other (staggered), lift one after the other, wobble
+ * slightly, and tap anywhere — including on inputs. Feed it every
+ * touchstart/move/end/cancel with the touches still down after the
+ * event and the touches that changed.
+ */
+export class TwoFingerTapGestureTracker {
+  readonly detector = new TwoFingerTripleTapDetector();
+  private candidate: Candidate | null = null;
+
+  private result(toggled = false): GestureResult {
+    return { tapCount: this.detector.count, toggled };
+  }
+
+  touchStart(time: number, touches: readonly GestureTouch[]): GestureResult {
+    if (touches.length >= 3) {
+      // Genuine invalid gesture: forget any taps in progress.
+      this.candidate = null;
+      this.detector.reset();
+      return this.result();
+    }
+    if (touches.length === 1) {
+      // First finger of a possible tap. NEVER resets the count —
+      // that was the 2026-12-28 bug: it wiped every previous tap.
+      const t = touches[0];
+      if (t && !this.candidate) {
+        this.candidate = {
+          firstDownTime: time,
+          bothDownTime: null,
+          starts: new Map([[t.identifier, { clientX: t.clientX, clientY: t.clientY }]]),
+          lifted: new Map(),
+          spoiled: false,
+        };
+      }
+      return this.result();
+    }
+    // Exactly two fingers down.
+    if (!this.candidate) {
+      // Both landed before we saw a single-finger start (rare):
+      // treat this event as both-down.
+      this.candidate = {
+        firstDownTime: time,
+        bothDownTime: time,
+        starts: new Map(
+          touches.map((t) => [t.identifier, { clientX: t.clientX, clientY: t.clientY }]),
+        ),
+        lifted: new Map(),
+        spoiled: false,
+      };
+      return this.result();
+    }
+    const c = this.candidate;
+    for (const t of touches) {
+      if (!c.starts.has(t.identifier)) {
+        c.starts.set(t.identifier, { clientX: t.clientX, clientY: t.clientY });
+        if (c.bothDownTime === null) {
+          c.bothDownTime = time;
+          // Second finger too late after the first: not one tap.
+          if (time - c.firstDownTime > TAP_STAGGER_MAX_MS) c.spoiled = true;
+        } else {
+          // A new finger joined after one lifted: not a clean tap.
+          c.spoiled = true;
+        }
+      }
+    }
+    return this.result();
+  }
+
+  touchMove(touches: readonly GestureTouch[]): GestureResult {
+    const c = this.candidate;
+    if (c && c.bothDownTime !== null) {
+      for (const t of touches) {
+        const s = c.starts.get(t.identifier);
+        if (s && Math.hypot(t.clientX - s.clientX, t.clientY - s.clientY) > TAP_MAX_MOVE_PX) {
+          c.spoiled = true; // pinch-zoom / two-finger scroll
+        }
+      }
+    }
+    return this.result();
+  }
+
+  touchEnd(
+    time: number,
+    touches: readonly GestureTouch[],
+    changed: readonly GestureTouch[],
+  ): GestureResult {
+    const c = this.candidate;
+    if (!c) return this.result();
+    for (const t of changed) {
+      if (c.starts.has(t.identifier)) {
+        c.lifted.set(t.identifier, { clientX: t.clientX, clientY: t.clientY });
+      }
+    }
+    if (touches.length > 0) return this.result(); // fingers lift one by one
+    this.candidate = null;
+    if (c.bothDownTime === null) {
+      // Plain one-finger tap/scroll: not ours, count untouched.
+      return this.result();
+    }
+    const starts = [...c.starts.entries()];
+    const endPoints = starts.map(([id]) => c.lifted.get(id));
+    const clean =
+      !c.spoiled &&
+      endPoints.every((p): p is TouchPointLike => !!p) &&
+      isTwoFingerTap(
+        {
+          time: c.bothDownTime,
+          points: [starts[0]![1], starts[1]![1]],
+        },
+        time,
+        endPoints as TouchPointLike[],
+      );
+    if (!clean) {
+      // Two-finger pinch/scroll/long hold: genuine invalid gesture.
+      this.detector.reset();
+      return this.result();
+    }
+    return this.result(this.detector.registerTap(time));
+  }
+
+  touchCancel(): GestureResult {
+    // Browser interrupted the touch (e.g. scroll takeover). Drop the
+    // candidate but keep taps already counted.
+    this.candidate = null;
+    return this.result();
+  }
+}
+
+/** Pure long-press check for the bottom Menu button backup. */
+export function isLongPress(startTime: number, endTime: number): boolean {
+  return endTime - startTime >= MENU_LONG_PRESS_MS;
 }
 
 /** Desktop equivalent: Ctrl+Shift+M (Cmd+Shift+M on macOS). */
@@ -142,109 +317,103 @@ function isTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
+export interface ManagerMenuToggle {
+  showAll: boolean;
+  /** Two-finger taps counted so far (1 or 2 while tapping). */
+  tapCount: number;
+  /** Toggle all menus (long-press Menu backup). */
+  toggleMenus: () => void;
+}
+
 /**
  * In-memory show-all state for simplified managers. Starts hidden on
  * every mount, so a refresh/reload always returns to essential menus.
- * Listeners are passive and never preventDefault, so scrolling,
- * pinch-zoom, POS scanning and chat keep working normally; touches
- * that begin in a typing field are ignored.
+ * Touch listeners are passive, capture-phase and never
+ * preventDefault, so scrolling, pinch-zoom, POS scanning, chat,
+ * drawer overlays and dialogs keep working normally — and the tap
+ * works anywhere on screen, inputs included. Only the desktop
+ * shortcut still ignores typing fields.
  */
-export function useManagerMenuToggle(enabled: boolean, onToggle?: (showAll: boolean) => void) {
+export function useManagerMenuToggle(
+  enabled: boolean,
+  onToggle?: (showAll: boolean) => void,
+): ManagerMenuToggle {
   const [showAll, setShowAll] = useState(false);
-  const detectorRef = useRef(new TwoFingerTripleTapDetector());
-  const startRef = useRef<TwoFingerTapStart | null>(null);
-  const liftedRef = useRef<TouchPointLike[]>([]);
+  const [tapCount, setTapCount] = useState(0);
+  const trackerRef = useRef(new TwoFingerTapGestureTracker());
+  const showAllRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const onToggleRef = useRef(onToggle);
   onToggleRef.current = onToggle;
+  const clearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const toggleMenus = useCallback(() => {
+    if (!enabledRef.current) return;
+    const next = !showAllRef.current;
+    showAllRef.current = next;
+    setShowAll(next);
+    setTapCount(0);
+    onToggleRef.current?.(next);
+  }, []);
 
   useEffect(() => {
     if (!enabled) {
+      showAllRef.current = false;
       setShowAll(false);
+      setTapCount(0);
+      trackerRef.current = new TwoFingerTapGestureTracker();
       return;
     }
-    const toggle = () =>
-      setShowAll((prev) => {
-        onToggleRef.current?.(!prev);
-        return !prev;
-      });
-
-    const onTouchStart = (e: TouchEvent) => {
-      const [first, second] = [e.touches[0], e.touches[1]];
-      if (e.touches.length === 2 && first && second && !isTypingTarget(e.target)) {
-        startRef.current = {
-          time: e.timeStamp,
-          points: [
-            { clientX: first.clientX, clientY: first.clientY },
-            { clientX: second.clientX, clientY: second.clientY },
-          ],
-        };
-        liftedRef.current = [];
-      } else {
-        // One finger (scroll/tap), three+ fingers, or typing: not our tap.
-        startRef.current = null;
-        if (e.touches.length !== 2) detectorRef.current.reset();
+    const toGesture = (list: TouchList): GestureTouch[] =>
+      Array.from(list).map((t) => ({
+        identifier: t.identifier,
+        clientX: t.clientX,
+        clientY: t.clientY,
+      }));
+    const apply = (r: GestureResult) => {
+      if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+      if (r.toggled) {
+        toggleMenus();
+        return;
+      }
+      setTapCount(r.tapCount);
+      if (r.tapCount > 0) {
+        // Progress dots fade once the next tap would be too late.
+        clearTimerRef.current = setTimeout(() => setTapCount(0), TRIPLE_TAP_MAX_GAP_MS + 150);
       }
     };
-    const onTouchEnd = (e: TouchEvent) => {
-      const start = startRef.current;
-      if (!start) return;
-      // Fingers usually lift one after the other: collect each lift
-      // and judge the whole tap once both fingers are up.
-      liftedRef.current.push(
-        ...Array.from(e.changedTouches).map((t) => ({
-          clientX: t.clientX,
-          clientY: t.clientY,
-        })),
+    const onTouchStart = (e: TouchEvent) =>
+      apply(trackerRef.current.touchStart(e.timeStamp, toGesture(e.touches)));
+    const onTouchMove = (e: TouchEvent) =>
+      apply(trackerRef.current.touchMove(toGesture(e.touches)));
+    const onTouchEnd = (e: TouchEvent) =>
+      apply(
+        trackerRef.current.touchEnd(e.timeStamp, toGesture(e.touches), toGesture(e.changedTouches)),
       );
-      if (e.touches.length > 0) return;
-      startRef.current = null;
-      const endPoints = liftedRef.current.slice(-2);
-      liftedRef.current = [];
-      // Match each lifted finger to its nearest start point so lift
-      // order does not matter.
-      const [liftA, liftB] = endPoints;
-      const ordered: TouchPointLike[] =
-        liftA &&
-        liftB &&
-        Math.hypot(
-          liftA.clientX - start.points[1].clientX,
-          liftA.clientY - start.points[1].clientY,
-        ) <
-          Math.hypot(
-            liftA.clientX - start.points[0].clientX,
-            liftA.clientY - start.points[0].clientY,
-          )
-          ? [liftB, liftA]
-          : endPoints;
-      if (isTwoFingerTap(start, e.timeStamp, ordered)) {
-        if (detectorRef.current.registerTap(e.timeStamp)) toggle();
-      } else {
-        detectorRef.current.reset();
-      }
-    };
-    const onTouchCancel = () => {
-      startRef.current = null;
-      liftedRef.current = [];
-      detectorRef.current.reset();
-    };
+    const onTouchCancel = () => apply(trackerRef.current.touchCancel());
     const onKey = (e: KeyboardEvent) => {
       if (isMenuToggleShortcut(e) && !isTypingTarget(e.target)) {
         e.preventDefault();
-        toggle();
+        toggleMenus();
       }
     };
 
-    window.addEventListener("touchstart", onTouchStart, { passive: true });
-    window.addEventListener("touchend", onTouchEnd, { passive: true });
-    window.addEventListener("touchcancel", onTouchCancel, { passive: true });
+    const opts = { passive: true, capture: true } as const;
+    window.addEventListener("touchstart", onTouchStart, opts);
+    window.addEventListener("touchmove", onTouchMove, opts);
+    window.addEventListener("touchend", onTouchEnd, opts);
+    window.addEventListener("touchcancel", onTouchCancel, opts);
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("touchstart", onTouchStart);
-      window.removeEventListener("touchend", onTouchEnd);
-      window.removeEventListener("touchcancel", onTouchCancel);
+      if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+      window.removeEventListener("touchstart", onTouchStart, opts);
+      window.removeEventListener("touchmove", onTouchMove, opts);
+      window.removeEventListener("touchend", onTouchEnd, opts);
+      window.removeEventListener("touchcancel", onTouchCancel, opts);
       window.removeEventListener("keydown", onKey);
     };
-  }, [enabled]);
+  }, [enabled, toggleMenus]);
 
-  return showAll;
+  return { showAll, tapCount, toggleMenus };
 }

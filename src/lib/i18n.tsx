@@ -1405,6 +1405,8 @@ const dict: Record<string, string> = {
   "Additional menus": "অতিরিক্ত মেনু",
   "All menus": "সব মেনু",
   "All menus shown": "সব মেনু দেখানো হচ্ছে",
+  "Tap with two fingers 2 more times": "দুই আঙুলে আরো ২ বার ট্যাপ করুন",
+  "Tap with two fingers 1 more time": "দুই আঙুলে আরো ১ বার ট্যাপ করুন",
   "extra menus": "অতিরিক্ত মেনু",
   "Assign a role first": "আগে একটি রোল দিন",
   "Menu access granted": "মেনু ব্যবহারের অনুমতি দেওয়া হয়েছে",
