@@ -20,6 +20,11 @@ import {
 } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import {
+  filterEssentialNav,
+  isManagerMenuSimplified,
+  useManagerMenuToggle,
+} from "@/lib/manager-menu";
+import {
   LayoutDashboard,
   Boxes,
   ArrowLeftRight,
@@ -198,10 +203,23 @@ function Layout() {
   const noAccess = me && me.roles.length === 0;
   const currentMenu = menuKeyForPath(path);
   const pageAccessAllowed = !currentMenu || (!!me && canAccessMenu(currentMenu, me));
-  const visibleNav = nav.filter(
+  const permittedNav = nav.filter(
     (item) => (!("hq" in item) || me?.canWriteHq) && !!me && canAccessMenu(item.key, me),
   );
+  // Manager menu simplification (2026-12-28): branch/dealer managers
+  // see only the essential menus; a two-finger triple tap (mobile) or
+  // Ctrl/Cmd+Shift+M reveals every menu they are already permitted
+  // to see, repeating it or refreshing hides them again. Display
+  // filter only — canAccessMenu/RBAC above decides permission.
   const [open, setOpen] = useState(false);
+  const managerSimplified = !!me && isManagerMenuSimplified(me.roles);
+  const showAllMenus = useManagerMenuToggle(managerSimplified, (shown) => {
+    // On mobile the sidebar is a drawer: open it so the revealed
+    // menus are actually seen. Hiding keeps the drawer as it is.
+    if (shown) setOpen(true);
+  });
+  const visibleNav =
+    managerSimplified && !showAllMenus ? filterEssentialNav(permittedNav) : permittedNav;
   useEffect(() => {
     setOpen(false);
   }, [path]);
@@ -276,6 +294,11 @@ function Layout() {
           </button>
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
+          {managerSimplified && showAllMenus && (
+            <div className="mb-2 flex items-center gap-2 rounded-md bg-sidebar-accent px-3 py-1.5 text-xs font-semibold">
+              <Eye className="h-3.5 w-3.5" /> {t("All menus shown")}
+            </div>
+          )}
           {visibleNav.map((n) => {
             const active = activePath.startsWith(n.to);
             return (
