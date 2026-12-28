@@ -102,7 +102,8 @@ export type MenuKey =
   | "claims"
   | "sales-orders"
   | "sr-field"
-  | "bank-recon";
+  | "bank-recon"
+  | "dealer-view";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -302,6 +303,13 @@ export function canAccessMenu(
         "branch_manager",
       ].includes(role),
     );
+  // Dealer Manager read-only view (0120): dealer_manager +
+  // Super Admin preview only. The Super Admin toggle is checked
+  // server-side (dm_view_enabled) and on the page; branch
+  // manager/SR/sales/dealer_admin/accountant/auditor/owner get
+  // nothing new here. Never granted through extra_menus.
+  if (menu === "dealer-view")
+    return user.roles.some((role) => ["dealer_manager", "super_admin"].includes(role));
   if (menu === "nightly-reports")
     return user.roles.some((role) =>
       ["super_admin", "owner", "dealer_admin", "dealer_manager", "branch_manager"].includes(role),
@@ -352,6 +360,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
       "sales-orders",
       "sr-field",
       "bank-recon",
+      "dealer-view",
     ] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;

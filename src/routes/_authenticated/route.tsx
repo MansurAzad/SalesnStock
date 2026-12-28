@@ -47,6 +47,7 @@ import {
   MessageSquare,
   MoonStar,
   Handshake,
+  Eye,
   Gift,
   Tags,
   ShieldAlert,
@@ -122,6 +123,10 @@ const nav = [
   // dealer manager/auditor/owner view, branch manager own
   // branch read-only; SR/sales nothing (canAccessMenu + RPCs).
   { key: "bank-recon", to: "/bank-recon", label: "Bank reconciliation", icon: Scale },
+  // Dealer Manager read-only view (0120): dealer_manager +
+  // Super Admin preview; accounting/policy reading only, no
+  // entry, settlement or approval (canAccessMenu + 0120 RPCs).
+  { key: "dealer-view", to: "/dealer-view", label: "Dealer Manager view", icon: Eye },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },

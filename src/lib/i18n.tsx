@@ -3,6 +3,47 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 type Lang = "en" | "bn";
 
 const dict: Record<string, string> = {
+  // 0120 dealer manager read-only view package.
+  "Dealer Manager view": "ডিলার ম্যানেজার ভিউ",
+  "Read-only": "শুধু দেখা যাবে",
+  "This read-only view is only for the Dealer Manager":
+    "এই শুধু-দেখার ভিউ শুধু ডিলার ম্যানেজারের জন্য",
+  "Read-only — nothing can be changed from this page. Accounting and policy money can only be seen here; entries, settlement and approval stay with Super Admin / Dealer House Admin.":
+    "শুধু দেখা যাবে — এই পেজ থেকে কিছু বদলানো যাবে না। অ্যাকাউন্টিং ও পলিসির টাকা এখানে শুধু দেখা যাবে; এন্ট্রি, সেটেলমেন্ট ও অনুমোদন সুপার অ্যাডমিন / ডিলার হাউস অ্যাডমিনের কাছেই থাকবে।",
+  "Dealer Manager can see this read-only view": "ডিলার ম্যানেজার এই শুধু-দেখার ভিউ দেখতে পারবেন",
+  "Super Admin setting. Turning it off closes accounting and policy reading for the Dealer Manager at once.":
+    "সুপার অ্যাডমিন সেটিং। বন্ধ করলে ডিলার ম্যানেজারের অ্যাকাউন্টিং ও পলিসি দেখা সঙ্গে সঙ্গে বন্ধ হয়ে যাবে।",
+  "Dealer Manager can now see the read-only view":
+    "ডিলার ম্যানেজার এখন শুধু-দেখার ভিউ দেখতে পারবেন",
+  "Dealer Manager read-only view is now off": "ডিলার ম্যানেজারের শুধু-দেখার ভিউ এখন বন্ধ",
+  "Super Admin has turned this view off. Please ask Super Admin to turn it on.":
+    "সুপার অ্যাডমিন এই ভিউ বন্ধ রেখেছেন। চালু করতে সুপার অ্যাডমিনকে বলুন।",
+  "Brand will pay (receivable)": "ব্র্যান্ড দেবে (পাওনা)",
+  "SR will get (payable)": "SR পাবেন (দেনা)",
+  "Retailer will get (payable)": "রিটেইলার পাবেন (দেনা)",
+  "Open accruals": "খোলা অ্যাক্রুয়াল",
+  "Cashback given, brand not yet paid": "ক্যাশব্যাক দেওয়া হয়েছে, ব্র্যান্ড এখনো দেয়নি",
+  "Received from brands this month": "এই মাসে ব্র্যান্ড থেকে পাওয়া",
+  "Profit with policy": "পলিসিসহ লাভ",
+  "Retailer margin (inside profit)": "রিটেইলার মার্জিন (লাভের ভিতরে)",
+  "Policy income": "পলিসি আয়",
+  "Dealer-funded policy cost": "ডিলার হাউসের দেওয়া পলিসি খরচ",
+  "Received from brands": "ব্র্যান্ড থেকে পাওয়া",
+  "Brand receivable ageing": "ব্র্যান্ড পাওনার বয়স",
+  "Receivable by brand": "ব্র্যান্ড অনুযায়ী পাওনা",
+  "0–30 days": "০–৩০ দিন",
+  "61–90 days": "৬১–৯০ দিন",
+  "Over 90 days": "৯০ দিনের বেশি",
+  "Nothing here yet": "এখানে এখনো কিছু নেই",
+  "Choose an account": "একটি হিসাব বেছে নিন",
+  Ledger: "খতিয়ান",
+  "Sales income": "বিক্রির আয়",
+  Operating: "পরিচালন",
+  Investing: "বিনিয়োগ",
+  Financing: "অর্থায়ন",
+  "Net change": "নিট পরিবর্তন",
+  "Profit and loss": "লাভ-ক্ষতি",
+  "Balance sheet": "ব্যালান্স শিট",
   // 0119 bank/MFS reconciliation package.
   "Bank reconciliation": "ব্যাংক মিলকরণ",
   "Bank & MFS reconciliation": "ব্যাংক ও MFS মিলকরণ",
