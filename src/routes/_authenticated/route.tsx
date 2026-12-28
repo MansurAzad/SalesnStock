@@ -49,6 +49,7 @@ import {
   Handshake,
   Gift,
   Tags,
+  ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -104,6 +105,10 @@ const nav = [
   // Price List 360 (0114): all staff view retailer/retail prices;
   // dealer price masked server-side for SR/sales/branch managers.
   { key: "price-list", to: "/price-list", label: "Price list", icon: Tags },
+  // DOA / warranty claims (0116): managers manage, SR own
+  // retailers, branch manager own branch, accountant/owner/
+  // auditor read-only (canAccessMenu + 0116 RPCs enforce).
+  { key: "claims", to: "/claims", label: "DOA & warranty", icon: ShieldAlert },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },

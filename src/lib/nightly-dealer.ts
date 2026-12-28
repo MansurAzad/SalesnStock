@@ -243,6 +243,15 @@ export type DealerRaw = {
     claim_amount: number | string;
     policy_accrual_id: string | null;
   }[];
+  /** 0116 DOA/warranty claims (optional for older fixtures).
+   *  Counts only in the section — no cost, safe for both
+   *  variants (dealer_manager manages claims). */
+  deviceClaims?: readonly {
+    status: string;
+    received_on: string;
+    expected_return_date: string | null;
+    closed_on: string | null;
+  }[];
   /** SR user id → display name. */
   srName: (userId: string) => string;
 };
@@ -318,6 +327,13 @@ export type DealerNightlySection = {
     expectedClaimAmount: number;
     nextExpectedDueDate: string | null;
   } | null;
+  /** 0116: open DOA/warranty claim counts (both variants). */
+  claims: {
+    open: number;
+    overdue: number;
+    receivedToday: number;
+    closedToday: number;
+  };
   /** 0114: null in the safe variant (dealer-price figures). */
   price: {
     changesToday: number;
@@ -744,6 +760,21 @@ export function shapeDealerNightlySection(raw: DealerRaw): DealerNightlySection 
       expectedClaimAmount: round2(expectedClaimAmount),
       nextExpectedDueDate,
     },
+    claims: (() => {
+      const openStatuses = ["received", "sent_to_brand", "decision_made"];
+      const all = raw.deviceClaims ?? [];
+      const open = all.filter((c) => openStatuses.includes(c.status) && day(c.received_on) <= date);
+      return {
+        open: open.length,
+        overdue: open.filter(
+          (c) =>
+            (c.expected_return_date && day(c.expected_return_date) < date) ||
+            (!c.expected_return_date && dealerDaysBetween(c.received_on, date) > 14),
+        ).length,
+        receivedToday: all.filter((c) => day(c.received_on) === date).length,
+        closedToday: all.filter((c) => c.closed_on && day(c.closed_on) === date).length,
+      };
+    })(),
     price: {
       changesToday: (raw.priceChanges ?? []).filter((p) => day(p.effective_from) === date).length,
       protectionPending: (raw.protectionClaims ?? []).filter((c) => c.status === "draft").length,
@@ -790,7 +821,9 @@ export function isDealerSectionEmpty(section: DealerNightlySection): boolean {
     (!section.price ||
       (section.price.changesToday === 0 &&
         section.price.protectionPending === 0 &&
-        section.price.protectionReceivable === 0))
+        section.price.protectionReceivable === 0)) &&
+    section.claims.open === 0 &&
+    section.claims.receivedToday === 0
   );
 }
 
@@ -853,6 +886,13 @@ export function dealerSummaryLines(
           : formatDealerTaka(sr.collectedMonthTotal),
     },
   ];
+  if (section.claims.open > 0 || section.claims.receivedToday > 0) {
+    lines.push({
+      label: "খোলা DOA/ওয়ারেন্টি ক্লেইম",
+      value: `${section.claims.open}টি${section.claims.overdue > 0 ? ` (মেয়াদোত্তীর্ণ ${section.claims.overdue}টি)` : ""}`,
+      highlight: section.claims.overdue > 0,
+    });
+  }
   if (variant === "full" && section.policy) {
     const p = section.policy;
     lines.push(
@@ -1026,6 +1066,20 @@ export function dealerSectionTables(
     ],
     emptyText: "কোনো SR কমিশন বা টার্গেট নেই",
   });
+  if (section.claims.open > 0 || section.claims.receivedToday > 0) {
+    tables.push({
+      title: "ডিলার হাউস — DOA/ওয়ারেন্টি ক্লেইম",
+      subtitle: asOf,
+      columns: moneyCols,
+      rows: [
+        ["খোলা ক্লেইম", `${section.claims.open}টি`],
+        ["মেয়াদোত্তীর্ণ ক্লেইম", `${section.claims.overdue}টি`],
+        ["আজ পাওয়া ক্লেইম", `${section.claims.receivedToday}টি`],
+        ["আজ শেষ ক্লেইম", `${section.claims.closedToday}টি`],
+      ],
+      emptyText: "কোনো খোলা ক্লেইম নেই",
+    });
+  }
   if (variant === "full" && section.policy) {
     const p = section.policy;
     tables.push({
