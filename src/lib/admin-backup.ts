@@ -6,7 +6,7 @@
  * and the auto-backup schedule live here so the Settings UI, the
  * server routes and the tests all share ONE definition. The server
  * half (zip, snapshot RPC, storage transfer) is admin-backup.server.ts;
- * the database half is migration 0089 (extended by 0092-0123), whose allowlist must match
+ * the database half is migration 0089 (extended by 0092-0124), whose allowlist must match
  * BACKUP_TABLES below (a completeness test parses every migration's
  * CREATE TABLE and fails if a public table is unclassified).
  *
@@ -24,13 +24,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0123). */
-export const BACKUP_SCHEMA_VERSION = 123;
+/** Highest migration the backup format understands (0124). */
+export const BACKUP_SCHEMA_VERSION = 124;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 132 application tables in FK-safe INSERT order (parents first).
+ * All 138 application tables in FK-safe INSERT order (parents first).
  * brand_bank_accounts precedes policy_claims (claim bank_account_id FK).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
@@ -188,6 +188,13 @@ export const BACKUP_TABLES = [
   "bin_stocktake_lines",
   "import_batches",
   "import_batch_rows",
+  // 0124 payroll + retailer portal.
+  "employee_salary_structures",
+  "employee_advances",
+  "payroll_runs",
+  "payroll_lines",
+  "retailer_portal_tokens",
+  "retailer_portal_access_log",
   // Legacy live-only tables (see LEGACY_LIVE_ONLY_TABLES below).
   "transfers",
   "employee_attendance",
@@ -278,6 +285,12 @@ export const BACKUP_TABLE_SINCE: Record<string, number> = {
   bin_stocktake_lines: 123,
   import_batches: 123,
   import_batch_rows: 123,
+  employee_salary_structures: 124,
+  employee_advances: 124,
+  payroll_runs: 124,
+  payroll_lines: 124,
+  retailer_portal_tokens: 124,
+  retailer_portal_access_log: 124,
 };
 
 /** Tables a backup of this schemaVersion must list. */

@@ -273,8 +273,8 @@ describe("migration 0118 contract", () => {
     expect(mig).toContain("acct_subledger_totals_0118_inner");
     expect(mig).toContain("sr_visits_completed_period");
     expect(mig).toContain("backup tables % <> 114");
-    expect(BACKUP_SCHEMA_VERSION).toBe(123);
-    expect(BACKUP_TABLES).toHaveLength(132);
+    expect(BACKUP_SCHEMA_VERSION).toBe(124);
+    expect(BACKUP_TABLES).toHaveLength(138);
     for (const t of [
       "sr_routes",
       "sr_route_stops",

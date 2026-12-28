@@ -197,8 +197,8 @@ describe("migration 0109 contract", () => {
     expect(mig).toContain("'Retailer due write-off'");
     expect(mig).toContain("retailer_writeoff_expense");
     expect(mig).toContain("backup allowlist is not 94 tables");
-    expect(BACKUP_SCHEMA_VERSION).toBe(123);
-    expect(BACKUP_TABLES).toHaveLength(132);
+    expect(BACKUP_SCHEMA_VERSION).toBe(124);
+    expect(BACKUP_TABLES).toHaveLength(138);
     expect(BACKUP_TABLES).toContain("retailer_write_offs");
     expect(requiredBackupTables(108)).not.toContain("retailer_write_offs");
     expect(requiredBackupTables(109)).toContain("retailer_write_offs");
