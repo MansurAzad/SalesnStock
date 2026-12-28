@@ -1404,6 +1404,7 @@ const dict: Record<string, string> = {
   "Go to dashboard": "ড্যাশবোর্ডে যান",
   "Additional menus": "অতিরিক্ত মেনু",
   "All menus": "সব মেনু",
+  "All menus shown": "সব মেনু দেখানো হচ্ছে",
   "extra menus": "অতিরিক্ত মেনু",
   "Assign a role first": "আগে একটি রোল দিন",
   "Menu access granted": "মেনু ব্যবহারের অনুমতি দেওয়া হয়েছে",
