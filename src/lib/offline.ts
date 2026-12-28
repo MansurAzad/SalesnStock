@@ -33,7 +33,13 @@ import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
  * protects the common case where they are not.
  */
 export type OpKind =
-  "sale" | "kisti" | "expense" | "retailer_credit_sale" | "retailer_collection" | "accessory_sale";
+  | "sale"
+  | "kisti"
+  | "expense"
+  | "retailer_credit_sale"
+  | "retailer_collection"
+  | "accessory_sale"
+  | "sales_order";
 export type OutboxOp = {
   client_ref: string;
   kind: OpKind;

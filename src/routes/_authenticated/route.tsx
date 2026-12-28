@@ -50,6 +50,7 @@ import {
   Gift,
   Tags,
   ShieldAlert,
+  ClipboardList,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -109,6 +110,9 @@ const nav = [
   // retailers, branch manager own branch, accountant/owner/
   // auditor read-only (canAccessMenu + 0116 RPCs enforce).
   { key: "claims", to: "/claims", label: "DOA & warranty", icon: ShieldAlert },
+  // Sales orders (0117): dealer approvers manage, SR own orders,
+  // accountant/auditor/owner read-only (canAccessMenu + RPCs).
+  { key: "sales-orders", to: "/sales-orders", label: "Sales orders", icon: ClipboardList },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },

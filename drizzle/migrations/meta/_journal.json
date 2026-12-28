@@ -820,6 +820,13 @@
       "when": 1767800000000,
       "tag": "0116_doa_warranty_claim_360",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1767900000000,
+      "tag": "0117_sales_order_360",
+      "breakpoints": true
     }
   ]
 }
