@@ -12,6 +12,8 @@ export default defineConfig({
     // Heavy PDF/PNG-rendering and crypto tests can exceed Vitest's 5s
     // default on slower CI runners; allow them room without masking hangs.
     testTimeout: 30_000,
+    // Surface failing test names as GitHub annotations in CI.
+    reporters: process.env.GITHUB_ACTIONS ? ["default", "github-actions"] : ["default"],
     hookTimeout: 30_000,
   },
   resolve: {
