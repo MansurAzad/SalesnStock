@@ -51,6 +51,7 @@ import {
   Tags,
   ShieldAlert,
   ClipboardList,
+  MapPin,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -113,6 +114,9 @@ const nav = [
   // Sales orders (0117): dealer approvers manage, SR own orders,
   // accountant/auditor/owner read-only (canAccessMenu + RPCs).
   { key: "sales-orders", to: "/sales-orders", label: "Sales orders", icon: ClipboardList },
+  // SR field (0118): routes/visits/daily activity; dealer
+  // approvers view all, SR own only, branch manager nothing.
+  { key: "sr-field", to: "/sr-field", label: "SR field", icon: MapPin },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },

@@ -41,6 +41,7 @@ import { Route as AuthenticatedSalesRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedSalesOrdersRouteImport } from './routes/_authenticated/sales-orders'
 import { Route as AuthenticatedServiceRouteImport } from './routes/_authenticated/service'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
+import { Route as AuthenticatedSrFieldRouteImport } from './routes/_authenticated/sr-field'
 import { Route as AuthenticatedSyncRouteImport } from './routes/_authenticated/sync'
 import { Route as AuthenticatedTransfersRouteImport } from './routes/_authenticated/transfers'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
@@ -234,6 +235,11 @@ const AuthenticatedSettingsRoute = AuthenticatedSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedSrFieldRoute = AuthenticatedSrFieldRouteImport.update({
+  id: '/sr-field',
+  path: '/sr-field',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedSyncRoute = AuthenticatedSyncRouteImport.update({
   id: '/sync',
   path: '/sync',
@@ -405,6 +411,7 @@ export interface FileRoutesByFullPath {
   '/sales-orders': typeof AuthenticatedSalesOrdersRoute
   '/service': typeof AuthenticatedServiceRoute
   '/settings': typeof AuthenticatedSettingsRoute
+  '/sr-field': typeof AuthenticatedSrFieldRoute
   '/sync': typeof AuthenticatedSyncRoute
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
@@ -464,6 +471,7 @@ export interface FileRoutesByTo {
   '/sales-orders': typeof AuthenticatedSalesOrdersRoute
   '/service': typeof AuthenticatedServiceRoute
   '/settings': typeof AuthenticatedSettingsRoute
+  '/sr-field': typeof AuthenticatedSrFieldRoute
   '/sync': typeof AuthenticatedSyncRoute
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
@@ -525,6 +533,7 @@ export interface FileRoutesById {
   '/_authenticated/sales-orders': typeof AuthenticatedSalesOrdersRoute
   '/_authenticated/service': typeof AuthenticatedServiceRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
+  '/_authenticated/sr-field': typeof AuthenticatedSrFieldRoute
   '/_authenticated/sync': typeof AuthenticatedSyncRoute
   '/_authenticated/transfers': typeof AuthenticatedTransfersRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
@@ -586,6 +595,7 @@ export interface FileRouteTypes {
     | '/sales-orders'
     | '/service'
     | '/settings'
+    | '/sr-field'
     | '/sync'
     | '/transfers'
     | '/users'
@@ -645,6 +655,7 @@ export interface FileRouteTypes {
     | '/sales-orders'
     | '/service'
     | '/settings'
+    | '/sr-field'
     | '/sync'
     | '/transfers'
     | '/users'
@@ -705,6 +716,7 @@ export interface FileRouteTypes {
     | '/_authenticated/sales-orders'
     | '/_authenticated/service'
     | '/_authenticated/settings'
+    | '/_authenticated/sr-field'
     | '/_authenticated/sync'
     | '/_authenticated/transfers'
     | '/_authenticated/users'
@@ -983,6 +995,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/sr-field': {
+      id: '/_authenticated/sr-field'
+      path: '/sr-field'
+      fullPath: '/sr-field'
+      preLoaderRoute: typeof AuthenticatedSrFieldRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/sync': {
       id: '/_authenticated/sync'
       path: '/sync'
@@ -1198,6 +1217,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSalesOrdersRoute: typeof AuthenticatedSalesOrdersRoute
   AuthenticatedServiceRoute: typeof AuthenticatedServiceRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
+  AuthenticatedSrFieldRoute: typeof AuthenticatedSrFieldRoute
   AuthenticatedSyncRoute: typeof AuthenticatedSyncRoute
   AuthenticatedTransfersRoute: typeof AuthenticatedTransfersRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
@@ -1238,6 +1258,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSalesOrdersRoute: AuthenticatedSalesOrdersRoute,
   AuthenticatedServiceRoute: AuthenticatedServiceRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
+  AuthenticatedSrFieldRoute: AuthenticatedSrFieldRoute,
   AuthenticatedSyncRoute: AuthenticatedSyncRoute,
   AuthenticatedTransfersRoute: AuthenticatedTransfersRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,

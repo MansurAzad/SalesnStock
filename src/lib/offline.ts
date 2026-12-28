@@ -5,7 +5,10 @@ import { SUPABASE_PROJECT_ID } from "@/integrations/supabase/config";
 
 /**
  * Offline outbox: sales, expenses, retailer credit sales/collections
- * (0111) and accessory sales (0113, method + reference in the payload)
+ * (0111), accessory sales (0113, method + reference in the payload),
+ * sales orders (0117) and SR field visits (0118, kind 'sr_visit':
+ * workday/visit check-in/out, route points, new retailer — replayed
+ * through the same RPCs, GPS consent re-checked server-side)
  * made without internet are stored on this device and sent to the
  * server (apply_offline_op) when online.
  * The server applies each op once (client_ref) and records clashes as "conflict"
@@ -39,7 +42,8 @@ export type OpKind =
   | "retailer_credit_sale"
   | "retailer_collection"
   | "accessory_sale"
-  | "sales_order";
+  | "sales_order"
+  | "sr_visit";
 export type OutboxOp = {
   client_ref: string;
   kind: OpKind;

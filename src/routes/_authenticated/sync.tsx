@@ -171,6 +171,7 @@ function SyncPage() {
       retailer_collection: "Retailer collection (offline)",
       accessory_sale: "Accessory sale (offline)",
       sales_order: "Sales order (offline)",
+      sr_visit: "SR field visit (offline)",
     };
     return t(labels[kind] ?? kind);
   }
