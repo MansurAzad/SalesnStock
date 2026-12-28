@@ -15,9 +15,8 @@ import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/
  * the row stays 'approved' — never marked sent.
  *
  * Auth: signed-in user; the row must be visible to them
- * under RLS and they must be a dealer approver or the
- * own-branch manager (wa_can_approve, checked via the
- * centre RPC shape). Opt-out, schedule and daily-cap guards
+ * under RLS and already approved by a dealer approver or
+ * the own-branch manager. Opt-out, schedule and cap guards
  * are re-checked here. Only a Meta response carrying
  * messages[0].id records 'api_sent' (wa_record_api_result,
  * service-role only); any provider error records 'failed'.
