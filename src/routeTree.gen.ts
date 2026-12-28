@@ -48,6 +48,7 @@ import { Route as AuthenticatedSyncRouteImport } from './routes/_authenticated/s
 import { Route as AuthenticatedTransfersRouteImport } from './routes/_authenticated/transfers'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
 import { Route as AuthenticatedVatMushakRouteImport } from './routes/_authenticated/vat-mushak'
+import { Route as AuthenticatedWhatsappRouteImport } from './routes/_authenticated/whatsapp'
 import { Route as ApiBossNightlyRouteImport } from './routes/api/boss-nightly'
 import { Route as ApiBossNightlyStatusRouteImport } from './routes/api/boss-nightly-status'
 import { Route as ApiBossNightlyTestRouteImport } from './routes/api/boss-nightly-test'
@@ -58,6 +59,7 @@ import { Route as ApiDueRemindersRouteImport } from './routes/api/due-reminders'
 import { Route as ApiIceServersRouteImport } from './routes/api/ice-servers'
 import { Route as ApiInsightsRouteImport } from './routes/api/insights'
 import { Route as ApiNightlyCatchupRouteImport } from './routes/api/nightly-catchup'
+import { Route as ApiWhatsappSendRouteImport } from './routes/api/whatsapp-send'
 import { Route as AuthenticatedCustomersCustomerIdRouteImport } from './routes/_authenticated/customers_.$customerId'
 import { Route as AuthenticatedImeiImeiRouteImport } from './routes/_authenticated/imei.$imei'
 import { Route as AuthenticatedKistiReceiptInstallmentIdRouteImport } from './routes/_authenticated/kisti-receipt.$installmentId'
@@ -273,6 +275,11 @@ const AuthenticatedVatMushakRoute = AuthenticatedVatMushakRouteImport.update({
   path: '/vat-mushak',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedWhatsappRoute = AuthenticatedWhatsappRouteImport.update({
+  id: '/whatsapp',
+  path: '/whatsapp',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const ApiBossNightlyRoute = ApiBossNightlyRouteImport.update({
   id: '/api/boss-nightly',
   path: '/api/boss-nightly',
@@ -321,6 +328,11 @@ const ApiInsightsRoute = ApiInsightsRouteImport.update({
 const ApiNightlyCatchupRoute = ApiNightlyCatchupRouteImport.update({
   id: '/api/nightly-catchup',
   path: '/api/nightly-catchup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWhatsappSendRoute = ApiWhatsappSendRouteImport.update({
+  id: '/api/whatsapp-send',
+  path: '/api/whatsapp-send',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedCustomersCustomerIdRoute =
@@ -436,6 +448,7 @@ export interface FileRoutesByFullPath {
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
   '/vat-mushak': typeof AuthenticatedVatMushakRoute
+  '/whatsapp': typeof AuthenticatedWhatsappRoute
   '/api/boss-nightly': typeof ApiBossNightlyRoute
   '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
   '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
@@ -446,6 +459,7 @@ export interface FileRoutesByFullPath {
   '/api/ice-servers': typeof ApiIceServersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/api/nightly-catchup': typeof ApiNightlyCatchupRoute
+  '/api/whatsapp-send': typeof ApiWhatsappSendRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -499,6 +513,7 @@ export interface FileRoutesByTo {
   '/transfers': typeof AuthenticatedTransfersRoute
   '/users': typeof AuthenticatedUsersRoute
   '/vat-mushak': typeof AuthenticatedVatMushakRoute
+  '/whatsapp': typeof AuthenticatedWhatsappRoute
   '/api/boss-nightly': typeof ApiBossNightlyRoute
   '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
   '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
@@ -509,6 +524,7 @@ export interface FileRoutesByTo {
   '/api/ice-servers': typeof ApiIceServersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/api/nightly-catchup': typeof ApiNightlyCatchupRoute
+  '/api/whatsapp-send': typeof ApiWhatsappSendRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -564,6 +580,7 @@ export interface FileRoutesById {
   '/_authenticated/transfers': typeof AuthenticatedTransfersRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
   '/_authenticated/vat-mushak': typeof AuthenticatedVatMushakRoute
+  '/_authenticated/whatsapp': typeof AuthenticatedWhatsappRoute
   '/api/boss-nightly': typeof ApiBossNightlyRoute
   '/api/boss-nightly-status': typeof ApiBossNightlyStatusRoute
   '/api/boss-nightly-test': typeof ApiBossNightlyTestRoute
@@ -574,6 +591,7 @@ export interface FileRoutesById {
   '/api/ice-servers': typeof ApiIceServersRoute
   '/api/insights': typeof ApiInsightsRoute
   '/api/nightly-catchup': typeof ApiNightlyCatchupRoute
+  '/api/whatsapp-send': typeof ApiWhatsappSendRoute
   '/_authenticated/customers_/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/_authenticated/imei/$imei': typeof AuthenticatedImeiImeiRoute
   '/_authenticated/kisti-receipt/$installmentId': typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -629,6 +647,7 @@ export interface FileRouteTypes {
     | '/transfers'
     | '/users'
     | '/vat-mushak'
+    | '/whatsapp'
     | '/api/boss-nightly'
     | '/api/boss-nightly-status'
     | '/api/boss-nightly-test'
@@ -639,6 +658,7 @@ export interface FileRouteTypes {
     | '/api/ice-servers'
     | '/api/insights'
     | '/api/nightly-catchup'
+    | '/api/whatsapp-send'
     | '/customers/$customerId'
     | '/imei/$imei'
     | '/kisti-receipt/$installmentId'
@@ -692,6 +712,7 @@ export interface FileRouteTypes {
     | '/transfers'
     | '/users'
     | '/vat-mushak'
+    | '/whatsapp'
     | '/api/boss-nightly'
     | '/api/boss-nightly-status'
     | '/api/boss-nightly-test'
@@ -702,6 +723,7 @@ export interface FileRouteTypes {
     | '/api/ice-servers'
     | '/api/insights'
     | '/api/nightly-catchup'
+    | '/api/whatsapp-send'
     | '/customers/$customerId'
     | '/imei/$imei'
     | '/kisti-receipt/$installmentId'
@@ -756,6 +778,7 @@ export interface FileRouteTypes {
     | '/_authenticated/transfers'
     | '/_authenticated/users'
     | '/_authenticated/vat-mushak'
+    | '/_authenticated/whatsapp'
     | '/api/boss-nightly'
     | '/api/boss-nightly-status'
     | '/api/boss-nightly-test'
@@ -766,6 +789,7 @@ export interface FileRouteTypes {
     | '/api/ice-servers'
     | '/api/insights'
     | '/api/nightly-catchup'
+    | '/api/whatsapp-send'
     | '/_authenticated/customers_/$customerId'
     | '/_authenticated/imei/$imei'
     | '/_authenticated/kisti-receipt/$installmentId'
@@ -795,6 +819,7 @@ export interface RootRouteChildren {
   ApiIceServersRoute: typeof ApiIceServersRoute
   ApiInsightsRoute: typeof ApiInsightsRoute
   ApiNightlyCatchupRoute: typeof ApiNightlyCatchupRoute
+  ApiWhatsappSendRoute: typeof ApiWhatsappSendRoute
   ApiAdminBackupAutoRunRoute: typeof ApiAdminBackupAutoRunRoute
   ApiAdminBackupAutoStatusRoute: typeof ApiAdminBackupAutoStatusRoute
   ApiAdminBackupExportRoute: typeof ApiAdminBackupExportRoute
@@ -1080,6 +1105,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedVatMushakRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/whatsapp': {
+      id: '/_authenticated/whatsapp'
+      path: '/whatsapp'
+      fullPath: '/whatsapp'
+      preLoaderRoute: typeof AuthenticatedWhatsappRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/api/boss-nightly': {
       id: '/api/boss-nightly'
       path: '/api/boss-nightly'
@@ -1148,6 +1180,13 @@ declare module '@tanstack/react-router' {
       path: '/api/nightly-catchup'
       fullPath: '/api/nightly-catchup'
       preLoaderRoute: typeof ApiNightlyCatchupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/whatsapp-send': {
+      id: '/api/whatsapp-send'
+      path: '/api/whatsapp-send'
+      fullPath: '/api/whatsapp-send'
+      preLoaderRoute: typeof ApiWhatsappSendRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/customers_/$customerId': {
@@ -1281,6 +1320,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedTransfersRoute: typeof AuthenticatedTransfersRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
   AuthenticatedVatMushakRoute: typeof AuthenticatedVatMushakRoute
+  AuthenticatedWhatsappRoute: typeof AuthenticatedWhatsappRoute
   AuthenticatedCustomersCustomerIdRoute: typeof AuthenticatedCustomersCustomerIdRoute
   AuthenticatedImeiImeiRoute: typeof AuthenticatedImeiImeiRoute
   AuthenticatedKistiReceiptInstallmentIdRoute: typeof AuthenticatedKistiReceiptInstallmentIdRoute
@@ -1325,6 +1365,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedTransfersRoute: AuthenticatedTransfersRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
   AuthenticatedVatMushakRoute: AuthenticatedVatMushakRoute,
+  AuthenticatedWhatsappRoute: AuthenticatedWhatsappRoute,
   AuthenticatedCustomersCustomerIdRoute: AuthenticatedCustomersCustomerIdRoute,
   AuthenticatedImeiImeiRoute: AuthenticatedImeiImeiRoute,
   AuthenticatedKistiReceiptInstallmentIdRoute:
@@ -1351,6 +1392,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiIceServersRoute: ApiIceServersRoute,
   ApiInsightsRoute: ApiInsightsRoute,
   ApiNightlyCatchupRoute: ApiNightlyCatchupRoute,
+  ApiWhatsappSendRoute: ApiWhatsappSendRoute,
   ApiAdminBackupAutoRunRoute: ApiAdminBackupAutoRunRoute,
   ApiAdminBackupAutoStatusRoute: ApiAdminBackupAutoStatusRoute,
   ApiAdminBackupExportRoute: ApiAdminBackupExportRoute,

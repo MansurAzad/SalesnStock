@@ -6,7 +6,7 @@
  * and the auto-backup schedule live here so the Settings UI, the
  * server routes and the tests all share ONE definition. The server
  * half (zip, snapshot RPC, storage transfer) is admin-backup.server.ts;
- * the database half is migration 0089 (extended by 0092-0121), whose allowlist must match
+ * the database half is migration 0089 (extended by 0092-0122), whose allowlist must match
  * BACKUP_TABLES below (a completeness test parses every migration's
  * CREATE TABLE and fails if a public table is unclassified).
  *
@@ -24,13 +24,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0121). */
-export const BACKUP_SCHEMA_VERSION = 121;
+/** Highest migration the backup format understands (0122). */
+export const BACKUP_SCHEMA_VERSION = 122;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 121 application tables in FK-safe INSERT order (parents first).
+ * All 124 application tables in FK-safe INSERT order (parents first).
  * brand_bank_accounts precedes policy_claims (claim bank_account_id FK).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
@@ -172,6 +172,11 @@ export const BACKUP_TABLES = [
   "vat_rates",
   "vat_entries",
   "vat_notes",
+  // 0122 WhatsApp centre (templates/opt-outs before queue
+  // for the template_id FK).
+  "whatsapp_templates",
+  "whatsapp_opt_outs",
+  "whatsapp_queue",
   // Legacy live-only tables (see LEGACY_LIVE_ONLY_TABLES below).
   "transfers",
   "employee_attendance",
@@ -251,6 +256,9 @@ export const BACKUP_TABLE_SINCE: Record<string, number> = {
   vat_rates: 121,
   vat_entries: 121,
   vat_notes: 121,
+  whatsapp_templates: 122,
+  whatsapp_opt_outs: 122,
+  whatsapp_queue: 122,
 };
 
 /** Tables a backup of this schemaVersion must list. */
@@ -589,6 +597,9 @@ const OPERATIONAL_TABLES: readonly string[] = BACKUP_TABLES.filter(
       // VAT rate config survives operational reset (entries
       // and notes clear); master/factory clear rates too.
       "vat_rates",
+      // WhatsApp templates survive operational reset (queue
+      // and opt-outs clear); master/factory clear them too.
+      "whatsapp_templates",
       // Legacy chat tables follow chat: kept until factory reset.
       // (The other four legacy tables are operational data and
       // clear in every scope, like their successors.)
@@ -600,6 +611,7 @@ const OPERATIONAL_TABLES: readonly string[] = BACKUP_TABLES.filter(
 const MASTER_TABLES: readonly string[] = [
   ...OPERATIONAL_TABLES,
   "vat_rates",
+  "whatsapp_templates",
   "employees",
   "sr_brands",
   "sr_profiles",

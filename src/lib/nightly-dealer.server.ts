@@ -53,6 +53,7 @@ export async function fetchDealerNightlySection(
     priceChanges,
     protectionClaims,
     deviceClaims,
+    whatsappQueue,
     profiles,
   ] = await Promise.all([
     page<DealerRaw["retailers"][number]>(
@@ -193,6 +194,11 @@ export async function fetchDealerNightlySection(
         .select("status,received_on,expected_return_date,closed_on")
         .order("received_on"),
     ),
+    // 0122 WhatsApp queue counts; failure-isolated below by
+    // the safe wrapper, and empty before migration 0122.
+    page<NonNullable<DealerRaw["whatsappQueue"]>[number]>(
+      admin.from("whatsapp_queue").select("status,created_at").order("created_at"),
+    ).catch(() => []),
     page<{ id: string; full_name: string | null }>(
       admin.from("profiles").select("id,full_name").order("full_name"),
     ),
@@ -223,6 +229,7 @@ export async function fetchDealerNightlySection(
     priceChanges,
     protectionClaims,
     deviceClaims,
+    whatsappQueue,
     srName: (id) => names.get(id) ?? "SR",
   });
 }

@@ -3,6 +3,81 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 type Lang = "en" | "bn";
 
 const dict: Record<string, string> = {
+  // 0122 WhatsApp centre (preview/approval, no fake sent).
+  "WhatsApp centre": "WhatsApp সেন্টার",
+  "Preview + approval mode — nothing is sent automatically.":
+    "প্রিভিউ + অনুমোদন মোড — নিজে থেকে কিছুই পাঠানো হয় না।",
+  "Messages are queued first. After approval, open WhatsApp with the wa.me button, send it yourself, then confirm “I sent it”. The WhatsApp API stays off until the owner adds the Meta credentials in Vercel.":
+    "মেসেজ আগে কিউতে যাবে। অনুমোদনের পর wa.me বোতামে WhatsApp খুলে নিজে পাঠান, তারপর “আমি পাঠিয়েছি” নিশ্চিত করুন। মালিক Vercel-এ Meta তথ্য না দেওয়া পর্যন্ত WhatsApp API বন্ধ থাকবে।",
+  Queue: "কিউ",
+  "Generate reminders": "রিমাইন্ডার তৈরি",
+  Templates: "টেমপ্লেট",
+  "Opt-out list": "অপ্ট-আউট তালিকা",
+  "Provider settings": "প্রোভাইডার সেটিংস",
+  "All kinds": "সব ধরন",
+  "Queue is empty": "কিউ খালি",
+  "Open WhatsApp (wa.me)": "WhatsApp খুলুন (wa.me)",
+  "I sent it — mark manually sent": "আমি পাঠিয়েছি — ম্যানুয়ালি পাঠানো চিহ্নিত করুন",
+  "Send via API": "API দিয়ে পাঠান",
+  Requeue: "আবার কিউতে দিন",
+  "Save (needs re-approval)": "সেভ করুন (আবার অনুমোদন লাগবে)",
+  "Did you actually send this message in WhatsApp? Only confirm after sending.":
+    "আপনি কি সত্যিই WhatsApp-এ এই মেসেজ পাঠিয়েছেন? পাঠানোর পরই নিশ্চিত করুন।",
+  "Reminder kind": "রিমাইন্ডারের ধরন",
+  "Schedule for (optional)": "সময় নির্ধারণ (ঐচ্ছিক)",
+  Preview: "প্রিভিউ",
+  "Queue these for approval": "অনুমোদনের জন্য কিউতে দিন",
+  "Preview first — generation only queues drafts. Opted-out, duplicate and invalid numbers are skipped and counted.":
+    "আগে প্রিভিউ দেখুন — তৈরি করলে শুধু খসড়া কিউতে যাবে। অপ্ট-আউট, ডুপ্লিকেট ও ভুল নম্বর বাদ যাবে ও গণনা হবে।",
+  "No candidates found for this kind": "এই ধরনের কোনো প্রার্থী পাওয়া যায়নি",
+  "Opted out": "অপ্ট-আউট",
+  "Already queued": "আগেই কিউতে আছে",
+  "Invalid phone": "ভুল নম্বর",
+  "Custom message (queued for approval)": "নিজের মেসেজ (অনুমোদনের জন্য কিউতে যাবে)",
+  "Recipient name": "প্রাপকের নাম",
+  "Mobile (01… or +8801…)": "মোবাইল (01… বা +8801…)",
+  "Invalid Bangladesh mobile number": "ভুল বাংলাদেশি মোবাইল নম্বর",
+  "Message text": "মেসেজের লেখা",
+  "Queue for approval": "অনুমোদনের জন্য কিউতে দিন",
+  "Templates are managed by Super Admin / Dealer House Admin / Dealer Manager.":
+    "টেমপ্লেট পরিচালনা করেন সুপার অ্যাডমিন / ডিলার হাউস অ্যাডমিন / ডিলার ম্যানেজার।",
+  Title: "শিরোনাম",
+  "Message body — variables like {{name}}, {{amount}}, {{due_date}}":
+    "মেসেজের লেখা — {{name}}, {{amount}}, {{due_date}} এর মতো ভ্যারিয়েবল",
+  Variables: "ভ্যারিয়েবল",
+  "Meta approved template name (for future API template messages)":
+    "Meta অনুমোদিত টেমপ্লেটের নাম (ভবিষ্যৎ API টেমপ্লেট মেসেজের জন্য)",
+  "Save template": "টেমপ্লেট সেভ করুন",
+  "Numbers on this list are never queued or sent to. Adding a number cancels its open queue rows.":
+    "এই তালিকার নম্বরে কখনো মেসেজ কিউ/পাঠানো হবে না। নম্বর যোগ করলে তার খোলা কিউ বাতিল হবে।",
+  "Add to opt-out list": "অপ্ট-আউট তালিকায় যোগ করুন",
+  "WhatsApp Business API (Meta Cloud API) — currently":
+    "WhatsApp Business API (Meta Cloud API) — বর্তমানে",
+  "switch ON": "সুইচ চালু",
+  OFF: "বন্ধ",
+  "No credential is stored in this software. The owner sets these Vercel environment variables (Production), then redeploys:":
+    "এই সফটওয়্যারে কোনো গোপন তথ্য রাখা হয় না। মালিক Vercel-এ (Production) এই environment variable গুলো দিয়ে আবার deploy করবেন:",
+  "Until then, “Send via API” refuses and the message stays approved — use the wa.me manual send. A message is marked API-sent only after Meta returns a real message id.":
+    "ততদিন “API দিয়ে পাঠান” কাজ করবে না ও মেসেজ অনুমোদিত অবস্থায় থাকবে — wa.me দিয়ে ম্যানুয়ালি পাঠান। Meta আসল message id দিলেই কেবল API-পাঠানো চিহ্নিত হবে।",
+  "Only Super Admin can change these settings.": "শুধু সুপার অ্যাডমিন এই সেটিংস বদলাতে পারেন।",
+  "Business WhatsApp number (display only)": "ব্যবসার WhatsApp নম্বর (শুধু দেখানোর জন্য)",
+  "Daily queue/API cap": "দৈনিক কিউ/API সীমা",
+  "Per-phone daily cap": "প্রতি নম্বরে দৈনিক সীমা",
+  "Duplicate window (days)": "ডুপ্লিকেট সময়সীমা (দিন)",
+  "Enable WhatsApp API sending (needs the Vercel env vars above)":
+    "WhatsApp API পাঠানো চালু করুন (উপরের Vercel env var লাগবে)",
+  "I confirm the Meta app, phone number id and token are set in Vercel":
+    "আমি নিশ্চিত করছি Meta app, phone number id ও token Vercel-এ দেওয়া আছে",
+  "Save settings": "সেটিংস সেভ করুন",
+  "WhatsApp queue updated": "WhatsApp কিউ আপডেট হয়েছে",
+  "No active template for this kind/language": "এই ধরন/ভাষার সক্রিয় টেমপ্লেট নেই",
+  "Queued for approval (nothing sent)": "অনুমোদনের জন্য কিউতে গেছে (কিছু পাঠানো হয়নি)",
+  "Already in the queue (duplicate guard)": "আগেই কিউতে আছে (ডুপ্লিকেট সুরক্ষা)",
+  "WhatsApp template saved": "WhatsApp টেমপ্লেট সেভ হয়েছে",
+  "Opt-out list updated": "অপ্ট-আউট তালিকা আপডেট হয়েছে",
+  "WhatsApp API switch ON (env vars still required)": "WhatsApp API সুইচ চালু (env var এখনো লাগবে)",
+  "WhatsApp settings saved (API OFF)": "WhatsApp সেটিংস সেভ হয়েছে (API বন্ধ)",
+  "No WhatsApp centre access": "WhatsApp সেন্টারে প্রবেশাধিকার নেই",
   // 0121 VAT / Mushak package (DEFAULT OFF).
   "VAT / Mushak": "VAT / মূসক",
   "VAT ON": "VAT চালু",

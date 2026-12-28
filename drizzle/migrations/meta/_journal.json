@@ -855,6 +855,13 @@
       "when": 1768300000000,
       "tag": "0121_vat_mushak_360",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1768400000000,
+      "tag": "0122_whatsapp_queue_360",
+      "breakpoints": true
     }
   ]
 }

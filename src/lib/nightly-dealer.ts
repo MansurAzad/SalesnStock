@@ -252,6 +252,10 @@ export type DealerRaw = {
     expected_return_date: string | null;
     closed_on: string | null;
   }[];
+  /** 0122 WhatsApp queue (optional for older fixtures).
+   *  Counts only — no recipient/message content, safe for
+   *  both variants (dealer_manager manages the queue). */
+  whatsappQueue?: readonly { status: string; created_at: string }[];
   /** SR user id → display name. */
   srName: (userId: string) => string;
 };
@@ -335,6 +339,14 @@ export type DealerNightlySection = {
     closedToday: number;
   };
   /** 0114: null in the safe variant (dealer-price figures). */
+  /** 0122: WhatsApp queue counts (both variants). */
+  whatsapp: {
+    queued: number;
+    approved: number;
+    manualSentToday: number;
+    apiSentToday: number;
+    failed: number;
+  };
   price: {
     changesToday: number;
     protectionPending: number;
@@ -775,6 +787,18 @@ export function shapeDealerNightlySection(raw: DealerRaw): DealerNightlySection 
         closedToday: all.filter((c) => c.closed_on && day(c.closed_on) === date).length,
       };
     })(),
+    whatsapp: (() => {
+      const all = raw.whatsappQueue ?? [];
+      const today = (st: string) =>
+        all.filter((q) => q.status === st && dhakaDay(q.created_at) === date).length;
+      return {
+        queued: all.filter((q) => q.status === "queued").length,
+        approved: all.filter((q) => q.status === "approved").length,
+        manualSentToday: today("manual_sent"),
+        apiSentToday: today("api_sent"),
+        failed: all.filter((q) => q.status === "failed").length,
+      };
+    })(),
     price: {
       changesToday: (raw.priceChanges ?? []).filter((p) => day(p.effective_from) === date).length,
       protectionPending: (raw.protectionClaims ?? []).filter((c) => c.status === "draft").length,
@@ -823,7 +847,10 @@ export function isDealerSectionEmpty(section: DealerNightlySection): boolean {
         section.price.protectionPending === 0 &&
         section.price.protectionReceivable === 0)) &&
     section.claims.open === 0 &&
-    section.claims.receivedToday === 0
+    section.claims.receivedToday === 0 &&
+    section.whatsapp.queued === 0 &&
+    section.whatsapp.approved === 0 &&
+    section.whatsapp.failed === 0
   );
 }
 
@@ -891,6 +918,19 @@ export function dealerSummaryLines(
       label: "খোলা DOA/ওয়ারেন্টি ক্লেইম",
       value: `${section.claims.open}টি${section.claims.overdue > 0 ? ` (মেয়াদোত্তীর্ণ ${section.claims.overdue}টি)` : ""}`,
       highlight: section.claims.overdue > 0,
+    });
+  }
+  const wa = section.whatsapp;
+  if (wa.queued + wa.approved + wa.failed + wa.manualSentToday + wa.apiSentToday > 0) {
+    lines.push({
+      label: "WhatsApp কিউ",
+      value:
+        `অনুমোদনের অপেক্ষায় ${wa.queued}টি · অনুমোদিত (পাঠানো বাকি) ${wa.approved}টি` +
+        (wa.manualSentToday + wa.apiSentToday > 0
+          ? ` · আজ পাঠানো ${wa.manualSentToday + wa.apiSentToday}টি`
+          : "") +
+        (wa.failed > 0 ? ` · ব্যর্থ ${wa.failed}টি` : ""),
+      highlight: wa.failed > 0,
     });
   }
   if (variant === "full" && section.policy) {
@@ -1078,6 +1118,22 @@ export function dealerSectionTables(
         ["আজ শেষ ক্লেইম", `${section.claims.closedToday}টি`],
       ],
       emptyText: "কোনো খোলা ক্লেইম নেই",
+    });
+  }
+  const wa = section.whatsapp;
+  if (wa.queued + wa.approved + wa.failed + wa.manualSentToday + wa.apiSentToday > 0) {
+    tables.push({
+      title: "ডিলার হাউস — WhatsApp কিউ",
+      subtitle: asOf,
+      columns: moneyCols,
+      rows: [
+        ["অনুমোদনের অপেক্ষায়", `${wa.queued}টি`],
+        ["অনুমোদিত (পাঠানো বাকি)", `${wa.approved}টি`],
+        ["আজ ম্যানুয়ালি পাঠানো", `${wa.manualSentToday}টি`],
+        ["আজ API দিয়ে পাঠানো", `${wa.apiSentToday}টি`],
+        ["ব্যর্থ", `${wa.failed}টি`],
+      ],
+      emptyText: "WhatsApp কিউ খালি",
     });
   }
   if (variant === "full" && section.policy) {
