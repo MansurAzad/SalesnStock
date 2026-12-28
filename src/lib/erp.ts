@@ -105,7 +105,8 @@ export type MenuKey =
   | "bank-recon"
   | "dealer-view"
   | "vat-mushak"
-  | "whatsapp";
+  | "whatsapp"
+  | "stock-extras";
 
 export const ROLE_MENU_DEFAULTS: Record<string, readonly MenuKey[]> = {
   branch_manager: [
@@ -330,6 +331,22 @@ export function canAccessMenu(
         role,
       ),
     );
+  // SIM/spare/bin/import (0123): admins/dealer manager all,
+  // accountant import+view, branch manager/sales own branch,
+  // auditor/owner read. SR nothing. Never extra_menus; RPCs enforce.
+  if (menu === "stock-extras")
+    return user.roles.some((role) =>
+      [
+        "super_admin",
+        "dealer_admin",
+        "dealer_manager",
+        "accountant",
+        "auditor",
+        "owner",
+        "branch_manager",
+        "sales",
+      ].includes(role),
+    );
   if (menu === "nightly-reports")
     return user.roles.some((role) =>
       ["super_admin", "owner", "dealer_admin", "dealer_manager", "branch_manager"].includes(role),
@@ -383,6 +400,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
       "dealer-view",
       "vat-mushak",
       "whatsapp",
+      "stock-extras",
     ] as const
   ).find((key) => path === `/${key}` || path.startsWith(`/${key}/`));
   if (adminRoute) return adminRoute;

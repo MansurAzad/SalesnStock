@@ -60,6 +60,7 @@ import mig118Raw from "../../drizzle/migrations/0118_sr_field_360.sql?raw";
 import mig119Raw from "../../drizzle/migrations/0119_bank_recon_360.sql?raw";
 import mig121Raw from "../../drizzle/migrations/0121_vat_mushak_360.sql?raw";
 import mig122Raw from "../../drizzle/migrations/0122_whatsapp_queue_360.sql?raw";
+import mig123Raw from "../../drizzle/migrations/0123_sim_spare_bin_import_360.sql?raw";
 import journalRaw from "../../drizzle/migrations/meta/_journal.json?raw";
 import settingsRaw from "../routes/_authenticated/settings.tsx?raw";
 import cardRaw from "../components/AdminBackupCard.tsx?raw";
@@ -86,7 +87,7 @@ describe("0089 journal + completeness", () => {
     const at = journal.entries.findIndex((e) => e.idx === 89);
     expect(journal.entries[at]).toMatchObject({ idx: 89, tag: "0089_admin_backup_v2" });
     expect(journal.entries[at - 1]).toMatchObject({ idx: 88, tag: "0088_nightly_delivery_log" });
-    expect(BACKUP_SCHEMA_VERSION).toBe(122);
+    expect(BACKUP_SCHEMA_VERSION).toBe(123);
   });
 
   it("every public table in every migration is classified", () => {
@@ -95,9 +96,9 @@ describe("0089 journal + completeness", () => {
     for (const table of all) {
       expect(classified.has(table), `table ${table} is not classified for backup`).toBe(true);
     }
-    // 124 backed up (0122 adds WhatsApp centre) + admin_backups + 3 staging.
-    expect(BACKUP_TABLES).toHaveLength(124);
-    expect(new Set(BACKUP_TABLES).size).toBe(124);
+    // 132 backed up (0123 adds SIM/spare/bin/import) + admin_backups + 3 staging.
+    expect(BACKUP_TABLES).toHaveLength(132);
+    expect(new Set(BACKUP_TABLES).size).toBe(132);
     for (const table of BACKUP_TABLES) {
       // Legacy live-only tables exist on production but are created
       // by no migration (0097 guard, 2026-12-15); every other backed
@@ -199,7 +200,8 @@ describe("0089 journal + completeness", () => {
       mig118Raw.toLowerCase() +
       mig119Raw.toLowerCase() +
       mig121Raw.toLowerCase() +
-      mig122Raw.toLowerCase();
+      mig122Raw.toLowerCase() +
+      mig123Raw.toLowerCase();
     for (const table of BACKUP_TABLES) expect(migAll).toContain(`'${table}'`);
     expect(mig97Raw.toLowerCase()).toContain("backup allowlist is not 82 tables");
     expect(mig97Raw.toLowerCase()).toContain("legacy live-only tables are not classified");
@@ -297,7 +299,7 @@ describe("reset scopes are explicit", () => {
     expect(factory).not.toContain("profiles");
     expect(factory).not.toContain("user_roles");
     expect(factory).not.toContain("app_settings");
-    expect(factory).toHaveLength(121);
+    expect(factory).toHaveLength(129);
     expect(mig).toContain("delete from public.admin_backups");
     expect(mig).toContain("auto_backup_telegram_enabled = false");
     expect(mig).toContain("where user_id <> _actor");
@@ -349,13 +351,13 @@ describe("manifest validation", () => {
   it("accepts a pre-fix backup that does not list the legacy tables", () => {
     const m = validManifest();
     m.tables = m.tables.filter((t) => !(t.name in LEGACY_LIVE_ONLY_TABLES));
-    expect(m.tables).toHaveLength(118);
+    expect(m.tables).toHaveLength(126);
     expect(validateManifest(m).problems).toEqual([]);
   });
 
   it("refuses newer schema and unsafe storage paths", () => {
     const m = validManifest();
-    m.schemaVersion = 123;
+    m.schemaVersion = 124;
     expect(validateManifest(m).problems.join(" ")).toContain("newer");
     const m2 = validManifest();
     m2.storage = [
@@ -684,7 +686,7 @@ describe("stub export -> validate round-trip", () => {
       label: "stub",
       backupDate: null,
     });
-    expect(manifest.tables).toHaveLength(124);
+    expect(manifest.tables).toHaveLength(132);
     expect(manifest.totalRows).toBe(5);
     expect(manifest.totalStorageObjects).toBe(3);
     expect(manifest.buckets.map((b) => b.bucket)).toEqual([...BACKUP_BUCKETS]);
@@ -836,6 +838,6 @@ describe("auto-backup store parts (2026-12-20 size failure)", () => {
     expect(mig100).toContain("1073741824");
     expect(mig100).toContain("on conflict (id) do update");
     // No schema change: backup format version stays 98.
-    expect(BACKUP_SCHEMA_VERSION).toBe(122);
+    expect(BACKUP_SCHEMA_VERSION).toBe(123);
   });
 });

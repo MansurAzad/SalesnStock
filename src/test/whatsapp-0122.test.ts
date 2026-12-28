@@ -302,8 +302,8 @@ describe("0122 migration wiring", () => {
   });
 
   it("backup grows to 124 tables, schema 122, reset scopes wired", () => {
-    expect(BACKUP_SCHEMA_VERSION).toBe(122);
-    expect(BACKUP_TABLES).toHaveLength(124);
+    expect(BACKUP_SCHEMA_VERSION).toBe(123);
+    expect(BACKUP_TABLES).toHaveLength(132);
     for (const t of ["whatsapp_templates", "whatsapp_opt_outs", "whatsapp_queue"]) {
       expect(BACKUP_TABLES).toContain(t);
       expect(BACKUP_TABLE_SINCE[t]).toBe(122);

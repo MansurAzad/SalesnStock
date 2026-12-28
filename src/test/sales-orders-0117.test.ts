@@ -249,8 +249,8 @@ describe("migration 0117 contract", () => {
     expect(mig).toContain("acct_subledger_totals_0117_inner");
     expect(mig).toContain("sales_order_open_count");
     expect(mig).toContain("backup tables % <> 108");
-    expect(BACKUP_SCHEMA_VERSION).toBe(122);
-    expect(BACKUP_TABLES).toHaveLength(124);
+    expect(BACKUP_SCHEMA_VERSION).toBe(123);
+    expect(BACKUP_TABLES).toHaveLength(132);
     for (const t of [
       "sales_orders",
       "sales_order_lines",

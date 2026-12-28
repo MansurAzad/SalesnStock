@@ -154,6 +154,10 @@ export type SubledgerTotals = {
   policy_income_recognized?: number;
   accessory_revenue?: number;
   accessory_cogs?: number;
+  sim_spare_revenue?: number;
+  sim_spare_cogs?: number;
+  sim_spare_inventory_cost?: number;
+  sim_spare_units?: number;
   partner_receivable: number;
   retailer_receivable: number;
   supplier_payable: number;
@@ -462,6 +466,8 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
     data.allTime.sales_revenue +
     (data.allTime.accessory_revenue ?? 0) -
     (data.allTime.accessory_cogs ?? 0) +
+    (data.allTime.sim_spare_revenue ?? 0) -
+    (data.allTime.sim_spare_cogs ?? 0) +
     data.allTime.other_income -
     data.allTime.cogs -
     data.allTime.expenses_total -
@@ -475,7 +481,7 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
   add("1010", data.allTime.bank_net + bankOpening);
   add("1020", data.allTime.mfs_net + data.allTime.other_method_net);
   add("1100", data.allTime.inventory_cost);
-  add("1110", data.allTime.accessory_cost);
+  add("1110", data.allTime.accessory_cost + (data.allTime.sim_spare_inventory_cost ?? 0));
   add("1200", data.allTime.customer_receivable);
   add("1210", data.allTime.partner_receivable);
   add("1220", Math.max(0, data.allTime.retailer_receivable));
@@ -571,8 +577,15 @@ export function buildReports(data: AccountingData, filters: ReportFilters): Acco
   }));
   const accessoryRevenue = round2(data.period.accessory_revenue ?? 0);
   const accessoryCogs = round2(data.period.accessory_cogs ?? 0);
+  const simSpareRevenue = round2(data.period.sim_spare_revenue ?? 0);
+  const simSpareCogs = round2(data.period.sim_spare_cogs ?? 0);
   const grossProfit = round2(
-    data.period.sales_revenue + accessoryRevenue - data.period.cogs - accessoryCogs,
+    data.period.sales_revenue +
+      accessoryRevenue +
+      simSpareRevenue -
+      data.period.cogs -
+      accessoryCogs -
+      simSpareCogs,
   );
   const totalExpenses = round2(
     data.period.expenses_total + depreciationPeriod + interestPeriod + journalExpensePeriod,
