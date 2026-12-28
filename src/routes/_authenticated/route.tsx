@@ -20,6 +20,7 @@ import {
 } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import {
+  MENU_LONG_PRESS_MS,
   filterEssentialNav,
   isManagerMenuSimplified,
   useManagerMenuToggle,
@@ -74,7 +75,7 @@ import { openMessenger } from "@/lib/messenger";
 import { cleanupPushOnSignOut } from "@/lib/push";
 import { clearChatSignedUrlCache } from "@/lib/chat";
 import { clearAvatarSignedUrlCache } from "@/lib/avatar";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { logoSrc } from "@/lib/brand";
 import { syncNow, useOnline, useOutbox } from "@/lib/offline";
 import { toast } from "sonner";
@@ -213,11 +214,28 @@ function Layout() {
   // filter only — canAccessMenu/RBAC above decides permission.
   const [open, setOpen] = useState(false);
   const managerSimplified = !!me && isManagerMenuSimplified(me.roles);
-  const showAllMenus = useManagerMenuToggle(managerSimplified, (shown) => {
+  const {
+    showAll: showAllMenus,
+    tapCount: menuTapCount,
+    toggleMenus: toggleAllMenus,
+  } = useManagerMenuToggle(managerSimplified, (shown) => {
     // On mobile the sidebar is a drawer: open it so the revealed
     // menus are actually seen. Hiding keeps the drawer as it is.
     if (shown) setOpen(true);
   });
+  // Backup for simplified managers (2026-12-28): long-press the
+  // bottom Menu button (~0.8s) toggles all menus, for anyone who
+  // finds the two-finger triple tap hard. A normal tap still just
+  // opens/closes the drawer; the click after a long-press is
+  // swallowed so the drawer does not toggle straight back.
+  const menuPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const menuPressStart = useRef<{ x: number; y: number } | null>(null);
+  const menuLongPressed = useRef(false);
+  const cancelMenuPress = () => {
+    if (menuPressTimer.current) clearTimeout(menuPressTimer.current);
+    menuPressTimer.current = null;
+    menuPressStart.current = null;
+  };
   const visibleNav =
     managerSimplified && !showAllMenus ? filterEssentialNav(permittedNav) : permittedNav;
   useEffect(() => {
@@ -427,6 +445,28 @@ function Layout() {
           <Outlet />
         )}
       </main>
+      {managerSimplified && menuTapCount > 0 && (
+        <div
+          aria-live="polite"
+          className="print:hidden pointer-events-none fixed inset-x-0 bottom-20 z-50 flex justify-center md:bottom-6"
+        >
+          <div className="flex items-center gap-2 rounded-full bg-foreground/85 px-4 py-2 text-xs font-semibold text-background shadow-lg">
+            <span aria-hidden="true" className="flex gap-1">
+              {[1, 2, 3].map((n) => (
+                <span
+                  key={n}
+                  className={`h-2 w-2 rounded-full ${n <= menuTapCount ? "bg-background" : "bg-background/35"}`}
+                />
+              ))}
+            </span>
+            {t(
+              menuTapCount === 1
+                ? "Tap with two fingers 2 more times"
+                : "Tap with two fingers 1 more time",
+            )}
+          </div>
+        </div>
+      )}
       <nav className="print:hidden fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t bg-card pb-[env(safe-area-inset-bottom)] md:hidden">
         {bottom.map((n) => {
           const active = activePath.startsWith(n.to);
@@ -441,9 +481,36 @@ function Layout() {
           );
         })}
         <button
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => {
+            if (menuLongPressed.current) {
+              menuLongPressed.current = false;
+              return;
+            }
+            setOpen((o) => !o);
+          }}
+          onPointerDown={(e) => {
+            if (!managerSimplified) return;
+            menuLongPressed.current = false;
+            menuPressStart.current = { x: e.clientX, y: e.clientY };
+            menuPressTimer.current = setTimeout(() => {
+              menuLongPressed.current = true;
+              toggleAllMenus();
+            }, MENU_LONG_PRESS_MS);
+          }}
+          onPointerMove={(e) => {
+            const start = menuPressStart.current;
+            if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 12) {
+              cancelMenuPress();
+            }
+          }}
+          onPointerUp={cancelMenuPress}
+          onPointerLeave={cancelMenuPress}
+          onPointerCancel={cancelMenuPress}
+          onContextMenu={(e) => {
+            if (managerSimplified) e.preventDefault();
+          }}
           aria-label="Menu"
-          className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${open ? "font-semibold text-primary" : "text-muted-foreground"}`}
+          className={`flex select-none flex-col items-center gap-0.5 py-2 text-[11px] [-webkit-touch-callout:none] ${open ? "font-semibold text-primary" : "text-muted-foreground"}`}
         >
           {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />} {t("Menu")}
         </button>
