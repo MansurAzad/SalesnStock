@@ -6,7 +6,7 @@
  * and the auto-backup schedule live here so the Settings UI, the
  * server routes and the tests all share ONE definition. The server
  * half (zip, snapshot RPC, storage transfer) is admin-backup.server.ts;
- * the database half is migration 0089 (extended by 0092-0118), whose allowlist must match
+ * the database half is migration 0089 (extended by 0092-0119), whose allowlist must match
  * BACKUP_TABLES below (a completeness test parses every migration's
  * CREATE TABLE and fails if a public table is unclassified).
  *
@@ -24,13 +24,13 @@
 
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
-/** Highest migration the backup format understands (0118). */
-export const BACKUP_SCHEMA_VERSION = 118;
+/** Highest migration the backup format understands (0119). */
+export const BACKUP_SCHEMA_VERSION = 119;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
 /**
- * All 108 application tables in FK-safe INSERT order (parents first).
+ * All 118 application tables in FK-safe INSERT order (parents first).
  * brand_bank_accounts precedes policy_claims (claim bank_account_id FK).
  * sr_commission_payouts precedes sr_commission_accruals (payout_id FK).
  * Restore inserts in this order; reset deletes in reverse order.
@@ -160,6 +160,13 @@ export const BACKUP_TABLES = [
   "sr_visits",
   "sr_location_points",
   "sr_field_targets",
+  // 0119 bank/MFS reconciliation (accounts after branches/
+  // bank_accounts/brand_bank_accounts; imports/lines after
+  // accounts; matches after lines/journal_entries).
+  "bank_statement_accounts",
+  "bank_statement_imports",
+  "bank_statement_lines",
+  "bank_recon_matches",
   // Legacy live-only tables (see LEGACY_LIVE_ONLY_TABLES below).
   "transfers",
   "employee_attendance",
@@ -232,6 +239,10 @@ export const BACKUP_TABLE_SINCE: Record<string, number> = {
   sr_visits: 118,
   sr_location_points: 118,
   sr_field_targets: 118,
+  bank_statement_accounts: 119,
+  bank_statement_imports: 119,
+  bank_statement_lines: 119,
+  bank_recon_matches: 119,
 };
 
 /** Tables a backup of this schemaVersion must list. */

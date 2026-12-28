@@ -15,6 +15,7 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedAccountingRouteImport } from './routes/_authenticated/accounting'
 import { Route as AuthenticatedAccountsRouteImport } from './routes/_authenticated/accounts'
 import { Route as AuthenticatedAuditRouteImport } from './routes/_authenticated/audit'
+import { Route as AuthenticatedBankReconRouteImport } from './routes/_authenticated/bank-recon'
 import { Route as AuthenticatedBossRouteImport } from './routes/_authenticated/boss'
 import { Route as AuthenticatedBranchesRouteImport } from './routes/_authenticated/branches'
 import { Route as AuthenticatedCallRecordingsRouteImport } from './routes/_authenticated/call-recordings'
@@ -96,6 +97,11 @@ const AuthenticatedAccountsRoute = AuthenticatedAccountsRouteImport.update({
 const AuthenticatedAuditRoute = AuthenticatedAuditRouteImport.update({
   id: '/audit',
   path: '/audit',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedBankReconRoute = AuthenticatedBankReconRouteImport.update({
+  id: '/bank-recon',
+  path: '/bank-recon',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedBossRoute = AuthenticatedBossRouteImport.update({
@@ -385,6 +391,7 @@ export interface FileRoutesByFullPath {
   '/accounting': typeof AuthenticatedAccountingRoute
   '/accounts': typeof AuthenticatedAccountsRoute
   '/audit': typeof AuthenticatedAuditRoute
+  '/bank-recon': typeof AuthenticatedBankReconRoute
   '/boss': typeof AuthenticatedBossRoute
   '/branches': typeof AuthenticatedBranchesRoute
   '/call-recordings': typeof AuthenticatedCallRecordingsRoute
@@ -445,6 +452,7 @@ export interface FileRoutesByTo {
   '/accounting': typeof AuthenticatedAccountingRoute
   '/accounts': typeof AuthenticatedAccountsRoute
   '/audit': typeof AuthenticatedAuditRoute
+  '/bank-recon': typeof AuthenticatedBankReconRoute
   '/boss': typeof AuthenticatedBossRoute
   '/branches': typeof AuthenticatedBranchesRoute
   '/call-recordings': typeof AuthenticatedCallRecordingsRoute
@@ -507,6 +515,7 @@ export interface FileRoutesById {
   '/_authenticated/accounting': typeof AuthenticatedAccountingRoute
   '/_authenticated/accounts': typeof AuthenticatedAccountsRoute
   '/_authenticated/audit': typeof AuthenticatedAuditRoute
+  '/_authenticated/bank-recon': typeof AuthenticatedBankReconRoute
   '/_authenticated/boss': typeof AuthenticatedBossRoute
   '/_authenticated/branches': typeof AuthenticatedBranchesRoute
   '/_authenticated/call-recordings': typeof AuthenticatedCallRecordingsRoute
@@ -569,6 +578,7 @@ export interface FileRouteTypes {
     | '/accounting'
     | '/accounts'
     | '/audit'
+    | '/bank-recon'
     | '/boss'
     | '/branches'
     | '/call-recordings'
@@ -629,6 +639,7 @@ export interface FileRouteTypes {
     | '/accounting'
     | '/accounts'
     | '/audit'
+    | '/bank-recon'
     | '/boss'
     | '/branches'
     | '/call-recordings'
@@ -690,6 +701,7 @@ export interface FileRouteTypes {
     | '/_authenticated/accounting'
     | '/_authenticated/accounts'
     | '/_authenticated/audit'
+    | '/_authenticated/bank-recon'
     | '/_authenticated/boss'
     | '/_authenticated/branches'
     | '/_authenticated/call-recordings'
@@ -811,6 +823,13 @@ declare module '@tanstack/react-router' {
       path: '/audit'
       fullPath: '/audit'
       preLoaderRoute: typeof AuthenticatedAuditRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/bank-recon': {
+      id: '/_authenticated/bank-recon'
+      path: '/bank-recon'
+      fullPath: '/bank-recon'
+      preLoaderRoute: typeof AuthenticatedBankReconRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/boss': {
@@ -1191,6 +1210,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAccountingRoute: typeof AuthenticatedAccountingRoute
   AuthenticatedAccountsRoute: typeof AuthenticatedAccountsRoute
   AuthenticatedAuditRoute: typeof AuthenticatedAuditRoute
+  AuthenticatedBankReconRoute: typeof AuthenticatedBankReconRoute
   AuthenticatedBossRoute: typeof AuthenticatedBossRoute
   AuthenticatedBranchesRoute: typeof AuthenticatedBranchesRoute
   AuthenticatedCallRecordingsRoute: typeof AuthenticatedCallRecordingsRoute
@@ -1232,6 +1252,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAccountingRoute: AuthenticatedAccountingRoute,
   AuthenticatedAccountsRoute: AuthenticatedAccountsRoute,
   AuthenticatedAuditRoute: AuthenticatedAuditRoute,
+  AuthenticatedBankReconRoute: AuthenticatedBankReconRoute,
   AuthenticatedBossRoute: AuthenticatedBossRoute,
   AuthenticatedBranchesRoute: AuthenticatedBranchesRoute,
   AuthenticatedCallRecordingsRoute: AuthenticatedCallRecordingsRoute,

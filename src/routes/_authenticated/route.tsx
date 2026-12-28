@@ -52,6 +52,7 @@ import {
   ShieldAlert,
   ClipboardList,
   MapPin,
+  Scale,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -117,6 +118,10 @@ const nav = [
   // SR field (0118): routes/visits/daily activity; dealer
   // approvers view all, SR own only, branch manager nothing.
   { key: "sr-field", to: "/sr-field", label: "SR field", icon: MapPin },
+  // Bank/MFS reconciliation (0119): admins/accountant manage,
+  // dealer manager/auditor/owner view, branch manager own
+  // branch read-only; SR/sales nothing (canAccessMenu + RPCs).
+  { key: "bank-recon", to: "/bank-recon", label: "Bank reconciliation", icon: Scale },
   { key: "installments", to: "/installments", label: "Installments", icon: CalendarClock },
   { key: "accounts", to: "/accounts", label: "Accounts", icon: Wallet },
   { key: "expenses", to: "/expenses", label: "Expenses", icon: ReceiptText },

@@ -3,6 +3,21 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 type Lang = "en" | "bn";
 
 const dict: Record<string, string> = {
+  // 0119 bank/MFS reconciliation package.
+  "Bank reconciliation": "ব্যাংক মিলকরণ",
+  "Bank & MFS reconciliation": "ব্যাংক ও MFS মিলকরণ",
+  "Import statement": "স্টেটমেন্ট আমদানি",
+  "Auto-match now": "এখনই অটো-ম্যাচ করুন",
+  Matched: "মিলেছে",
+  Unmatched: "মিলেনি",
+  "Statement lines": "স্টেটমেন্ট লাইন",
+  "Outstanding book items": "খাতায় বাকি এন্ট্রি",
+  "Unmatched queue ageing": "না-মেলা লাইনের বয়স",
+  Suggestions: "সম্ভাব্য মিল",
+  Match: "মিলান",
+  "Create charge/interest entry": "চার্জ/সুদের এন্ট্রি তৈরি করুন",
+  "Bank charge": "ব্যাংক চার্জ",
+  "Interest received": "প্রাপ্ত সুদ",
   // 0118 SR field package.
   "SR field": "SR ফিল্ড",
   "Route plan, shop visits, daily activity and target. GPS only during work, only with your consent — never tracked all the time.":
