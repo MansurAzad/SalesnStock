@@ -39,3 +39,10 @@ package-lock.json
 *.sln
 *.sw?
 .env*
+!.env.example
+
+# Keys and certificates must never be committed
+*.pem
+*.key
+*.p12
+*.pfx

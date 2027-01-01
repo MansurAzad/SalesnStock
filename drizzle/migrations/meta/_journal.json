@@ -876,6 +876,13 @@
       "when": 1768600000000,
       "tag": "0124_payroll_retailer_portal_360",
       "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1768700000000,
+      "tag": "0125_security_bucket_hardening",
+      "breakpoints": true
     }
   ]
 }
