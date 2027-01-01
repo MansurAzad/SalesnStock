@@ -631,6 +631,7 @@ export type Product = {
   model: string;
   variant: string | null;
   kind: string;
+  tracking_mode?: string;
   branch_id: string | null;
   sale_price: number;
   min_stock: number;
@@ -647,7 +648,7 @@ export function useProducts() {
         supabase
           .from("products")
           .select(
-            "id,brand,model,variant,kind,branch_id,sale_price,min_stock,warranty_months,created_at",
+            "id,brand,model,variant,kind,tracking_mode,branch_id,sale_price,min_stock,warranty_months,created_at",
           )
           .order("brand")
           .order("model"),

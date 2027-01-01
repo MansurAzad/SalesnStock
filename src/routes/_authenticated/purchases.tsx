@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, Download, Filter, RefreshCw, X } from "lucid
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
+import { ButtonPhonePurchaseCard } from "@/components/ButtonPhoneSaleCards";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { PurchaseOrders } from "@/components/PurchaseOrders";
 import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
@@ -166,6 +167,7 @@ function Purchases() {
         <TabsList>
           <TabsTrigger value="orders">{t("Purchase orders")}</TabsTrigger>
           {me?.canWriteHq && <TabsTrigger value="receive">{t("Direct goods receive")}</TabsTrigger>}
+          <TabsTrigger value="button-phone">{t("Button phone (IMEI ছাড়া)")}</TabsTrigger>
           <TabsTrigger value="history">History & dues</TabsTrigger>
           <TabsTrigger value="suppliers">Suppliers</TabsTrigger>
         </TabsList>
@@ -174,6 +176,9 @@ function Purchases() {
         </TabsContent>
         <TabsContent value="receive">
           <Receive branch={branch} />
+        </TabsContent>
+        <TabsContent value="button-phone">
+          <ButtonPhonePurchaseCard />
         </TabsContent>
         <TabsContent value="history">
           <History branch={branch} />

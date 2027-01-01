@@ -35,6 +35,7 @@ import {
   type SrUser,
 } from "@/lib/retailers";
 import { RetailerCreditSection } from "@/components/RetailerCreditSection";
+import { ButtonPhoneRetailerSaleCard } from "@/components/ButtonPhoneSaleCards";
 import { SrWorklistSection } from "@/components/SrWorklistSection";
 import { SrIncomeStatementSection } from "@/components/SrIncomeStatementSection";
 import { Badge } from "@/components/ui/badge";
@@ -599,6 +600,16 @@ function RetailersPage() {
           approver={approver}
           reader={reader}
         />
+      )}
+
+      {(reader || isSrOnly) && (
+        <div className="mt-4">
+          <ButtonPhoneRetailerSaleCard
+            assignments={assignments}
+            retailers={retailers}
+            srName={srName}
+          />
+        </div>
       )}
 
       {(reader || isSrOnly) && (

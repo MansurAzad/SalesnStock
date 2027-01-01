@@ -67,6 +67,7 @@ import { Highlight } from "@/components/Highlight";
 import { useSearchShortcuts } from "@/lib/search-shortcuts";
 import { downloadCsv } from "@/lib/csv";
 import { Stock360Section } from "@/components/Stock360Section";
+import { ButtonPhoneSection } from "@/components/ButtonPhoneSection";
 import {
   MONEY_CACHE_TTL_MS,
   invalidateMoneyQueries,
@@ -628,6 +629,7 @@ function Inventory() {
           <TabsTrigger value="items">IMEI</TabsTrigger>
           <TabsTrigger value="products">{t("Products")}</TabsTrigger>
           <TabsTrigger value="stock360">{t("Stock 360")}</TabsTrigger>
+          <TabsTrigger value="button-phone">{t("Button phone (IMEI ছাড়া)")}</TabsTrigger>
         </TabsList>
         <TabsContent value="items">
           <div className="mb-3 flex flex-wrap gap-2">
@@ -847,6 +849,9 @@ function Inventory() {
             branches={branches}
             me={me ? { id: me.id, roles: me.roles, branch_id: me.branch_id } : null}
           />
+        </TabsContent>
+        <TabsContent value="button-phone">
+          <ButtonPhoneSection />
         </TabsContent>
         <TabsContent value="products">
           <ProductsTab
