@@ -256,6 +256,39 @@ export type DealerRaw = {
    *  Counts only — no recipient/message content, safe for
    *  both variants (dealer_manager manages the queue). */
   whatsappQueue?: readonly { status: string; created_at: string }[];
+  /** 0127 SR consignment (optional for older fixtures). Quantity
+   *  AND taka for every category; no cost, safe for both
+   *  variants (dealer_manager manages consignment). Brand-shop
+   *  files carry no dealer section at all. */
+  consignmentLines?: readonly {
+    sr_user_id: string;
+    qty_issued: number | string;
+    qty_sold: number | string;
+    qty_returned: number | string;
+    qty_shortage: number | string;
+    qty_damaged: number | string;
+    unit_price: number | string;
+    sold_value: number | string;
+    status: string;
+    issued_on: string;
+  }[];
+  consignmentSales?: readonly {
+    total: number | string;
+    discount: number | string;
+    received_now: number | string;
+    status: string;
+  }[];
+  consignmentDeposits?: readonly {
+    amount: number | string;
+    method: string;
+    status: string;
+    deposited_on: string;
+  }[];
+  srLiabilities?: readonly {
+    qty: number | string;
+    amount: number | string;
+    status: string;
+  }[];
   /** SR user id → display name. */
   srName: (userId: string) => string;
 };
@@ -346,6 +379,31 @@ export type DealerNightlySection = {
     manualSentToday: number;
     apiSentToday: number;
     failed: number;
+  };
+  /** 0127: SR consignment complete account (both variants). */
+  consignment: {
+    issuedQty: number;
+    issuedValue: number;
+    soldQty: number;
+    soldValue: number;
+    discount: number;
+    receivedFromRetailer: number;
+    returnedQty: number;
+    returnedValue: number;
+    depositedTotal: number;
+    depositedByMethod: Record<string, number>;
+    retailerDueRemaining: number;
+    cashWithSr: number;
+    inHandQty: number;
+    inHandValue: number;
+    shortageQty: number;
+    shortageValue: number;
+    damagedQty: number;
+    damagedValue: number;
+    liabilityOpenQty: number;
+    liabilityOpenAmount: number;
+    ageing8PlusQty: number;
+    ageing8PlusValue: number;
   };
   price: {
     changesToday: number;
@@ -799,6 +857,56 @@ export function shapeDealerNightlySection(raw: DealerRaw): DealerNightlySection 
         failed: all.filter((q) => q.status === "failed").length,
       };
     })(),
+    consignment: (() => {
+      const lines = (raw.consignmentLines ?? []).filter((l) => l.status !== "cancelled");
+      const sales = (raw.consignmentSales ?? []).filter((x) => x.status === "active");
+      const deposits = (raw.consignmentDeposits ?? []).filter((x) => x.status === "active");
+      const inHand = (l: (typeof lines)[number]) =>
+        num(l.qty_issued) -
+        num(l.qty_sold) -
+        num(l.qty_returned) -
+        num(l.qty_shortage) -
+        num(l.qty_damaged);
+      const sum = (f: (l: (typeof lines)[number]) => number) => lines.reduce((a, l) => a + f(l), 0);
+      const depositedByMethod: Record<string, number> = {};
+      for (const d of deposits) {
+        depositedByMethod[d.method] = round2((depositedByMethod[d.method] ?? 0) + num(d.amount));
+      }
+      const soldValue = round2(sales.reduce((a, x) => a + num(x.total), 0));
+      const depositedTotal = round2(deposits.reduce((a, x) => a + num(x.amount), 0));
+      const received = round2(sales.reduce((a, x) => a + num(x.received_now), 0));
+      const old = lines.filter((l) => inHand(l) > 0 && dealerDaysBetween(l.issued_on, date) > 7);
+      return {
+        issuedQty: sum((l) => num(l.qty_issued)),
+        issuedValue: round2(sum((l) => num(l.qty_issued) * num(l.unit_price))),
+        soldQty: sum((l) => num(l.qty_sold)),
+        soldValue,
+        discount: round2(sales.reduce((a, x) => a + num(x.discount), 0)),
+        receivedFromRetailer: received,
+        returnedQty: sum((l) => num(l.qty_returned)),
+        returnedValue: round2(sum((l) => num(l.qty_returned) * num(l.unit_price))),
+        depositedTotal,
+        depositedByMethod,
+        retailerDueRemaining: round2(Math.max(soldValue - depositedTotal, 0)),
+        cashWithSr: round2(Math.max(received - depositedTotal, 0)),
+        inHandQty: sum(inHand),
+        inHandValue: round2(sum((l) => inHand(l) * num(l.unit_price))),
+        shortageQty: sum((l) => num(l.qty_shortage)),
+        shortageValue: round2(sum((l) => num(l.qty_shortage) * num(l.unit_price))),
+        damagedQty: sum((l) => num(l.qty_damaged)),
+        damagedValue: round2(sum((l) => num(l.qty_damaged) * num(l.unit_price))),
+        liabilityOpenQty: (raw.srLiabilities ?? [])
+          .filter((l) => l.status === "open" || l.status === "accepted")
+          .reduce((a, l) => a + num(l.qty), 0),
+        liabilityOpenAmount: round2(
+          (raw.srLiabilities ?? [])
+            .filter((l) => l.status === "open" || l.status === "accepted")
+            .reduce((a, l) => a + num(l.amount), 0),
+        ),
+        ageing8PlusQty: old.reduce((a, l) => a + inHand(l), 0),
+        ageing8PlusValue: round2(old.reduce((a, l) => a + inHand(l) * num(l.unit_price), 0)),
+      };
+    })(),
     price: {
       changesToday: (raw.priceChanges ?? []).filter((p) => day(p.effective_from) === date).length,
       protectionPending: (raw.protectionClaims ?? []).filter((c) => c.status === "draft").length,
@@ -850,7 +958,10 @@ export function isDealerSectionEmpty(section: DealerNightlySection): boolean {
     section.claims.receivedToday === 0 &&
     section.whatsapp.queued === 0 &&
     section.whatsapp.approved === 0 &&
-    section.whatsapp.failed === 0
+    section.whatsapp.failed === 0 &&
+    section.consignment.issuedQty === 0 &&
+    section.consignment.inHandQty === 0 &&
+    section.consignment.depositedTotal === 0
   );
 }
 
@@ -932,6 +1043,28 @@ export function dealerSummaryLines(
         (wa.failed > 0 ? ` · ব্যর্থ ${wa.failed}টি` : ""),
       highlight: wa.failed > 0,
     });
+  }
+  const cn = section.consignment;
+  if (cn.issuedQty > 0 || cn.depositedTotal > 0) {
+    lines.push(
+      {
+        label: "SR-কে দেওয়া মাল",
+        value: `${cn.issuedQty}টি · ${formatDealerTaka(cn.issuedValue)}`,
+      },
+      {
+        label: "SR বিক্রি / ফেরত",
+        value: `বিক্রি ${cn.soldQty}টি ${formatDealerTaka(cn.soldValue)} · ফেরত ${cn.returnedQty}টি ${formatDealerTaka(cn.returnedValue)}`,
+      },
+      {
+        label: "SR জমা / রিটেইলার বাকি",
+        value: `জমা ${formatDealerTaka(cn.depositedTotal)} · বাকি ${formatDealerTaka(cn.retailerDueRemaining)}`,
+      },
+      {
+        label: "SR-এর হাতে মাল / ঘাটতি",
+        value: `হাতে ${cn.inHandQty}টি ${formatDealerTaka(cn.inHandValue)} · ঘাটতি ${cn.shortageQty}টি ${formatDealerTaka(cn.shortageValue)}`,
+        highlight: cn.shortageQty > 0 || cn.ageing8PlusQty > 0,
+      },
+    );
   }
   if (variant === "full" && section.policy) {
     const p = section.policy;

@@ -54,6 +54,10 @@ export async function fetchDealerNightlySection(
     protectionClaims,
     deviceClaims,
     whatsappQueue,
+    consignmentLinesRaw,
+    consignmentSales,
+    consignmentDeposits,
+    srLiabilities,
     profiles,
   ] = await Promise.all([
     page<DealerRaw["retailers"][number]>(
@@ -199,6 +203,32 @@ export async function fetchDealerNightlySection(
     page<NonNullable<DealerRaw["whatsappQueue"]>[number]>(
       admin.from("whatsapp_queue").select("status,created_at").order("created_at"),
     ).catch(() => []),
+    // 0127 SR consignment complete account; failure-isolated,
+    // empty before migration 0127. Brand-shop files never get
+    // the dealer section, so this never reaches them.
+    page<Record<string, unknown>>(
+      admin
+        .from("sr_consignment_lines")
+        .select(
+          "sr_user_id,qty_issued,qty_sold,qty_returned,qty_shortage,qty_damaged,unit_price,sold_value,status,created_at",
+        )
+        .order("created_at"),
+    ).catch(() => []),
+    page<NonNullable<DealerRaw["consignmentSales"]>[number]>(
+      admin
+        .from("sr_consignment_sales")
+        .select("total,discount,received_now,status")
+        .order("created_at"),
+    ).catch(() => []),
+    page<NonNullable<DealerRaw["consignmentDeposits"]>[number]>(
+      admin
+        .from("sr_consignment_deposits")
+        .select("amount,method,status,deposited_on")
+        .order("created_at"),
+    ).catch(() => []),
+    page<NonNullable<DealerRaw["srLiabilities"]>[number]>(
+      admin.from("sr_liabilities").select("qty,amount,status").order("created_at"),
+    ).catch(() => []),
     page<{ id: string; full_name: string | null }>(
       admin.from("profiles").select("id,full_name").order("full_name"),
     ),
@@ -230,6 +260,13 @@ export async function fetchDealerNightlySection(
     protectionClaims,
     deviceClaims,
     whatsappQueue,
+    consignmentLines: consignmentLinesRaw.map((l) => ({
+      ...l,
+      issued_on: String(l["created_at"] ?? "").slice(0, 10),
+    })) as unknown as NonNullable<DealerRaw["consignmentLines"]>,
+    consignmentSales,
+    consignmentDeposits,
+    srLiabilities,
     srName: (id) => names.get(id) ?? "SR",
   });
 }

@@ -44,6 +44,7 @@ import { Route as AuthenticatedSalesRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedSalesOrdersRouteImport } from './routes/_authenticated/sales-orders'
 import { Route as AuthenticatedServiceRouteImport } from './routes/_authenticated/service'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
+import { Route as AuthenticatedSrConsignmentRouteImport } from './routes/_authenticated/sr-consignment'
 import { Route as AuthenticatedSrFieldRouteImport } from './routes/_authenticated/sr-field'
 import { Route as AuthenticatedStockExtrasRouteImport } from './routes/_authenticated/stock-extras'
 import { Route as AuthenticatedSyncRouteImport } from './routes/_authenticated/sync'
@@ -258,6 +259,12 @@ const AuthenticatedSettingsRoute = AuthenticatedSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedSrConsignmentRoute =
+  AuthenticatedSrConsignmentRouteImport.update({
+    id: '/sr-consignment',
+    path: '/sr-consignment',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSrFieldRoute = AuthenticatedSrFieldRouteImport.update({
   id: '/sr-field',
   path: '/sr-field',
@@ -463,6 +470,7 @@ export interface FileRoutesByFullPath {
   '/sales-orders': typeof AuthenticatedSalesOrdersRoute
   '/service': typeof AuthenticatedServiceRoute
   '/settings': typeof AuthenticatedSettingsRoute
+  '/sr-consignment': typeof AuthenticatedSrConsignmentRoute
   '/sr-field': typeof AuthenticatedSrFieldRoute
   '/stock-extras': typeof AuthenticatedStockExtrasRoute
   '/sync': typeof AuthenticatedSyncRoute
@@ -531,6 +539,7 @@ export interface FileRoutesByTo {
   '/sales-orders': typeof AuthenticatedSalesOrdersRoute
   '/service': typeof AuthenticatedServiceRoute
   '/settings': typeof AuthenticatedSettingsRoute
+  '/sr-consignment': typeof AuthenticatedSrConsignmentRoute
   '/sr-field': typeof AuthenticatedSrFieldRoute
   '/stock-extras': typeof AuthenticatedStockExtrasRoute
   '/sync': typeof AuthenticatedSyncRoute
@@ -601,6 +610,7 @@ export interface FileRoutesById {
   '/_authenticated/sales-orders': typeof AuthenticatedSalesOrdersRoute
   '/_authenticated/service': typeof AuthenticatedServiceRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
+  '/_authenticated/sr-consignment': typeof AuthenticatedSrConsignmentRoute
   '/_authenticated/sr-field': typeof AuthenticatedSrFieldRoute
   '/_authenticated/stock-extras': typeof AuthenticatedStockExtrasRoute
   '/_authenticated/sync': typeof AuthenticatedSyncRoute
@@ -671,6 +681,7 @@ export interface FileRouteTypes {
     | '/sales-orders'
     | '/service'
     | '/settings'
+    | '/sr-consignment'
     | '/sr-field'
     | '/stock-extras'
     | '/sync'
@@ -739,6 +750,7 @@ export interface FileRouteTypes {
     | '/sales-orders'
     | '/service'
     | '/settings'
+    | '/sr-consignment'
     | '/sr-field'
     | '/stock-extras'
     | '/sync'
@@ -808,6 +820,7 @@ export interface FileRouteTypes {
     | '/_authenticated/sales-orders'
     | '/_authenticated/service'
     | '/_authenticated/settings'
+    | '/_authenticated/sr-consignment'
     | '/_authenticated/sr-field'
     | '/_authenticated/stock-extras'
     | '/_authenticated/sync'
@@ -1115,6 +1128,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/sr-consignment': {
+      id: '/_authenticated/sr-consignment'
+      path: '/sr-consignment'
+      fullPath: '/sr-consignment'
+      preLoaderRoute: typeof AuthenticatedSrConsignmentRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/sr-field': {
       id: '/_authenticated/sr-field'
       path: '/sr-field'
@@ -1375,6 +1395,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSalesOrdersRoute: typeof AuthenticatedSalesOrdersRoute
   AuthenticatedServiceRoute: typeof AuthenticatedServiceRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
+  AuthenticatedSrConsignmentRoute: typeof AuthenticatedSrConsignmentRoute
   AuthenticatedSrFieldRoute: typeof AuthenticatedSrFieldRoute
   AuthenticatedStockExtrasRoute: typeof AuthenticatedStockExtrasRoute
   AuthenticatedSyncRoute: typeof AuthenticatedSyncRoute
@@ -1422,6 +1443,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSalesOrdersRoute: AuthenticatedSalesOrdersRoute,
   AuthenticatedServiceRoute: AuthenticatedServiceRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
+  AuthenticatedSrConsignmentRoute: AuthenticatedSrConsignmentRoute,
   AuthenticatedSrFieldRoute: AuthenticatedSrFieldRoute,
   AuthenticatedStockExtrasRoute: AuthenticatedStockExtrasRoute,
   AuthenticatedSyncRoute: AuthenticatedSyncRoute,

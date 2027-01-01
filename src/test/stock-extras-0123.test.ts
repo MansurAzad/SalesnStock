@@ -141,8 +141,8 @@ describe("0123 migration guards", () => {
   });
 
   it("backup tables include 0123 (now 138, schema 124), reset clears new tables", () => {
-    expect(BACKUP_SCHEMA_VERSION).toBe(124);
-    expect(BACKUP_TABLES).toHaveLength(138);
+    expect(BACKUP_SCHEMA_VERSION).toBe(127);
+    expect(BACKUP_TABLES).toHaveLength(146);
     for (const t of [
       "stock_locations",
       "sim_spare_items",

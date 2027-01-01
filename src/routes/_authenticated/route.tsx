@@ -58,6 +58,7 @@ import {
   Tags,
   ShieldAlert,
   ClipboardList,
+  Truck,
   MapPin,
   Scale,
   Percent,
@@ -127,6 +128,11 @@ const nav = [
   // SR field (0118): routes/visits/daily activity; dealer
   // approvers view all, SR own only, branch manager nothing.
   { key: "sr-field", to: "/sr-field", label: "SR field", icon: MapPin },
+  // SR consignment / van-sales (0127): issue challan, route
+  // sale, return, deposit, retailer due, settlement summary
+  // with quantity + taka for every category. Dealer approvers
+  // manage, SR own custody only, owner/accountant/auditor read.
+  { key: "sr-consignment", to: "/sr-consignment", label: "SR consignment", icon: Truck },
   // Bank/MFS reconciliation (0119): admins/accountant manage,
   // dealer manager/auditor/owner view, branch manager own
   // branch read-only; SR/sales nothing (canAccessMenu + RPCs).

@@ -102,6 +102,7 @@ export type MenuKey =
   | "claims"
   | "sales-orders"
   | "sr-field"
+  | "sr-consignment"
   | "bank-recon"
   | "dealer-view"
   | "vat-mushak"
@@ -278,6 +279,24 @@ export function canAccessMenu(
   // and view all, SR own only, accountant/auditor/owner
   // read-only. Branch manager and sales get nothing. Never
   // granted through extra_menus; 0118 RPCs/RLS enforce it.
+  // SR consignment / van-sales (0127): dealer approvers manage
+  // issue/return/settlement, SR own custody only,
+  // accountant/auditor/owner read the complete picture. Branch
+  // manager and sales get nothing. Never extra_menus; 0127
+  // RPCs/RLS enforce it. Dealer-manager essential menus are
+  // unchanged (this stays behind the reveal gesture).
+  if (menu === "sr-consignment")
+    return user.roles.some((role) =>
+      [
+        "super_admin",
+        "dealer_admin",
+        "dealer_manager",
+        "sr",
+        "accountant",
+        "auditor",
+        "owner",
+      ].includes(role),
+    );
   if (menu === "sr-field")
     return user.roles.some((role) =>
       [
@@ -407,6 +426,7 @@ export function menuKeyForPath(path: string): MenuKey | null {
       "claims",
       "sales-orders",
       "sr-field",
+      "sr-consignment",
       "bank-recon",
       "dealer-view",
       "vat-mushak",
