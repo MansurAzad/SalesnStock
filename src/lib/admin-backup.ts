@@ -25,7 +25,7 @@
 export const BACKUP_FORMAT_V2 = "salesnstock-full-backup-v2";
 export const BACKUP_FORMAT_V1 = "salesnstock-full-backup-v1";
 /** Highest migration the backup format understands (0124). */
-export const BACKUP_SCHEMA_VERSION = 124;
+export const BACKUP_SCHEMA_VERSION = 127;
 /** Private bucket holding restore uploads + nightly auto-backups. */
 export const ADMIN_BACKUPS_BUCKET = "admin-backups";
 
@@ -195,6 +195,16 @@ export const BACKUP_TABLES = [
   "payroll_lines",
   "retailer_portal_tokens",
   "retailer_portal_access_log",
+  // 0127 SR consignment (issues before lines/sales/settlements;
+  // settlements before deposits/liabilities/events).
+  "sr_consignment_issues",
+  "sr_consignment_lines",
+  "sr_consignment_sales",
+  "sr_consignment_settlements",
+  "sr_consignment_deposits",
+  "sr_liabilities",
+  "sr_consignment_events",
+  "sr_commission_chart",
   // Legacy live-only tables (see LEGACY_LIVE_ONLY_TABLES below).
   "transfers",
   "employee_attendance",
@@ -291,6 +301,14 @@ export const BACKUP_TABLE_SINCE: Record<string, number> = {
   payroll_lines: 124,
   retailer_portal_tokens: 124,
   retailer_portal_access_log: 124,
+  sr_consignment_issues: 127,
+  sr_consignment_lines: 127,
+  sr_consignment_sales: 127,
+  sr_consignment_settlements: 127,
+  sr_consignment_deposits: 127,
+  sr_liabilities: 127,
+  sr_consignment_events: 127,
+  sr_commission_chart: 127,
 };
 
 /** Tables a backup of this schemaVersion must list. */

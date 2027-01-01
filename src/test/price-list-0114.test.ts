@@ -59,8 +59,8 @@ describe("0114 migration wiring", () => {
       idx: 115,
       tag: "0115_price_seq_ordering",
     });
-    expect(BACKUP_SCHEMA_VERSION).toBe(124);
-    expect(BACKUP_TABLES).toHaveLength(138);
+    expect(BACKUP_SCHEMA_VERSION).toBe(127);
+    expect(BACKUP_TABLES).toHaveLength(146);
     for (const t of ["product_prices", "price_protection_claims", "price_protection_lines"]) {
       expect(BACKUP_TABLES).toContain(t);
       expect(BACKUP_TABLE_SINCE[t]).toBe(114);

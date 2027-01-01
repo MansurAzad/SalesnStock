@@ -92,12 +92,12 @@ describe("0124 migration guards", () => {
     expect(view.slice(0, view.indexOf("portal8_place_order"))).not.toContain("dealer_price");
     expect(mig).toContain("backup tables % <> 138");
     const journal = JSON.parse(journalRaw) as { entries: { tag: string }[] };
-    expect(journal.entries.at(-1)?.tag).toBe("0126_policy_helper_execute_grants");
+    expect(journal.entries.map((e) => e.tag)).toContain("0126_policy_helper_execute_grants");
   });
 
   it("backup grows to 138 tables, schema 124", () => {
-    expect(BACKUP_SCHEMA_VERSION).toBe(124);
-    expect(BACKUP_TABLES).toHaveLength(138);
+    expect(BACKUP_SCHEMA_VERSION).toBe(127);
+    expect(BACKUP_TABLES).toHaveLength(146);
     for (const t of [
       "employee_salary_structures",
       "employee_advances",

@@ -43,7 +43,8 @@ export type OpKind =
   | "retailer_collection"
   | "accessory_sale"
   | "sales_order"
-  | "sr_visit";
+  | "sr_visit"
+  | "sr_consignment_sale";
 export type OutboxOp = {
   client_ref: string;
   kind: OpKind;

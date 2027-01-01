@@ -60,8 +60,10 @@ describe("0126 policy helper execute grants", () => {
 
   it("is registered in the migration journal as 0126", () => {
     const entries = (journal as { entries: { idx: number; tag: string }[] }).entries;
-    const last = entries[entries.length - 1]!;
-    expect(last.idx).toBe(126);
-    expect(last.tag).toBe("0126_policy_helper_execute_grants");
+    const at = entries.findIndex((e) => e.idx === 126);
+    expect(entries[at]).toMatchObject({
+      idx: 126,
+      tag: "0126_policy_helper_execute_grants",
+    });
   });
 });
