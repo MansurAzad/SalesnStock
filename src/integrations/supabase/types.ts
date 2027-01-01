@@ -1188,6 +1188,7 @@ export type Database = {
           model: string;
           purchase_price: number;
           sale_price: number;
+          tracking_mode: string;
           variant: string | null;
           warranty_months: number;
         };
@@ -1201,6 +1202,7 @@ export type Database = {
           model: string;
           purchase_price?: number;
           sale_price?: number;
+          tracking_mode?: string;
           variant?: string | null;
           warranty_months?: number;
         };
@@ -1214,6 +1216,7 @@ export type Database = {
           model?: string;
           purchase_price?: number;
           sale_price?: number;
+          tracking_mode?: string;
           variant?: string | null;
           warranty_months?: number;
         };

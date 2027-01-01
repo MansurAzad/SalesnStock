@@ -80,7 +80,7 @@ export type ConsignmentSummary = {
 
 export type ConsignmentLine = {
   id: string;
-  kind: "phone" | "accessory";
+  kind: "phone" | "accessory" | "button_phone";
   item_id: string | null;
   product_id: string;
   product_label: string;
@@ -128,7 +128,7 @@ export type ConsignmentCustody = {
   sr_user_id: string;
   sr_name: string | null;
   brand: string;
-  kind: "phone" | "accessory";
+  kind: "phone" | "accessory" | "button_phone";
   item_id: string | null;
   product_id: string;
   product_label: string;

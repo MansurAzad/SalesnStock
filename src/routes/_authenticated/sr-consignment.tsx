@@ -88,8 +88,8 @@ function SrConsignmentPage() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("products")
-        .select("id,brand,model,variant,sale_price")
-        .eq("kind", "accessory")
+        .select("id,brand,model,variant,sale_price,kind,tracking_mode")
+        .or("kind.eq.accessory,tracking_mode.eq.quantity")
         .order("brand")
         .order("model");
       if (error) throw error;
@@ -259,7 +259,7 @@ function SrConsignmentPage() {
           </Badge>
         ) : null}
       </span>
-      {c.kind === "accessory" ? (
+      {c.kind !== "phone" ? (
         <Input
           className="w-20"
           inputMode="numeric"
@@ -290,7 +290,7 @@ function SrConsignmentPage() {
       .filter((c) => checked[c.id])
       .map((c) => ({
         line_id: c.id,
-        qty: c.kind === "accessory" ? Number(qty[c.id] || c.qty_in_hand) : 1,
+        qty: c.kind !== "phone" ? Number(qty[c.id] || c.qty_in_hand) : 1,
         ...(price?.[c.id] ? { price: Number(price[c.id]) } : {}),
       }));
 
@@ -447,7 +447,7 @@ function SrConsignmentPage() {
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             <div>
-              <Label>{t("Accessory (optional)")}</Label>
+              <Label>{t("Button phone / accessory (optional, quantity)")}</Label>
               <select
                 className={selectCls}
                 value={issueAcc}
@@ -456,13 +456,15 @@ function SrConsignmentPage() {
                 <option value="">{t("None")}</option>
                 {(accessoriesQ.data ?? []).map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.brand} {p.model} {p.variant ?? ""} — {taka(p.sale_price)}
+                    {p.brand} {p.model} {p.variant ?? ""}
+                    {p.kind === "phone" ? ` · ${t("Button phone (IMEI ছাড়া)")}` : ""} —{" "}
+                    {taka(p.sale_price)}
                   </option>
                 ))}
               </select>
             </div>
             <div>
-              <Label>{t("Accessory quantity")}</Label>
+              <Label>{t("Quantity")}</Label>
               <Input
                 inputMode="numeric"
                 value={issueAccQty}

@@ -4,6 +4,13 @@ type Lang = "en" | "bn";
 
 const dict: Record<string, string> = {
   // 0127 SR consignment / van-sales.
+  "Button phone (IMEI ছাড়া)": "বাটন ফোন (IMEI ছাড়া)",
+  "Button phone fast sale (IMEI ছাড়া)": "বাটন ফোন দ্রুত বিক্রি (IMEI ছাড়া)",
+  "Button phone sale to retailer (IMEI ছাড়া)": "রিটেইলারের কাছে বাটন ফোন বিক্রি (IMEI ছাড়া)",
+  "Button phone purchase (IMEI ছাড়া)": "বাটন ফোন কেনা (IMEI ছাড়া)",
+  "Button phone quantity stock": "বাটন ফোনের সংখ্যার স্টক",
+  "Mark as button phone (IMEI ছাড়া)": "বাটন ফোন হিসেবে চিহ্নিত করুন (IMEI ছাড়া)",
+  "Button phone / accessory (optional, quantity)": "বাটন ফোন / অ্যাক্সেসরি (ঐচ্ছিক, সংখ্যায়)",
   "SR consignment": "SR-কে মাল দেওয়া",
   "SR consignment summary": "SR মালের পুরো হিসাব",
   "My consignment summary": "আমার মালের পুরো হিসাব",

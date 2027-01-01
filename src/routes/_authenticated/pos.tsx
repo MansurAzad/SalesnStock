@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import { X } from "lucide-react";
 import { ScanButton } from "@/components/BarcodeScanner";
+import { ButtonPhonePosCard } from "@/components/ButtonPhoneSaleCards";
 import { matchesImei } from "@/lib/imei";
 import { dhakaDate } from "@/lib/date";
 import { SALE_METHODS, methodLabel } from "@/lib/payment-methods";
@@ -598,6 +599,9 @@ function POS() {
           }}
         />
       </PageHeader>
+      <div className="mb-6">
+        <ButtonPhonePosCard branch={branch} />
+      </div>
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <div className="space-y-4">
           <div className="flex gap-2">
