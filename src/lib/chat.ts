@@ -31,6 +31,74 @@ export const CHAT_MEDIA_BUCKET = "chat-media";
 export const CHAT_MAX_TEXT_LENGTH = 4000;
 /** Largest file that may be sent as an image/file message (20 MB). */
 export const CHAT_MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+/**
+ * File types that must never be sent through chat: web pages and
+ * scripts (stored-XSS when a signed URL is opened) and executables.
+ * The chat-media bucket enforces the same idea server-side
+ * (migration 0125); this check gives a clear message before upload.
+ */
+const BLOCKED_CHAT_EXTENSIONS = new Set([
+  "html",
+  "htm",
+  "xhtml",
+  "svg",
+  "xml",
+  "js",
+  "mjs",
+  "jsx",
+  "ts",
+  "tsx",
+  "php",
+  "asp",
+  "aspx",
+  "jsp",
+  "py",
+  "rb",
+  "pl",
+  "sh",
+  "bash",
+  "zsh",
+  "exe",
+  "dll",
+  "com",
+  "bat",
+  "cmd",
+  "ps1",
+  "vbs",
+  "jar",
+  "apk",
+  "msi",
+  "scr",
+  "hta",
+  "swf",
+]);
+const BLOCKED_CHAT_MIME_TYPES = new Set([
+  "text/html",
+  "image/svg+xml",
+  "application/xhtml+xml",
+  "text/javascript",
+  "application/javascript",
+  "application/x-msdownload",
+  "application/x-executable",
+  "application/x-sh",
+]);
+
+export function assertChatFileAllowed(file: { name: string; type: string }): void {
+  const ext = file.name.includes(".")
+    ? file.name
+        .split(".")
+        .pop()!
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "")
+    : "";
+  const mime = (file.type || "").split(";")[0]!.trim().toLowerCase();
+  if (BLOCKED_CHAT_EXTENSIONS.has(ext) || BLOCKED_CHAT_MIME_TYPES.has(mime)) {
+    throw new Error(
+      "This file type cannot be sent for safety — send a photo, PDF, document or zip instead",
+    );
+  }
+}
 /** A last-seen stamp this fresh counts as "online" (v2 feature 2). */
 export const ONLINE_FRESH_MS = 2 * 60 * 1000;
 
@@ -754,6 +822,9 @@ export async function uploadVoice(
   const me = await requireMyId();
   if (!conversationId) throw new Error("Choose a chat first");
   if (!blob || blob.size === 0) throw new Error("Nothing was recorded");
+  if (blob.size > CHAT_MAX_FILE_BYTES) {
+    throw new Error(`Recording is too big — keep it under ${formatFileSize(CHAT_MAX_FILE_BYTES)}`);
+  }
   const path = `${conversationId}/${randomId()}.webm`;
   const { error: uploadError } = await supabase.storage
     .from(CHAT_VOICE_BUCKET)
@@ -1140,6 +1211,7 @@ export async function uploadMedia(conversationId: string, file: File): Promise<C
   if (file.size > CHAT_MAX_FILE_BYTES) {
     throw new Error(`File is too big — keep it under ${formatFileSize(CHAT_MAX_FILE_BYTES)}`);
   }
+  assertChatFileAllowed(file);
   const isImage = file.type.startsWith("image/");
   const ext = file.name.includes(".")
     ? file.name
