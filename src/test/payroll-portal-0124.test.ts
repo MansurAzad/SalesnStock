@@ -92,7 +92,7 @@ describe("0124 migration guards", () => {
     expect(view.slice(0, view.indexOf("portal8_place_order"))).not.toContain("dealer_price");
     expect(mig).toContain("backup tables % <> 138");
     const journal = JSON.parse(journalRaw) as { entries: { tag: string }[] };
-    expect(journal.entries.at(-1)?.tag).toBe("0125_security_bucket_hardening");
+    expect(journal.entries.at(-1)?.tag).toBe("0126_policy_helper_execute_grants");
   });
 
   it("backup grows to 138 tables, schema 124", () => {
