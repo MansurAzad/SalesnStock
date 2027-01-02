@@ -145,8 +145,8 @@ describe("0105 UI wiring", () => {
     const sales = read("src/routes/_authenticated/sales.tsx");
     expect(sales).toContain("fetchSaleDueBadges");
     expect(sales).toContain("fetchPolicyBadges");
-    expect(sales).toContain("updateCustomerCreditSale");
-    expect(sales).toContain('s.sale_type === "customer_credit"');
+    // Full edit (all sale types incl. due) opens from every row.
+    expect(sales).toContain('<SaleDetailButton saleId={s.id} mode="edit" />');
   });
 
   it("customer-due follow-up edit/delete is Super Admin gated", () => {

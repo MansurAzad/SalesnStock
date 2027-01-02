@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
-import { Download, MessageCircle, Printer, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, MessageCircle, Pencil, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { taka, useBranches } from "@/lib/erp";
@@ -9,6 +9,7 @@ import { useT } from "@/lib/i18n";
 import { downloadCsv } from "@/lib/csv";
 import { PAYMENT_METHODS, methodLabel } from "@/lib/payment-methods";
 import { invalidateMoneyQueries } from "@/lib/query-invalidation";
+import { untypedFrom } from "@/lib/paginated-query";
 import {
   deletePurchaseFull,
   deleteSaleFull,
@@ -24,6 +25,8 @@ import {
   saleWhatsAppText,
   updatePurchaseFull,
   updateSaleFull,
+  unitPriceFromLineTotal,
+  lineTotalFromUnitPrice,
   validatePurchaseLines,
   validateSaleLines,
   type DetailItem,
@@ -148,8 +151,11 @@ type EditLine = {
   product_id: string | null;
   label: string;
   imei: string | null;
+  imei2?: string | null;
   qty: string;
+  /** Unit price (sale) or unit cost (purchase), per piece. */
   amount: string;
+  unitCost?: number | null;
   returned?: boolean;
 };
 
@@ -160,7 +166,7 @@ function useQuantityProducts(enabled: boolean) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("products")
-        .select("id,brand,model,variant,kind,tracking_mode,sale_price")
+        .select("id,brand,model,variant,kind,tracking_mode,sale_price,purchase_price")
         .or("kind.eq.accessory,tracking_mode.eq.quantity")
         .order("brand")
         .limit(1000);
@@ -173,7 +179,9 @@ function useQuantityProducts(enabled: boolean) {
 async function lookupImeiItem(imei: string) {
   const { data, error } = await supabase
     .from("inventory_items")
-    .select("id,imei,imei2,status,branch_id,product_id,products(brand,model,variant,sale_price)")
+    .select(
+      "id,imei,imei2,status,branch_id,product_id,purchase_price,products(brand,model,variant,sale_price,purchase_price)",
+    )
     .eq("imei", imei.trim())
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -185,105 +193,166 @@ function LineEditor({
   setLines,
   amountLabel,
   showReturned,
+  branchId,
+  kind,
 }: {
   lines: EditLine[];
   setLines: (l: EditLine[]) => void;
   amountLabel: string;
   showReturned?: boolean;
+  branchId?: string;
+  kind: "sale" | "purchase";
 }) {
   const { t } = useT();
   const { data: products = [] } = useQuantityProducts(true);
-  const [addProduct, setAddProduct] = useState("");
+  const [search, setSearch] = useState("");
   const [addImei, setAddImei] = useState("");
+  const { data: stockRows = [] } = useQuery({
+    queryKey: ["quantity-stock-0134", branchId],
+    enabled: !!branchId,
+    queryFn: async () => {
+      const { data, error } = await untypedFrom(supabase, "accessory_stock")
+        .select("product_id,qty_on_hand,avg_cost")
+        .eq("branch_id", branchId!);
+      if (error) throw error;
+      return (data ?? []) as Array<{
+        product_id: string;
+        qty_on_hand: number;
+        avg_cost: number | null;
+      }>;
+    },
+  });
+  const stockOf = (productId: string | null) =>
+    productId ? (stockRows.find((r) => r.product_id === productId)?.qty_on_hand ?? 0) : null;
   const patch = (key: string, p: Partial<EditLine>) =>
     setLines(lines.map((l) => (l.key === key ? { ...l, ...p } : l)));
+  const q = search.trim().toLowerCase();
+  const matches = q
+    ? products
+        .filter((p) =>
+          [p.brand, p.model, p.variant].filter(Boolean).join(" ").toLowerCase().includes(q),
+        )
+        .slice(0, 20)
+    : [];
+  const grand = lines.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.amount) || 0), 0);
   return (
-    <div className="space-y-2">
-      {lines.map((l) => (
-        <div key={l.key} className="grid grid-cols-[1fr_70px_110px_auto] items-end gap-2">
-          <div className="min-w-0">
-            <div className="truncate text-sm font-medium">{l.label}</div>
-            <div className="font-mono text-xs text-muted-foreground">
-              {l.imei ? `IMEI: ${l.imei}` : t("Quantity (IMEI ছাড়া)")}
+    <div className="space-y-3">
+      {lines.map((l, idx) => {
+        const lineTotal = (Number(l.qty) || 0) * (Number(l.amount) || 0);
+        const stock = stockOf(l.product_id);
+        return (
+          <div key={l.key} className="rounded-md border p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold">
+                  {idx + 1}. {l.label}
+                </div>
+                <div className="font-mono text-xs text-muted-foreground">
+                  {l.imei
+                    ? `IMEI: ${l.imei}${l.imei2 ? ` / IMEI2: ${l.imei2}` : ""}`
+                    : t("Quantity (IMEI ছাড়া)")}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {stock != null && (
+                    <>
+                      {t("Stock now")}: {stock} pcs ·{" "}
+                    </>
+                  )}
+                  {l.unitCost != null && kind === "sale" && (
+                    <>
+                      {t("Cost")} {taka(l.unitCost)}/pc ·{" "}
+                    </>
+                  )}
+                  {t("Line total")}: <span className="font-semibold">{taka(lineTotal)}</span>
+                </div>
+                {showReturned && (
+                  <label className="mt-1 flex items-center gap-1 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={!!l.returned}
+                      onChange={(e) => patch(l.key, { returned: e.target.checked })}
+                    />
+                    {t("Returned")}
+                  </label>
+                )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="shrink-0 border-destructive/60 text-destructive"
+                onClick={() => setLines(lines.filter((x) => x.key !== l.key))}
+              >
+                <Trash2 className="mr-1 h-4 w-4" /> {t("Delete")}
+              </Button>
             </div>
-            {showReturned && (
-              <label className="flex items-center gap-1 text-xs">
-                <input
-                  type="checkbox"
-                  checked={!!l.returned}
-                  onChange={(e) => patch(l.key, { returned: e.target.checked })}
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <div>
+                <Label className="text-xs">{t("Qty (pcs)")}</Label>
+                <Input
+                  inputMode="numeric"
+                  value={l.qty}
+                  disabled={!!l.item_id}
+                  onChange={(e) => patch(l.key, { qty: e.target.value })}
                 />
-                {t("Returned")}
-              </label>
-            )}
+              </div>
+              <div>
+                <Label className="text-xs">{amountLabel}</Label>
+                <Input
+                  inputMode="decimal"
+                  value={l.amount}
+                  onChange={(e) => patch(l.key, { amount: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label className="text-xs">{t("Line total")}</Label>
+                <Input value={taka(lineTotal)} readOnly className="bg-muted/50" />
+              </div>
+            </div>
           </div>
-          <div>
-            <Label className="text-xs">{t("Qty")}</Label>
-            <Input
-              inputMode="numeric"
-              value={l.qty}
-              disabled={!!l.item_id}
-              onChange={(e) => patch(l.key, { qty: e.target.value })}
-            />
-          </div>
-          <div>
-            <Label className="text-xs">{amountLabel}</Label>
-            <Input
-              inputMode="decimal"
-              value={l.amount}
-              onChange={(e) => patch(l.key, { amount: e.target.value })}
-            />
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="text-destructive"
-            onClick={() => setLines(lines.filter((x) => x.key !== l.key))}
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
-        </div>
-      ))}
-      <div className="grid gap-2 sm:grid-cols-2">
-        <div className="flex gap-2">
-          <Select value={addProduct} onValueChange={setAddProduct}>
-            <SelectTrigger className="bg-card">
-              <SelectValue placeholder={t("Add button-phone / accessory")} />
-            </SelectTrigger>
-            <SelectContent>
-              {products.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {[p.brand, p.model, p.variant].filter(Boolean).join(" ")}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!addProduct}
-            onClick={() => {
-              const p = products.find((x) => x.id === addProduct);
-              if (!p) return;
-              setLines([
-                ...lines,
-                {
-                  key: `new-${Date.now()}`,
-                  item_id: null,
-                  product_id: p.id,
-                  label: [p.brand, p.model, p.variant].filter(Boolean).join(" "),
-                  imei: null,
-                  qty: "1",
-                  amount: String(Number(p.sale_price ?? 0)),
-                },
-              ]);
-              setAddProduct("");
-            }}
-          >
-            {t("Add")}
-          </Button>
-        </div>
+        );
+      })}
+      <div className="rounded-md bg-muted/50 p-3 text-sm font-semibold tabular">
+        {t("Items total")}: {taka(grand)} · {lines.length} {t("lines")} ·{" "}
+        {lines.reduce((a, l) => a + (Number(l.qty) || 0), 0)} pcs
+      </div>
+      <div className="space-y-2 rounded-md border border-dashed p-3">
+        <Label className="text-xs">{t("Add button-phone / accessory (search product)")}</Label>
+        <Input
+          placeholder={t("Type brand or model…")}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {matches.map((p) => {
+          const price = kind === "sale" ? p.sale_price : p.purchase_price;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className="flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-sm hover:bg-muted/60"
+              onClick={() => {
+                setLines([
+                  ...lines,
+                  {
+                    key: `new-${Date.now()}-${p.id}`,
+                    item_id: null,
+                    product_id: p.id,
+                    label: [p.brand, p.model, p.variant].filter(Boolean).join(" "),
+                    imei: null,
+                    qty: "1",
+                    amount: String(Number(price ?? 0)),
+                  },
+                ]);
+                setSearch("");
+              }}
+            >
+              <span>{[p.brand, p.model, p.variant].filter(Boolean).join(" ")}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {t("Stock now")}: {stockOf(p.id) ?? 0} pcs · {taka(Number(price ?? 0))}
+              </span>
+            </button>
+          );
+        })}
         <div className="flex gap-2">
           <Input
             placeholder={t("Add by IMEI")}
@@ -301,12 +370,21 @@ function LineEditor({
                   toast.error(t("IMEI not found"));
                   return;
                 }
+                if (lines.some((l) => l.item_id === item.id)) {
+                  toast.error(t("This IMEI is already in the list"));
+                  return;
+                }
                 const prod = item.products as {
                   brand?: string;
                   model?: string;
                   variant?: string | null;
                   sale_price?: number;
+                  purchase_price?: number;
                 } | null;
+                const price =
+                  kind === "sale"
+                    ? Number(prod?.sale_price ?? 0)
+                    : Number(item.purchase_price ?? prod?.purchase_price ?? 0);
                 setLines([
                   ...lines,
                   {
@@ -315,11 +393,14 @@ function LineEditor({
                     product_id: item.product_id,
                     label: [prod?.brand, prod?.model, prod?.variant].filter(Boolean).join(" "),
                     imei: item.imei,
+                    imei2: item.imei2,
                     qty: "1",
-                    amount: String(Number(prod?.sale_price ?? 0)),
+                    amount: String(price),
+                    unitCost: item.purchase_price != null ? Number(item.purchase_price) : null,
                   },
                 ]);
                 setAddImei("");
+                toast.success(`${item.imei} · ${item.status} · ${taka(price)}`);
               } catch (e) {
                 toast.error(e instanceof Error ? e.message : "IMEI lookup failed");
               }
@@ -337,13 +418,15 @@ function DeleteBox({
   label,
   paid,
   onDelete,
+  defaultOpen = false,
 }: {
   label: string;
   paid: number;
   onDelete: (reason: string, force: boolean) => Promise<void>;
+  defaultOpen?: boolean;
 }) {
   const { t } = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [reason, setReason] = useState("");
   const [force, setForce] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -399,12 +482,16 @@ function DeleteBox({
 }
 
 // ---------------------------------------------------------------- sale
+export type DetailMode = "detail" | "edit" | "delete";
+
 export function SaleDetailDialog({
   saleId,
   onClose,
+  initialMode = "detail",
 }: {
   saleId: string | null;
   onClose: () => void;
+  initialMode?: DetailMode;
 }) {
   const { t } = useT();
   const qc = useQueryClient();
@@ -507,31 +594,52 @@ export function SaleDetailDialog({
     const netSum = d.items.reduce((a, i) => a + Number(i.price ?? 0), 0);
     const grossTarget = Number(sale.subtotal);
     setLines(
-      d.items.map((i) => ({
-        key: i.id,
-        item_id: i.item_id,
-        product_id: i.product_id,
-        label: itemLabel(i),
-        imei: i.imei,
-        qty: String(i.qty),
-        amount: String(
-          Math.round(
-            (netSum > 0 && Math.abs(netSum - grossTarget) > 0.01
-              ? (Number(i.price ?? 0) * grossTarget) / netSum
-              : Number(i.price ?? 0)) * 100,
-          ) / 100,
-        ),
-      })),
+      d.items.map((i) => {
+        const grossLine =
+          netSum > 0 && Math.abs(netSum - grossTarget) > 0.01
+            ? (Number(i.price ?? 0) * grossTarget) / netSum
+            : Number(i.price ?? 0);
+        return {
+          key: i.id,
+          item_id: i.item_id,
+          product_id: i.product_id,
+          label: itemLabel(i),
+          imei: i.imei,
+          imei2: i.imei2,
+          qty: String(i.qty),
+          // Unit price per piece; line total = qty x unit price.
+          amount: String(unitPriceFromLineTotal(grossLine, i.qty)),
+          unitCost: i.unit_cost != null ? Number(i.unit_cost) : null,
+        };
+      }),
     );
     setReason("");
     setEditing(true);
   };
 
+  const autoEditDone = useRef(false);
+  useEffect(() => {
+    if (
+      initialMode === "edit" &&
+      data &&
+      data.can_edit &&
+      data.sale.status !== "returned" &&
+      !autoEditDone.current
+    ) {
+      autoEditDone.current = true;
+      startEdit(data);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialMode, data]);
+
   const preview = useMemo(() => {
     if (!s) return null;
     return previewSaleTotals({
       saleType: s.sale_type,
-      lines: lines.map((l) => ({ qty: Number(l.qty) || 0, price: Number(l.amount) || 0 })),
+      lines: lines.map((l) => ({
+        qty: Number(l.qty) || 0,
+        price: lineTotalFromUnitPrice(Number(l.amount) || 0, Number(l.qty) || 0),
+      })),
       discount: Number(form.discount) || 0,
       downPayment: Number(form.down_payment) || 0,
       downPaymentDiscount: Number(form.down_payment_discount) || 0,
@@ -545,7 +653,7 @@ export function SaleDetailDialog({
       item_id: l.item_id,
       product_id: l.item_id ? null : l.product_id,
       qty: Number(l.qty),
-      price: Number(l.amount),
+      price: lineTotalFromUnitPrice(Number(l.amount), Number(l.qty)),
     }));
     const err = validateSaleLines(lineInputs);
     if (err) {
@@ -606,6 +714,23 @@ export function SaleDetailDialog({
             {error instanceof Error ? error.message : "Could not load sale"}
           </p>
         )}
+        {data && s && initialMode !== "detail" && !data.can_edit && (
+          <p className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+            {t("Edit and delete are Super Admin only. Sign in with the Super Admin account.")}
+          </p>
+        )}
+        {data &&
+          s &&
+          initialMode === "edit" &&
+          data.can_edit &&
+          s.status === "returned" &&
+          !editing && (
+            <p className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+              {t(
+                "This sale is returned, so it cannot be edited. Undo the return first, or delete it.",
+              )}
+            </p>
+          )}
         {data && s && !editing && (
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -782,6 +907,7 @@ export function SaleDetailDialog({
               )}
               {data.can_edit && (
                 <DeleteBox
+                  defaultOpen={initialMode === "delete"}
                   label={t("Delete sale")}
                   paid={Number(s.paid)}
                   onDelete={async (r, force) => {
@@ -801,6 +927,33 @@ export function SaleDetailDialog({
         )}
         {data && s && editing && (
           <div className="space-y-4">
+            <div className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+              <div className="font-semibold">
+                {t("Original entry")}: {s.invoice_no} · {saleTypeLabel(s.sale_type)} · {s.status}
+              </div>
+              <div className="tabular text-muted-foreground">
+                {fmtDate(s.created_at)} · {data.branch?.name ?? ""} · {t("Subtotal")}{" "}
+                {taka(s.subtotal)} · {t("Discount")} {taka(s.discount)} · {t("Total")}{" "}
+                {taka(s.total)} · {t("Paid")} {taka(s.paid)} · {t("Due")}{" "}
+                {taka(Number(s.total) - Number(s.paid))}
+              </div>
+              {(data.retailer || data.sr || data.customer) && (
+                <div className="text-muted-foreground">
+                  {data.customer &&
+                    `${t("Customer")}: ${data.customer.name} ${data.customer.phone ?? ""} `}
+                  {data.retailer &&
+                    `${t("Retailer")}: ${data.retailer.shop_name} ${data.retailer.phone ?? ""} `}
+                  {data.sr && `SR: ${data.sr.full_name}`}
+                </div>
+              )}
+              {s.sale_type === "retailer_credit" && (
+                <div className="text-xs text-muted-foreground">
+                  {t(
+                    "Retailer and SR stay as entered so the retailer ledger stays correct; lines, prices, discount and date can be edited.",
+                  )}
+                </div>
+              )}
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <Label>{t("Customer")}</Label>
@@ -961,14 +1114,31 @@ export function SaleDetailDialog({
               </div>
             </div>
             <Section title={t("Items (line price before discount)")}>
-              <LineEditor lines={lines} setLines={setLines} amountLabel={t("Line price")} />
+              <LineEditor
+                lines={lines}
+                setLines={setLines}
+                amountLabel={t("Unit price")}
+                branchId={form.branch_id}
+                kind="sale"
+              />
             </Section>
             {preview && (
-              <div className="rounded-md bg-muted/50 p-3 text-sm tabular">
-                {t("Subtotal")} {taka(preview.subtotal)} · {t("Total")} {taka(preview.total)} ·{" "}
-                {t("Paid")} {taka(preview.paid)} · {t("Due")} {taka(preview.due)}
-                {preview.partnerReceivable != null &&
-                  ` · ${t("Partner receivable")} ${taka(preview.partnerReceivable)}`}
+              <div className="space-y-1 rounded-md bg-muted/50 p-3 text-sm tabular">
+                <div>
+                  {t("Items total")} {taka(preview.subtotal)}
+                  {isInstallment
+                    ? ` − ${t("Down-payment discount")} ${taka(Number(form.down_payment_discount) || 0)}`
+                    : ` − ${t("Discount")} ${taka(Number(form.discount) || 0)}`}{" "}
+                  ={" "}
+                  <span className="font-semibold">
+                    {t("Total")} {taka(preview.total)}
+                  </span>
+                </div>
+                <div>
+                  {t("Paid")} {taka(preview.paid)} · {t("Due")} {taka(preview.due)}
+                  {preview.partnerReceivable != null &&
+                    ` · ${t("Partner receivable")} ${taka(preview.partnerReceivable)}`}
+                </div>
               </div>
             )}
             <div>
@@ -994,9 +1164,11 @@ export function SaleDetailDialog({
 export function PurchaseDetailDialog({
   purchaseId,
   onClose,
+  initialMode = "detail",
 }: {
   purchaseId: string | null;
   onClose: () => void;
+  initialMode?: DetailMode;
 }) {
   const { t } = useT();
   const qc = useQueryClient();
@@ -1079,6 +1251,7 @@ export function PurchaseDetailDialog({
         product_id: i.product_id,
         label: itemLabel(i),
         imei: i.imei,
+        imei2: i.imei2,
         qty: String(i.qty),
         amount: String(Number(i.cost ?? 0)),
         returned: !!i.returned,
@@ -1096,6 +1269,15 @@ export function PurchaseDetailDialog({
     setReason("");
     setEditing(true);
   };
+
+  const autoEditDone = useRef(false);
+  useEffect(() => {
+    if (initialMode === "edit" && data && data.can_edit && !autoEditDone.current) {
+      autoEditDone.current = true;
+      startEdit(data);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialMode, data]);
 
   const preview = useMemo(
     () =>
@@ -1180,6 +1362,11 @@ export function PurchaseDetailDialog({
         {error && (
           <p className="text-sm text-destructive">
             {error instanceof Error ? error.message : "Could not load purchase"}
+          </p>
+        )}
+        {data && p && initialMode !== "detail" && !data.can_edit && (
+          <p className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+            {t("Edit and delete are Super Admin only. Sign in with the Super Admin account.")}
           </p>
         )}
         {data && p && !editing && (
@@ -1269,6 +1456,7 @@ export function PurchaseDetailDialog({
               )}
               {data.can_edit && (
                 <DeleteBox
+                  defaultOpen={initialMode === "delete"}
                   label={t("Delete purchase")}
                   paid={Number(p.paid)}
                   onDelete={async (r, force) => {
@@ -1288,6 +1476,17 @@ export function PurchaseDetailDialog({
         )}
         {data && p && editing && (
           <div className="space-y-4">
+            <div className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+              <div className="font-semibold">
+                {t("Original entry")}: {p.supplier_invoice ?? `#${p.seq_no ?? ""}`} ·{" "}
+                {data.supplier?.name ?? ""} {data.supplier?.phone ?? ""}
+              </div>
+              <div className="tabular text-muted-foreground">
+                {fmtDate(p.created_at)} · {data.branch?.name ?? ""} · {t("Total")} {taka(p.total)} ·{" "}
+                {t("Returned")} {taka(p.returned)} · {t("Paid")} {taka(p.paid)} ·{" "}
+                {t("Supplier due")} {taka(Number(p.total) - Number(p.returned) - Number(p.paid))}
+              </div>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <Label>{t("Supplier")}</Label>
@@ -1362,6 +1561,8 @@ export function PurchaseDetailDialog({
                 setLines={setLines}
                 amountLabel={t("Unit cost")}
                 showReturned
+                branchId={form.branch_id}
+                kind="purchase"
               />
             </Section>
             <Section title={t("Payment split")}>
@@ -1457,28 +1658,64 @@ export function PurchaseDetailDialog({
   );
 }
 
-export function SaleDetailButton({ saleId }: { saleId: string }) {
+export function SaleDetailButton({
+  saleId,
+  mode = "detail",
+}: {
+  saleId: string;
+  mode?: DetailMode;
+}) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-        {t("Detail")}
+      <Button
+        size="sm"
+        variant={mode === "detail" ? "ghost" : "outline"}
+        className={mode === "delete" ? "border-destructive/60 text-destructive" : undefined}
+        data-testid={`sale-${mode}-button`}
+        onClick={() => setOpen(true)}
+      >
+        {mode === "edit" && <Pencil className="mr-1 h-4 w-4" />}
+        {mode === "delete" && <Trash2 className="mr-1 h-4 w-4" />}
+        {mode === "edit" ? t("Edit") : mode === "delete" ? t("Delete") : t("Detail")}
       </Button>
-      {open && <SaleDetailDialog saleId={saleId} onClose={() => setOpen(false)} />}
+      {open && (
+        <SaleDetailDialog saleId={saleId} initialMode={mode} onClose={() => setOpen(false)} />
+      )}
     </>
   );
 }
 
-export function PurchaseDetailButton({ purchaseId }: { purchaseId: string }) {
+export function PurchaseDetailButton({
+  purchaseId,
+  mode = "detail",
+}: {
+  purchaseId: string;
+  mode?: DetailMode;
+}) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-        {t("Detail")}
+      <Button
+        size="sm"
+        variant={mode === "detail" ? "ghost" : "outline"}
+        className={mode === "delete" ? "border-destructive/60 text-destructive" : undefined}
+        data-testid={`purchase-${mode}-button`}
+        onClick={() => setOpen(true)}
+      >
+        {mode === "edit" && <Pencil className="mr-1 h-4 w-4" />}
+        {mode === "delete" && <Trash2 className="mr-1 h-4 w-4" />}
+        {mode === "edit" ? t("Edit") : mode === "delete" ? t("Delete") : t("Detail")}
       </Button>
-      {open && <PurchaseDetailDialog purchaseId={purchaseId} onClose={() => setOpen(false)} />}
+      {open && (
+        <PurchaseDetailDialog
+          purchaseId={purchaseId}
+          initialMode={mode}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }
