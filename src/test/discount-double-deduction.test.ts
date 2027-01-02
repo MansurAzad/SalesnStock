@@ -27,7 +27,10 @@ describe("installment discount deducted once, from down payment only", () => {
     expect(shares).toEqual([0]);
     const reports = readFileSync("src/routes/_authenticated/reports.tsx", "utf8");
     expect(reports).toContain("itemSum - Number(s.total ?? 0)");
-    expect(reports).not.toContain("Number(s.discount ?? 0),\n    );");
+    // Invoice-discount shares are display-only (Discount column);
+    // profit subtracts only the unallocated excess share.
+    expect(reports).toContain("invoiceDiscountShares");
+    expect(reports).toContain("Discount: invoiceDiscountShares[itemIndex] ?? 0");
   });
   it("POS/receipt show product price unchanged, discount under down payment", () => {
     const pos = readFileSync("src/routes/_authenticated/pos.tsx", "utf8");

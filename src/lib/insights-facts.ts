@@ -17,6 +17,12 @@ export type PartnerCaseRow = {
   amount: number | string;
   partner_id: string;
   branch_id: string;
+  sale_id?: string | null;
+  sales?: {
+    total?: number | string | null;
+    paid?: number | string | null;
+    status?: string | null;
+  } | null;
 };
 
 export type PartnerLedgerRow = {
@@ -59,9 +65,26 @@ export function summarisePartnerReceivables(args: {
   const settledByPartner = new Map<string, { events: number; amount: number }>();
   let pendingCases = 0;
   let pendingAmount = 0;
+  // Cap per sale at total - paid, shared across its pending cases;
+  // a returned sale owes 0. Rows without the linked sale keep the
+  // legacy uncapped amount.
+  const capLeft = new Map<string, number>();
   for (const c of args.cases) {
     if (c.status !== "pending") continue;
-    const amt = Number(c.amount);
+    let amt = Number(c.amount);
+    if (c.sale_id && c.sales) {
+      if (!capLeft.has(c.sale_id)) {
+        capLeft.set(
+          c.sale_id,
+          c.sales.status === "returned"
+            ? 0
+            : Math.max(Number(c.sales.total ?? 0) - Number(c.sales.paid ?? 0), 0),
+        );
+      }
+      const left = capLeft.get(c.sale_id) ?? 0;
+      amt = Math.min(Math.max(amt, 0), left);
+      capLeft.set(c.sale_id, left - amt);
+    }
     pendingCases++;
     pendingAmount += amt;
     const pn = args.partnerNames.get(c.partner_id) ?? "?";

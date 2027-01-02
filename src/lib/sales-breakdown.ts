@@ -30,8 +30,16 @@ export type PartnerCaseRow = {
 export type NetSalesBreakdown = {
   /** Σ total over non-returned sales — includes partner receivables. */
   total: number;
-  /** Collected: Σ paid + settled partner receipts for these sales. */
+  /**
+   * Collected against these sales whenever it arrived:
+   * paidAtSale + settled partner receipts. A partner settlement
+   * that lands AFTER the sale period is included here — this is
+   * NOT "cash collected in the period" (that is the cash-book
+   * money-in figure). Label it as such wherever shown.
+   */
   paid: number;
+  /** Σ sales.paid — down payments / cash taken at sale time. */
+  paidAtSale: number;
   /** Pending partner cases for these sales — still owed by partners.
    * Settled cases are collected, never receivable (2026-12-15 fix:
    * Dashboard counted 2 settled Honor cases, ৳30,348, as still owed). */
@@ -61,6 +69,7 @@ export function netSalesBreakdown(
     return {
       total,
       paid: paidAtSale,
+      paidAtSale,
       receivable: total - paidAtSale,
       settled: 0,
       otherDue: 0,
@@ -88,6 +97,7 @@ export function netSalesBreakdown(
   return {
     total,
     paid,
+    paidAtSale,
     receivable,
     settled,
     otherDue: Math.max(total - paid - receivable, 0),

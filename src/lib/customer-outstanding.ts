@@ -69,8 +69,13 @@ export function customerOutstanding(
   totalPaid: number,
   kistiPaid: number,
   partnerFinanced: number,
+  /** Active write-offs — forgiven due is no longer owed. */
+  writeoffs = 0,
 ): number {
-  return Math.max(0, totalBought - totalPaid - kistiPaid - partnerFinanced);
+  return Math.max(
+    0,
+    totalBought - totalPaid - kistiPaid - partnerFinanced - Math.max(writeoffs, 0),
+  );
 }
 
 export type CustomerInstallmentLike = {

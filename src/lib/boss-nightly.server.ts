@@ -26,8 +26,9 @@ import { Buffer } from "node:buffer";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
-import { fetchAllPages } from "@/lib/paginated-query";
+import { fetchAllPages, untypedFrom } from "@/lib/paginated-query";
 import { fetchDealerNightlySectionSafe } from "@/lib/nightly-dealer.server";
+import { isZeroCostLine, lineCost, lineQty } from "@/lib/report-math";
 import {
   branchDailySummaryText,
   summaryRows,
@@ -85,6 +86,8 @@ export async function fetchBranchDailySummaries(
 ): Promise<BranchDailySummary[]> {
   const branches = await fetchAllPages(
     admin.from("branches").select("id,name,brand,is_dealer_house").eq("active", true).order("name"),
+    1000,
+    { tiebreaker: "id" },
   );
 
   const startIso = dhakaDayStartIso(day);
@@ -107,23 +110,29 @@ export async function fetchBranchDailySummaries(
         .neq("status", "returned")
         .gte("created_at", startIso)
         .lte("created_at", endIso),
+      1000,
+      { tiebreaker: "id" },
     );
 
     const saleIds = (sales ?? []).map((s) => s.id);
     let cogs = 0;
+    let zeroCostUnits = 0;
     if (saleIds.length > 0) {
       const items = await fetchAllPages(
         admin
           .from("sale_items")
-          .select("price,inventory_items(purchase_price)")
+          .select("price,qty,unit_cost,item_id,inventory_items(id,purchase_price)")
           .in("sale_id", saleIds),
+        1000,
+        { tiebreaker: "id" },
       );
       for (const item of items ?? []) {
-        cogs += Number(item.inventory_items?.purchase_price ?? 0);
+        cogs += lineCost(item);
+        if (isZeroCostLine(item)) zeroCostUnits += lineQty(item);
       }
     }
 
-    const [transactions, cases, stock] = await Promise.all([
+    const [transactions, cases, stock, qtyStock] = await Promise.all([
       fetchAllPages(
         admin
           .from("transactions")
@@ -131,6 +140,8 @@ export async function fetchBranchDailySummaries(
           .eq("branch_id", branch.id)
           .gte("created_at", startIso)
           .lte("created_at", endIso),
+        1000,
+        { tiebreaker: "id" },
       ),
       fetchAllPages(
         admin
@@ -138,6 +149,8 @@ export async function fetchBranchDailySummaries(
           .select("id,amount,status,sale_id")
           .eq("branch_id", branch.id)
           .eq("status", "pending"),
+        1000,
+        { tiebreaker: "id" },
       ),
       fetchAllPages(
         admin
@@ -145,6 +158,16 @@ export async function fetchBranchDailySummaries(
           .select("purchase_price")
           .eq("branch_id", branch.id)
           .eq("status", "in_stock"),
+        1000,
+        { tiebreaker: "id" },
+      ),
+      // Quantity/button/accessory stock incl. avg_cost (service role).
+      fetchAllPages<{ qty_on_hand: number | string; avg_cost: number | string }>(
+        untypedFrom(admin, "accessory_stock")
+          .select("id,qty_on_hand,avg_cost")
+          .eq("branch_id", branch.id) as never,
+        1000,
+        { tiebreaker: "id" },
       ),
     ]);
 
@@ -159,6 +182,8 @@ export async function fetchBranchDailySummaries(
       caseSaleIds.length > 0
         ? await fetchAllPages(
             admin.from("sales").select("id,total,paid,status").in("id", caseSaleIds),
+            1000,
+            { tiebreaker: "id" },
           )
         : [];
     const capLeft = new Map<string, number>();
@@ -193,8 +218,16 @@ export async function fetchBranchDailySummaries(
         .filter((t) => t.kind === "expense" && t.category !== "HQ deposit")
         .reduce((sum, t) => sum + Number(t.amount), 0),
       profit: totalSales - cogs,
-      inStockCount: (stock ?? []).length,
-      inStockValue: (stock ?? []).reduce((sum, i) => sum + Number(i.purchase_price), 0),
+      zeroCostUnits,
+      inStockCount:
+        (stock ?? []).length +
+        (qtyStock ?? []).reduce((sum, i) => sum + Number(i.qty_on_hand ?? 0), 0),
+      inStockValue:
+        (stock ?? []).reduce((sum, i) => sum + Number(i.purchase_price), 0) +
+        (qtyStock ?? []).reduce(
+          (sum, i) => sum + Number(i.qty_on_hand ?? 0) * Number(i.avg_cost ?? 0),
+          0,
+        ),
       ...(branch.is_dealer_house ? { dealer: dealer.section, dealerError: dealer.error } : {}),
     });
   }

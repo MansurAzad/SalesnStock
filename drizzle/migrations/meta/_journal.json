@@ -911,6 +911,13 @@
       "when": 1769100000000,
       "tag": "0129_sale_purchase_detail_full_crud",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1769200000000,
+      "tag": "0130_reports_profit_audit_accounting",
+      "breakpoints": true
     }
   ]
 }

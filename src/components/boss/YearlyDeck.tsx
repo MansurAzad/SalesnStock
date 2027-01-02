@@ -305,11 +305,20 @@ export function YearlyDeck({
                     )}
                   </div>
                   <BarList
-                    max={Math.max(data.sales.cash, data.sales.partner, data.sales.kisti, 1)}
+                    max={Math.max(
+                      data.sales.cash,
+                      data.sales.partner,
+                      data.sales.kisti,
+                      data.sales.due,
+                      data.sales.retailer,
+                      1,
+                    )}
                     rows={[
                       { label: t("Cash sales"), amount: data.sales.cash },
                       { label: t("Partner sales"), amount: data.sales.partner },
                       { label: t("Kisti sales"), amount: data.sales.kisti },
+                      { label: t("Customer due sales (বাকি)"), amount: data.sales.due },
+                      { label: t("Retailer credit sales"), amount: data.sales.retailer },
                     ]}
                   />
                   <div>

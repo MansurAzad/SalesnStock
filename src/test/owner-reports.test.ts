@@ -82,9 +82,14 @@ describe("owner register shaping", () => {
     expect(totals).toEqual({
       count: 2,
       qty: 2,
+      subtotal: 42000,
+      discount: 500,
       total: 41500,
       paid: 25500,
       due: 16000,
+      customerDue: 16000,
+      partnerDue: 0,
+      retailerDue: 0,
       returned: 1,
     });
     expect(JSON.stringify(rows)).not.toMatch(/imei/i);
@@ -278,7 +283,19 @@ describe("owner register shaping", () => {
 describe("owner reports Excel export", () => {
   const data: OwnerReports = {
     sales: [],
-    salesTotals: { count: 0, qty: 0, total: 0, paid: 0, due: 0, returned: 0 },
+    salesTotals: {
+      count: 0,
+      qty: 0,
+      subtotal: 0,
+      discount: 0,
+      total: 0,
+      paid: 0,
+      due: 0,
+      customerDue: 0,
+      partnerDue: 0,
+      retailerDue: 0,
+      returned: 0,
+    },
     purchases: [],
     purchaseTotals: { count: 0, qty: 0, total: 0, paid: 0, due: 0 },
     stock: [],
@@ -292,6 +309,7 @@ describe("owner reports Excel export", () => {
     },
     customerDues: [],
     customerDueTotal: 0,
+    customerDuesTruncated: false,
     customerCreditDueTotal: 0,
     customerOverdueTotal: 0,
     partnerGroups: [],

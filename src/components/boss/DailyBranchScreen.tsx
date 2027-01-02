@@ -337,6 +337,11 @@ export function DailyBranchScreen({
             provisional={data.profit.provisional}
             confirmed={data.profit.confirmed}
           />
+          {data.sales.zeroCostUnits > 0 && (
+            <p className="rounded-lg border border-amber-500/50 px-3 py-2 text-sm font-semibold">
+              {t("Warning: zero-cost units sold (profit overstated)")}: {data.sales.zeroCostUnits}
+            </p>
+          )}
 
           <Card className={`p-5 ${BOSS_CARD_BORDER}`}>
             <div className="mb-1 text-sm font-bold">{t("Stock today")}</div>

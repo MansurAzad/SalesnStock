@@ -54,7 +54,15 @@ describe("aggregateDailySales", () => {
 
   it("excludes returned sales from every figure", () => {
     const s = aggregateDailySales([returnedSale]);
-    expect(s).toEqual({ total: 0, paid: 0, receivable: 0, count: 0, phones: 0, cogs: 0 });
+    expect(s).toEqual({
+      total: 0,
+      paid: 0,
+      receivable: 0,
+      count: 0,
+      phones: 0,
+      cogs: 0,
+      zeroCostUnits: 0,
+    });
   });
 
   it("handles sales with no items (accessory / legacy rows)", () => {

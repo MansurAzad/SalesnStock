@@ -16,6 +16,7 @@ import {
 import { partnerReceivable } from "@/lib/customer-outstanding";
 import type { PartnerCaseRow } from "@/lib/sales-breakdown";
 import { fetchProductCosts } from "@/lib/cost";
+import { lineProductLabel, lineQty, livePartnerSaleIds, saleKindFor } from "@/lib/report-math";
 
 /**
  * Boss dashboard — monthly deck data (Worker 2).
@@ -160,6 +161,12 @@ export type MonthSalesAgg = {
   partner: number;
   /** Kisti sales (sale_type installment). */
   kisti: number;
+  /** Customer due sales (বাকি, sale_type customer_credit). */
+  due: number;
+  /** Retailer credit sales. */
+  retailer: number;
+  /** Sold units with zero/unknown cost — profit is overstated. */
+  zeroCostUnits: number;
   /** Sales per Dhaka day, ascending. */
   byDay: { day: string; total: number; count: number }[];
 };
@@ -182,6 +189,12 @@ export type PeriodSalesAgg = {
   partner: number;
   /** Kisti sales (sale_type installment). */
   kisti: number;
+  /** Customer due sales (বাকি, sale_type customer_credit). */
+  due: number;
+  /** Retailer credit sales. */
+  retailer: number;
+  /** Sold units with zero/unknown cost — profit is overstated. */
+  zeroCostUnits: number;
   /** Buckets ascending by label. */
   byBucket: { label: string; total: number; count: number }[];
 };
@@ -205,11 +218,18 @@ export function aggregatePeriodSales(
   let cash = 0;
   let partner = 0;
   let kisti = 0;
+  let due = 0;
+  let retailer = 0;
   const bucketMap = new Map<string, { total: number; count: number }>();
   for (const s of active) {
     const total = Number(s.total);
-    if (caseSaleIds.has(s.id)) partner += total;
-    else if (s.sale_type === "installment") kisti += total;
+    // caseSaleIds = live (pending/settled) cases only; বাকি and
+    // retailer credit are never cash.
+    const kind = saleKindFor(s.sale_type, caseSaleIds.has(s.id));
+    if (kind === "partner") partner += total;
+    else if (kind === "kisti") kisti += total;
+    else if (kind === "due") due += total;
+    else if (kind === "retailer") retailer += total;
     else cash += total;
     const label = bucket(s);
     const b = bucketMap.get(label) ?? { total: 0, count: 0 };
@@ -227,6 +247,9 @@ export function aggregatePeriodSales(
     cash,
     partner,
     kisti,
+    due,
+    retailer,
+    zeroCostUnits: base.zeroCostUnits,
     byBucket: [...bucketMap.entries()]
       .map(([label, v]) => ({ label, total: v.total, count: v.count }))
       .sort((a, b) => (a.label < b.label ? -1 : 1)),
@@ -359,6 +382,15 @@ export type DuesSaleRow = {
   total: number | string;
   paid: number | string;
   status: string;
+  sale_type?: string | null;
+  created_at?: string | null;
+};
+
+export type DuesDpObligationRow = {
+  sale_id: string;
+  customer_id: string | null;
+  amount: number | string;
+  paid_now_amount: number | string;
 };
 
 export type DuesCaseRow = {
@@ -380,6 +412,7 @@ export type DuesPlanRow = {
   id: string;
   customer_id: string;
   created_at: string;
+  status?: string | null;
 };
 
 export type DuesInstallmentRow = {
@@ -390,7 +423,8 @@ export type DuesInstallmentRow = {
 };
 
 export type MonthDues = {
-  /** Legacy kisti dues only (H-9 decision A) — what customers themself owe. */
+  /** Kisti + বাকি (customer_credit) + down-payment due — what
+   * customers themselves owe. Partner share never included. */
   customerDues: number;
   customersOwing: number;
   partner: {
@@ -427,6 +461,15 @@ export function aggregateMonthDues(o: {
   /** Period start (inclusive). Collected counts only cases settled in
    * [monthStartIso, monthEndIso]; omitted = no lower bound (legacy). */
   monthStartIso?: string;
+  /** Down-payment obligations (open part counts as customer due). */
+  dpObligations?: readonly DuesDpObligationRow[];
+  /** Write-offs per sale — reduce বাকি/dp due, never paid. */
+  writeoffsBySale?: ReadonlyMap<string, number>;
+  /** Supplier opening payable net of opening allocations. */
+  supplierOpeningPayable?: number;
+  /** Actual partner cash received in period (ledger 'received');
+   * when provided it replaces the settled-case-amount sum. */
+  partnerLedgerReceived?: number;
 }): MonthDues {
   const end = o.monthEndIso;
   // As-of status per case: settled only if settled_at is within the month.
@@ -449,7 +492,10 @@ export function aggregateMonthDues(o: {
   // Customer dues: unpaid kisti schedule per customer (customer_dues RPC).
   const planCustomer = new Map<string, string>();
   for (const p of o.plans) {
-    if (p.created_at <= end) planCustomer.set(p.id, p.customer_id);
+    // A cancelled plan owes nothing.
+    if (p.created_at <= end && p.status !== "cancelled") {
+      planCustomer.set(p.id, p.customer_id);
+    }
   }
   const dueByCustomer = new Map<string, number>();
   for (const inst of o.installments) {
@@ -460,24 +506,52 @@ export function aggregateMonthDues(o: {
     if (remaining <= 0) continue;
     dueByCustomer.set(customerId, (dueByCustomer.get(customerId) ?? 0) + remaining);
   }
+  // বাকি (customer_credit) + down-payment due join the kisti due:
+  // all three are the customer's own money. Returned sales owe 0;
+  // write-offs reduce the due without moving paid.
+  const saleById = new Map(o.sales.map((x) => [x.id, x]));
+  for (const sale of o.sales) {
+    if (sale.sale_type !== "customer_credit" || sale.status === "returned") continue;
+    if (sale.created_at && sale.created_at > end) continue;
+    const open = Math.max(
+      Number(sale.total) - Number(sale.paid) - (o.writeoffsBySale?.get(sale.id) ?? 0),
+      0,
+    );
+    if (open <= 0 || !sale.customer_id) continue;
+    dueByCustomer.set(sale.customer_id, (dueByCustomer.get(sale.customer_id) ?? 0) + open);
+  }
+  for (const ob of o.dpObligations ?? []) {
+    const sale = saleById.get(ob.sale_id);
+    if (!sale || sale.status === "returned" || sale.sale_type === "customer_credit") continue;
+    if (sale.created_at && sale.created_at > end) continue;
+    const collected = Math.max(Number(sale.paid) - Number(ob.paid_now_amount), 0);
+    const open = Math.max(
+      Number(ob.amount) - collected - (o.writeoffsBySale?.get(ob.sale_id) ?? 0),
+      0,
+    );
+    const customerId = ob.customer_id ?? sale.customer_id;
+    if (open <= 0 || !customerId) continue;
+    dueByCustomer.set(customerId, (dueByCustomer.get(customerId) ?? 0) + open);
+  }
   let customerDues = 0;
   for (const due of dueByCustomer.values()) customerDues += due;
 
   // C-H2: "paid this month" = settled within the period, not every
   // case settled since the beginning of time. asOfCases has already
   // dropped settled_at, so read the raw cases for the window.
-  const partnerCollected = o.cases
-    .filter(
-      (c) =>
-        c.status === "settled" &&
-        c.settled_at !== null &&
-        c.settled_at <= end &&
-        (o.monthStartIso === undefined || c.settled_at >= o.monthStartIso),
-    )
-    .reduce((a, c) => a + Number(c.amount), 0);
-  const partnerPending = asOfCases
-    .filter((c) => c.status === "pending")
-    .reduce((a, c) => a + c.amount, 0);
+  // Actual settled cash (ledger received) when the caller fetched
+  // it — case amount can differ by commission/fees.
+  const partnerCollected =
+    o.partnerLedgerReceived ??
+    o.cases
+      .filter(
+        (c) =>
+          c.status === "settled" &&
+          c.settled_at !== null &&
+          c.settled_at <= end &&
+          (o.monthStartIso === undefined || c.settled_at >= o.monthStartIso),
+      )
+      .reduce((a, c) => a + Number(c.amount), 0);
   // Partner receivable at month-end: pending cases, capped per sale at
   // total − paid — the same cap partnerReceivable applies.
   const { owesUs } = partnerReceivable(
@@ -495,16 +569,19 @@ export function aggregateMonthDues(o: {
     total: supplierPurchases.reduce((a, p) => a + Number(p.total), 0),
     paid: supplierPurchases.reduce((a, p) => a + Number(p.paid), 0),
     returned: supplierPurchases.reduce((a, p) => a + Number(p.returned), 0),
-    due: supplierPurchases.reduce(
-      (a, p) => a + Number(p.total) - Number(p.returned) - Number(p.paid),
-      0,
-    ),
+    // Clamp per purchase (an overpaid purchase must not hide
+    // another purchase's due) + opening payable still owed.
+    due:
+      supplierPurchases.reduce(
+        (a, p) => a + Math.max(Number(p.total) - Number(p.returned) - Number(p.paid), 0),
+        0,
+      ) + Math.max(o.supplierOpeningPayable ?? 0, 0),
   };
 
   return {
     customerDues,
     customersOwing: dueByCustomer.size,
-    partner: { receivable: owesUs, collected: partnerCollected, pending: partnerPending },
+    partner: { receivable: owesUs, collected: partnerCollected, pending: owesUs },
     supplier,
   };
 }
@@ -596,13 +673,17 @@ export type TopModelRow = {
 
 /** Best-selling models in the month, by phones sold then by amount. */
 export function topModels(
-  items: readonly { label: string; price: number | string }[],
+  items: readonly {
+    label: string;
+    price: number | string;
+    qty?: number | string | null | undefined;
+  }[],
   limit = 5,
 ): TopModelRow[] {
   const map = new Map<string, { count: number; amount: number }>();
   for (const item of items) {
     const g = map.get(item.label) ?? { count: 0, amount: 0 };
-    g.count += 1;
+    g.count += lineQty(item);
     g.amount += Number(item.price);
     map.set(item.label, g);
   }
@@ -697,6 +778,8 @@ export async function fetchPeriodTotals(
         .eq("branch_id", branchId)
         .gte("created_at", range.startIso)
         .lte("created_at", range.endIso),
+      1000,
+      { tiebreaker: "id" },
     ),
     fetchAllPages(
       supabase
@@ -705,6 +788,8 @@ export async function fetchPeriodTotals(
         .eq("branch_id", branchId)
         .gte("created_at", range.startIso)
         .lte("created_at", range.endIso),
+      1000,
+      { tiebreaker: "id" },
     ),
   ]);
   return {
@@ -716,6 +801,98 @@ export async function fetchPeriodTotals(
 // ---------------------------------------------------------------------------
 // Fetch — one branch + one month, direct Supabase reads, no cache.
 // ---------------------------------------------------------------------------
+
+/** Dues extras: dp obligations, write-offs, supplier opening net,
+ * actual partner cash received in the period. */
+async function fetchDuesExtras(branchId: string, range: PeriodRange) {
+  const [obligations, writeoffRes, suppliers, openingAllocs, ledger] = await Promise.all([
+    fetchAllPages(
+      supabase
+        .from("customer_due_obligations" as never)
+        .select("sale_id,customer_id,amount,paid_now_amount")
+        .eq("branch_id", branchId),
+      1000,
+      { tiebreaker: "id" },
+    ).catch(() => [] as unknown[]),
+    (
+      supabase as unknown as {
+        rpc: (
+          n: string,
+          a: Record<string, unknown>,
+        ) => Promise<{
+          data: { sale_id: string; written_off: number | string }[] | null;
+          error: Error | null;
+        }>;
+      }
+    ).rpc("customer_credit_writeoffs", { _branch: branchId }),
+    fetchAllPages(
+      supabase
+        .from("suppliers")
+        .select("id,branch_id,opening_payable")
+        .or(`branch_id.eq.${branchId},branch_id.is.null`),
+      1000,
+      { tiebreaker: "id" },
+    ).catch(() => [] as unknown[]),
+    fetchAllPages(
+      supabase
+        .from("supplier_entry_allocations" as never)
+        .select("amount,supplier_account_entries(supplier_id,status,branch_id)")
+        .eq("allocation_type", "opening"),
+      1000,
+      { tiebreaker: "id" },
+    ).catch(() => [] as unknown[]),
+    fetchAllPages(
+      supabase
+        .from("finance_partner_ledger")
+        .select("amount")
+        .eq("branch_id", branchId)
+        .eq("kind", "received")
+        .gte("created_at", range.startIso)
+        .lte("created_at", range.endIso),
+      1000,
+      { tiebreaker: "id" },
+    ).catch(() => [] as unknown[]),
+  ]);
+  const writeoffsBySale = new Map<string, number>();
+  for (const row of writeoffRes.data ?? []) {
+    writeoffsBySale.set(row.sale_id, Number(row.written_off ?? 0));
+  }
+  const supplierIds = new Set((suppliers as { id: string }[]).map((x) => x.id));
+  const openingAllocated = (
+    openingAllocs as {
+      amount: number | string;
+      supplier_account_entries?: {
+        supplier_id?: string;
+        status?: string;
+        branch_id?: string | null;
+      } | null;
+    }[]
+  )
+    .filter(
+      (a) =>
+        a.supplier_account_entries?.status === "cleared" &&
+        supplierIds.has(a.supplier_account_entries?.supplier_id ?? "") &&
+        (a.supplier_account_entries?.branch_id == null ||
+          a.supplier_account_entries?.branch_id === branchId),
+    )
+    .reduce((a, x) => a + Number(x.amount), 0);
+  const supplierOpeningPayable = Math.max(
+    (suppliers as { opening_payable: number | string }[]).reduce(
+      (a, x) => a + Number(x.opening_payable ?? 0),
+      0,
+    ) - openingAllocated,
+    0,
+  );
+  return {
+    dpObligations: obligations as unknown as DuesDpObligationRow[],
+    writeoffsBySale,
+    supplierOpeningPayable,
+    partnerLedgerReceived: (ledger as { amount: number | string }[]).reduce(
+      (a, x) => a + Number(x.amount),
+      0,
+    ),
+  };
+}
 
 /** Every figure a period deck shows for one branch + one range (a month or a year). */
 export type PeriodBranchData = {
@@ -766,6 +943,25 @@ const productLabel = (
 ) => (p ? `${p.brand ?? ""} ${p.model ?? ""}${p.variant ? " " + p.variant : ""}`.trim() : "—");
 
 /**
+ * Opening cash for a period. An exact period-start record wins.
+ * Otherwise the last earlier record's opening plus every cash-
+ * method flow from that day up to (not including) period start —
+ * i.e. that record's closing carried forward. Using the stale
+ * opening alone understated opening whenever days were skipped.
+ */
+export function openingCashForPeriod(o: {
+  record: { day: string; opening_cash: number | string } | null | undefined;
+  periodStart: string;
+  /** Cash-method net flow in [record.day, periodStart). */
+  cashNetSinceRecord?: number;
+}): { opening: number; known: boolean } {
+  if (!o.record) return { opening: 0, known: false };
+  const opening = Number(o.record.opening_cash);
+  if (o.record.day >= o.periodStart) return { opening, known: true };
+  return { opening: opening + (o.cashNetSinceRecord ?? 0), known: true };
+}
+
+/**
  * Every figure a period deck shows for one branch + one range (a month
  * or a year). Parallel reads; each is the same source the matching app
  * screen already trusts (Reports for sales/COGS, the transactions
@@ -786,12 +982,14 @@ export async function fetchPeriodBranchData(
         supabase
           .from("sales")
           .select(
-            "id,total,paid,status,sale_type,created_at,sale_items(price, inventory_items(id, products(brand,model,variant)))",
+            "id,total,paid,status,sale_type,created_at,sale_items(price,qty,unit_cost,item_id,product_id,products(brand,model,variant),inventory_items(id,products(brand,model,variant)))",
           )
           .eq("branch_id", branchId)
           .gte("created_at", range.startIso)
           .lte("created_at", range.endIso)
           .order("created_at", { ascending: false }),
+        1000,
+        { tiebreaker: "id" },
       ),
       fetchAllPages(
         supabase
@@ -800,6 +998,8 @@ export async function fetchPeriodBranchData(
           .eq("branch_id", branchId)
           .lte("created_at", range.endIso)
           .order("created_at", { ascending: false }),
+        1000,
+        { tiebreaker: "id" },
       ),
       fetchAllPages(
         supabase
@@ -809,6 +1009,8 @@ export async function fetchPeriodBranchData(
           .eq("status", "approved")
           .gte("expense_date", range.start)
           .lte("expense_date", range.end),
+        1000,
+        { tiebreaker: "id" },
       ),
       fetchAllPages(
         supabase
@@ -817,6 +1019,8 @@ export async function fetchPeriodBranchData(
           .eq("branch_id", branchId)
           .gte("created_at", range.startIso)
           .lte("created_at", range.endIso),
+        1000,
+        { tiebreaker: "id" },
       ),
       supabase
         .from("daily_cash_records")
@@ -850,14 +1054,18 @@ export async function fetchPeriodBranchData(
               .from("finance_cases")
               .select("id,sale_id,amount,status,created_at,settled_at")
               .in("sale_id", saleIds),
+            1000,
+            { tiebreaker: "id" },
           )
         : Promise.resolve([] as unknown[]),
       fetchAllPages(
         supabase
           .from("sales")
-          .select("id,customer_id,total,paid,status,created_at")
+          .select("id,customer_id,total,paid,status,sale_type,created_at")
           .eq("branch_id", branchId)
           .lte("created_at", range.endIso),
+        1000,
+        { tiebreaker: "id" },
       ),
       fetchAllPages(
         supabase
@@ -865,19 +1073,25 @@ export async function fetchPeriodBranchData(
           .select("sale_id,amount,status,created_at,settled_at")
           .eq("branch_id", branchId)
           .lte("created_at", range.endIso),
+        1000,
+        { tiebreaker: "id" },
       ),
       fetchAllPages(
         supabase
           .from("installment_plans")
-          .select("id,customer_id,created_at")
+          .select("id,customer_id,created_at,status")
           .eq("branch_id", branchId)
           .lte("created_at", range.endIso),
+        1000,
+        { tiebreaker: "id" },
       ),
       fetchAllPages(
         supabase
           .from("installments")
           .select("plan_id,amount,paid_amount,cancelled")
           .eq("branch_id", branchId),
+        1000,
+        { tiebreaker: "id" },
       ),
       fetchAllPages(
         supabase
@@ -886,6 +1100,8 @@ export async function fetchPeriodBranchData(
           .eq("branch_id", branchId)
           .eq("status", "in_stock")
           .lte("created_at", range.endIso),
+        1000,
+        { tiebreaker: "id" },
       ),
       (() => {
         const productIds = [
@@ -894,6 +1110,8 @@ export async function fetchPeriodBranchData(
         return productIds.length > 0
           ? fetchAllPages(
               supabase.from("products").select("id,brand,model,variant").in("id", productIds),
+              1000,
+              { tiebreaker: "id" },
             )
           : Promise.resolve([] as unknown[]);
       })(),
@@ -911,10 +1129,8 @@ export async function fetchPeriodBranchData(
     ),
   );
 
-  const caseSaleIds = new Set(
-    (monthCases as { sale_id: string | null }[])
-      .map((c) => c.sale_id)
-      .filter((id): id is string => !!id),
+  const caseSaleIds = livePartnerSaleIds(
+    monthCases as { sale_id: string | null; status: string }[],
   );
   const salesAgg = aggregatePeriodSales(
     sales,
@@ -935,8 +1151,33 @@ export async function fetchPeriodBranchData(
 
   const openingRow = (openingRows.data ?? [])[0] as
     { day: string; opening_cash: number | string } | undefined;
+  // Stale opening record: carry its closing forward with the cash
+  // flows between that day and period start.
+  let cashNetSinceRecord = 0;
+  if (openingRow && openingRow.day < range.start) {
+    const gapTx = await fetchAllPages(
+      supabase
+        .from("transactions")
+        .select("kind,amount")
+        .eq("branch_id", branchId)
+        .eq("method", "cash")
+        .gte("created_at", dhakaDayStartIso(openingRow.day))
+        .lt("created_at", range.startIso),
+      1000,
+      { tiebreaker: "id" },
+    );
+    cashNetSinceRecord = gapTx.reduce(
+      (a, t) => a + (t.kind === "income" ? Number(t.amount) : -Number(t.amount)),
+      0,
+    );
+  }
+  const opening = openingCashForPeriod({
+    record: openingRow,
+    periodStart: range.start,
+    cashNetSinceRecord,
+  });
   const cashFlow = aggregateMonthCashFlow({
-    opening: openingRow ? Number(openingRow.opening_cash) : 0,
+    opening: opening.opening,
     tx: txRows as MonthTxRow[],
   });
 
@@ -948,6 +1189,7 @@ export async function fetchPeriodBranchData(
     installments: duesInstallments as unknown as DuesInstallmentRow[],
     monthEndIso: range.endIso,
     monthStartIso: range.startIso,
+    ...(await fetchDuesExtras(branchId, range)),
   });
 
   const stock = aggregateMonthStock({ recon, productCosts });
@@ -961,12 +1203,15 @@ export async function fetchPeriodBranchData(
   );
 
   const top = topModels(
-    sales.flatMap((s) =>
-      (s.sale_items ?? []).map((item) => ({
-        label: productLabel(item.inventory_items?.products),
-        price: item.price,
-      })),
-    ),
+    sales
+      .filter((s) => s.status !== "returned")
+      .flatMap((s) =>
+        (s.sale_items ?? []).map((item) => ({
+          label: lineProductLabel(item),
+          price: item.price,
+          qty: item.qty,
+        })),
+      ),
   );
 
   return {
@@ -983,7 +1228,7 @@ export async function fetchPeriodBranchData(
     expenses,
     cashFlow,
     openingDay: openingRow?.day ?? null,
-    openingKnown: !!openingRow,
+    openingKnown: opening.known,
     dues,
     stock,
     slow,
@@ -1040,7 +1285,8 @@ export type ManagerMonthSaleRow = {
   status: string;
   sale_type: string;
   created_at: string;
-  sale_items?: readonly { price: number | string }[] | null;
+  sale_items?:
+    readonly { price: number | string; qty?: number | string | null | undefined }[] | null;
 };
 
 export type ManagerMonthSales = {
@@ -1058,6 +1304,12 @@ export type ManagerMonthSales = {
   partner: number;
   /** Kisti sales (sale_type installment). */
   kisti: number;
+  /** Customer due sales (বাকি, sale_type customer_credit). */
+  due: number;
+  /** Retailer credit sales. */
+  retailer: number;
+  /** Sold units with zero/unknown cost — profit is overstated. */
+  zeroCostUnits: number;
   /** Sales per Dhaka day, ascending. */
   byDay: { day: string; total: number; count: number }[];
 };
@@ -1077,11 +1329,18 @@ export function aggregateManagerMonthSales(
   let cash = 0;
   let partner = 0;
   let kisti = 0;
+  let due = 0;
+  let retailer = 0;
   const bucketMap = new Map<string, { total: number; count: number }>();
   for (const s of active) {
     const total = Number(s.total);
-    if (caseSaleIds.has(s.id)) partner += total;
-    else if (s.sale_type === "installment") kisti += total;
+    // caseSaleIds = live (pending/settled) cases only; বাকি and
+    // retailer credit are never cash.
+    const kind = saleKindFor(s.sale_type, caseSaleIds.has(s.id));
+    if (kind === "partner") partner += total;
+    else if (kind === "kisti") kisti += total;
+    else if (kind === "due") due += total;
+    else if (kind === "retailer") retailer += total;
     else cash += total;
     const label = dhakaDate(new Date(s.created_at));
     const b = bucketMap.get(label) ?? { total: 0, count: 0 };
@@ -1094,6 +1353,9 @@ export function aggregateManagerMonthSales(
     cash,
     partner,
     kisti,
+    due,
+    retailer,
+    zeroCostUnits: 0,
     byDay: [...bucketMap.entries()]
       .map(([day, v]) => ({ day, total: v.total, count: v.count }))
       .sort((a, b) => (a.day < b.day ? -1 : 1)),
@@ -1135,11 +1397,13 @@ export async function fetchManagerMonthlyBranchData(
     fetchAllPages(
       supabase
         .from("sales")
-        .select("id,total,paid,status,sale_type,created_at,sale_items(price)")
+        .select("id,total,paid,status,sale_type,created_at,sale_items(price,qty)")
         .eq("branch_id", branchId)
         .gte("created_at", range.startIso)
         .lte("created_at", range.endIso)
         .order("created_at", { ascending: false }),
+      1000,
+      { tiebreaker: "id" },
     ),
     fetchAllPages(
       supabase
@@ -1148,6 +1412,8 @@ export async function fetchManagerMonthlyBranchData(
         .eq("branch_id", branchId)
         .gte("created_at", range.startIso)
         .lte("created_at", range.endIso),
+      1000,
+      { tiebreaker: "id" },
     ),
   ]);
 
@@ -1163,14 +1429,18 @@ export async function fetchManagerMonthlyBranchData(
             .from("finance_cases")
             .select("id,sale_id,amount,status,created_at,settled_at")
             .in("sale_id", saleIds),
+          1000,
+          { tiebreaker: "id" },
         )
       : Promise.resolve([] as unknown[]),
     fetchAllPages(
       supabase
         .from("sales")
-        .select("id,customer_id,total,paid,status,created_at")
+        .select("id,customer_id,total,paid,status,sale_type,created_at")
         .eq("branch_id", branchId)
         .lte("created_at", range.endIso),
+      1000,
+      { tiebreaker: "id" },
     ),
     fetchAllPages(
       supabase
@@ -1178,26 +1448,30 @@ export async function fetchManagerMonthlyBranchData(
         .select("sale_id,amount,status,created_at,settled_at")
         .eq("branch_id", branchId)
         .lte("created_at", range.endIso),
+      1000,
+      { tiebreaker: "id" },
     ),
     fetchAllPages(
       supabase
         .from("installment_plans")
-        .select("id,customer_id,created_at")
+        .select("id,customer_id,created_at,status")
         .eq("branch_id", branchId)
         .lte("created_at", range.endIso),
+      1000,
+      { tiebreaker: "id" },
     ),
     fetchAllPages(
       supabase
         .from("installments")
         .select("plan_id,amount,paid_amount,cancelled")
         .eq("branch_id", branchId),
+      1000,
+      { tiebreaker: "id" },
     ),
   ]);
 
-  const caseSaleIds = new Set(
-    (monthCases as { sale_id: string | null }[])
-      .map((c) => c.sale_id)
-      .filter((id): id is string => !!id),
+  const caseSaleIds = livePartnerSaleIds(
+    monthCases as { sale_id: string | null; status: string }[],
   );
   const salesAgg = aggregateManagerMonthSales(
     sales,
@@ -1211,6 +1485,7 @@ export async function fetchManagerMonthlyBranchData(
     .filter((t) => t.kind === "income")
     .reduce((a, t) => a + Number(t.amount), 0);
 
+  const extras = await fetchDuesExtras(branchId, range);
   const dues = aggregateMonthDues({
     sales: duesSales as unknown as DuesSaleRow[],
     cases: duesCases as unknown as DuesCaseRow[],
@@ -1221,6 +1496,9 @@ export async function fetchManagerMonthlyBranchData(
     installments: duesInstallments as unknown as DuesInstallmentRow[],
     monthEndIso: range.endIso,
     monthStartIso: range.startIso,
+    dpObligations: extras.dpObligations,
+    writeoffsBySale: extras.writeoffsBySale,
+    partnerLedgerReceived: extras.partnerLedgerReceived,
   });
 
   return {

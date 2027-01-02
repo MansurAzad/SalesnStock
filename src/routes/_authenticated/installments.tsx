@@ -38,6 +38,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
+import { latestPartnerBySale } from "@/lib/report-math";
 import { downloadCsv } from "@/lib/csv";
 import { localToday } from "@/lib/date";
 import { useT } from "@/lib/i18n";
@@ -157,7 +158,7 @@ function Installments() {
         .select("*, customers(name,phone), sales(invoice_no)")
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   const planIds = useMemo(() => plans.map((p) => p.id), [plans]);
@@ -171,6 +172,8 @@ function Installments() {
           .select("id,plan_id,seq,due_date,amount,paid_amount,paid_at,cancelled")
           .in("plan_id", planIds)
           .order("due_date"),
+        1000,
+        { tiebreaker: "id" },
       ),
   });
   // Partner is recorded on finance_cases (sale_id -> partner_id).
@@ -178,18 +181,26 @@ function Installments() {
     queryKey: ["installment-partner-map", branch],
     enabled: !!branch,
     queryFn: async () => {
-      let q = supabase.from("finance_cases").select("sale_id,partner_id");
+      let q = supabase.from("finance_cases").select("sale_id,partner_id,status,created_at");
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   const { data: partners = [] } = useQuery({
     queryKey: ["partners"],
     queryFn: async () =>
-      fetchAllPages(supabase.from("finance_partners").select("id,name").order("name")),
+      fetchAllPages(supabase.from("finance_partners").select("id,name").order("name"), 1000, {
+        tiebreaker: "id",
+      }),
   });
   const partnerOfSale = useMemo(
-    () => new Map(salePartners.map((c) => [c.sale_id, c.partner_id])),
+    () =>
+      new Map(
+        [...latestPartnerBySale(salePartners).entries()].map(([saleId, c]) => [
+          saleId,
+          c.partner_id,
+        ]),
+      ),
     [salePartners],
   );
   const pname = (id: string | null | undefined) => partners.find((p) => p.id === id)?.name ?? "";
@@ -215,10 +226,13 @@ function Installments() {
       return "overdue";
     return "active";
   };
-  const planDue = (planId: string) =>
-    (rowsByPlan.get(planId) ?? [])
+  const planDue = (planId: string) => {
+    // A cancelled plan owes nothing, even if rows were not cancelled.
+    if (plans.find((p) => p.id === planId)?.status === "cancelled") return 0;
+    return (rowsByPlan.get(planId) ?? [])
       .filter((i) => !i.cancelled)
       .reduce((a, i) => a + Math.max(0, Number(i.amount) - Number(i.paid_amount)), 0);
+  };
 
   const shown = plans.filter((plan) => {
     const status = derivedStatus(plan);

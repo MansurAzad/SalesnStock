@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchAllPages } from "@/lib/paginated-query";
+import { cappedPartnerPending, lineProductLabel, lineQty } from "@/lib/report-math";
 import { PAYMENT_METHODS } from "@/lib/payment-methods";
 import { downloadCsv } from "@/lib/csv";
 import { localDayEndIso, localDayStartIso } from "@/lib/date";
@@ -79,7 +80,10 @@ export const Route = createFileRoute("/_authenticated/finance")({
 function usePartners() {
   return useQuery({
     queryKey: ["partners"],
-    queryFn: async () => fetchAllPages(supabase.from("finance_partners").select("*").order("name")),
+    queryFn: async () =>
+      fetchAllPages(supabase.from("finance_partners").select("*").order("name"), 1000, {
+        tiebreaker: "id",
+      }),
   });
 }
 
@@ -189,7 +193,9 @@ function Finance() {
     }
     const { data: lines, error: linesError } = await supabase
       .from("sale_items")
-      .select("item_id,price,inventory_items(imei,products(brand,model,variant))")
+      .select(
+        "item_id,product_id,qty,price,products(brand,model,variant),inventory_items(imei,products(brand,model,variant))",
+      )
       .eq("sale_id", c.sale_id);
     if (linesError || !lines?.length) {
       toast.error(linesError?.message ?? "No sale items found");
@@ -205,6 +211,18 @@ function Finance() {
       branch_id: sale.branch_id,
       caseStatus: c.status,
     };
+    // Quantity/button/accessory lines have no IMEI to swap — say
+    // so clearly instead of silently dropping them from the list.
+    const quantityLines = lines.filter((l) => !l.item_id);
+    if (quantityLines.length > 0) {
+      toast.info(
+        `${quantityLines
+          .map((l) => `${lineProductLabel(l)} x${lineQty(l)}`)
+          .join(
+            ", ",
+          )} — quantity/button/accessory lines cannot be IMEI-swapped and are not in the swap list.`,
+      );
+    }
     const mapped: CashSaleLine[] = lines
       .filter((l) => l.item_id)
       .map((l) => ({
@@ -214,7 +232,11 @@ function Finance() {
         label: productLabel(l.inventory_items?.products ?? null),
       }));
     if (!mapped.length) {
-      toast.error("No sale items found");
+      toast.error(
+        quantityLines.length > 0
+          ? "This sale has only quantity/button/accessory lines — nothing IMEI-swappable."
+          : "No sale items found",
+      );
       return;
     }
     const firstLine = mapped[0];
@@ -271,7 +293,7 @@ function Finance() {
       if (partnerFilter !== "any") q = q.eq("partner_id", partnerFilter);
       if (from) q = q.gte("created_at", localDayStartIso(from));
       if (to) q = q.lte("created_at", localDayEndIso(to));
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   const shown = cases.filter(
@@ -301,7 +323,11 @@ function Finance() {
         Phone: c.customer_phone ?? "",
         Invoice: c.sales?.invoice_no ?? "",
         Amount: Number(c.amount),
-        Received: financeCaseReceived(c) ?? 0,
+        // Reversed receipts are NOT in Received (summing that
+        // column must give money actually kept); they get their
+        // own column.
+        Received: c.status === "settled" ? (financeCaseReceived(c) ?? 0) : 0,
+        "Received (reversed)": c.status === "reversed" ? (financeCaseReceived(c) ?? 0) : 0,
         "Partner fee": Number(c.commission),
         Status: c.status,
       })),
@@ -318,14 +344,27 @@ function Finance() {
     queryFn: async () => {
       let q = supabase
         .from("finance_cases")
-        .select("amount")
+        .select("amount,status,sale_id,sales(total,paid,status)")
         .eq("status", "pending")
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
-  const pendingTotal = receivable.reduce((a, c) => a + Number(c.amount), 0);
+  const pendingTotal = cappedPartnerPending(
+    receivable.map((c) => ({
+      sale_id: c.sale_id,
+      amount: Number(c.amount),
+      status: c.status,
+      sales: c.sales
+        ? {
+            total: Number(c.sales.total),
+            paid: Number(c.sales.paid),
+            status: c.sales.status,
+          }
+        : null,
+    })),
+  ).amount;
 
   async function settle(id: string, amount: number) {
     if (

@@ -68,6 +68,8 @@ export type BranchDailySummary = {
   expenses: number;
   /** Gross profit: sales total − COGS (before expenses). */
   profit: number;
+  /** Sold units with zero/unknown cost — profit is overstated. */
+  zeroCostUnits?: number;
   /** Phones/accessories in stock at generation time. */
   inStockCount: number;
   /** Purchase-cost value of the current stock. */
@@ -107,6 +109,7 @@ export function dailyBranchDataToSummary(
     partnerReceivable: data.partnerPending.total,
     expenses: data.cash.expenses,
     profit: data.sales.total - data.sales.cogs,
+    zeroCostUnits: data.sales.zeroCostUnits,
     inStockCount: data.stockOnHand.qty,
     inStockValue: data.stockOnHand.costValue,
   };
@@ -220,6 +223,15 @@ export function summaryRows(summary: BranchDailySummary): SummaryRow[] {
       value: formatBdt(summary.profit),
       highlight: summary.profit !== 0,
     },
+    ...((summary.zeroCostUnits ?? 0) > 0
+      ? [
+          {
+            label: "Warning: zero-cost units sold (profit overstated)",
+            value: String(summary.zeroCostUnits),
+            highlight: true,
+          },
+        ]
+      : []),
     { label: "In stock (at generation)", value: `${summary.inStockCount} pcs` },
     { label: "Stock value (cost)", value: formatBdt(summary.inStockValue) },
   ];
@@ -283,6 +295,9 @@ export function branchDailySummaryText(summary: BranchDailySummary): string {
     `Partner owes us (pending cases): ${formatBdt(summary.partnerReceivable)}`,
     `Expenses: ${formatBdt(summary.expenses)}`,
     `Gross profit today (before expenses): ${formatBdt(summary.profit)}`,
+    ...((summary.zeroCostUnits ?? 0) > 0
+      ? [`Warning: zero-cost units sold (profit overstated): ${summary.zeroCostUnits}`]
+      : []),
     `In stock (at generation): ${summary.inStockCount} pcs (${formatBdt(summary.inStockValue)})`,
   ];
   if (summary.dealer) {

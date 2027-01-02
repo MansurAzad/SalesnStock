@@ -83,10 +83,19 @@ function salesTable(b: BranchNightlyReport): Table {
     rows: b.sales.map((s) => [
       s.invoice + (s.status === "returned" ? " (ফেরত)" : ""),
       `${s.customer}${s.products !== "—" ? ` · ${s.products}` : ""}`,
-      s.type === "installment" ? "কিস্তি" : s.type === "cash" ? "নগদ" : s.type,
+      s.type === "installment"
+        ? "কিস্তি"
+        : s.type === "cash"
+          ? "নগদ"
+          : s.type === "customer_credit"
+            ? "বাকি"
+            : s.type === "retailer_credit"
+              ? "রিটেইলার"
+              : s.type,
       formatTaka(s.total),
       formatTaka(s.paid),
-      formatTaka(s.due),
+      // বাকি column = customer due only; partner/retailer annotated.
+      `${formatTaka(s.customerDue)}${s.partnerDue > 0 ? ` (পার্টনার ${formatTaka(s.partnerDue)})` : ""}${s.retailerDue > 0 ? ` (রিটেইলার ${formatTaka(s.retailerDue)})` : ""}`,
     ]),
     totalRow: [
       "মোট",
@@ -94,7 +103,7 @@ function salesTable(b: BranchNightlyReport): Table {
       "",
       formatTaka(b.salesTotals.total),
       formatTaka(b.salesTotals.paid),
-      formatTaka(b.salesTotals.due),
+      `${formatTaka(b.salesTotals.customerDue)}${b.salesTotals.partnerDue > 0 ? ` (পার্টনার ${formatTaka(b.salesTotals.partnerDue)})` : ""}${b.salesTotals.retailerDue > 0 ? ` (রিটেইলার ${formatTaka(b.salesTotals.retailerDue)})` : ""}`,
     ],
     emptyText: "আজ কোনো বিক্রি নেই",
   };
@@ -212,6 +221,13 @@ function branchSummaryLines(b: BranchNightlyReport, includeCost: boolean): [stri
   const lines: [string, string][] = [
     ["আজকের বিক্রি", `${b.salesTotals.count}টি · ${formatTaka(b.salesTotals.total)}`],
     ["জমা হয়েছে", formatTaka(b.salesTotals.paid)],
+    ["আজকের বিক্রির গ্রাহক বাকি", formatTaka(b.salesTotals.customerDue)],
+    ...(b.salesTotals.partnerDue > 0
+      ? [["আজকের বিক্রির পার্টনার পাওনা", formatTaka(b.salesTotals.partnerDue)] as [string, string]]
+      : []),
+    ...(b.salesTotals.retailerDue > 0
+      ? [["আজকের বিক্রির রিটেইলার বাকি", formatTaka(b.salesTotals.retailerDue)] as [string, string]]
+      : []),
     ["আজকের খরচ", formatTaka(b.expenseTotal)],
     [
       "স্টক, তৈরির সময় (বিক্রয়মূল্য)",
@@ -840,14 +856,14 @@ function combinedCategoryTable(c: CombinedNightlyReport, category: ReportCategor
           String(b.salesTotals.count),
           formatTaka(b.salesTotals.total),
           formatTaka(b.salesTotals.paid),
-          formatTaka(b.salesTotals.due),
+          `${formatTaka(b.salesTotals.customerDue)}${b.salesTotals.partnerDue > 0 ? ` (পার্টনার ${formatTaka(b.salesTotals.partnerDue)})` : ""}`,
         ]),
         totalRow: [
           "সর্বমোট",
           String(t.salesCount),
           formatTaka(t.salesTotal),
           formatTaka(t.salesPaid),
-          formatTaka(t.salesDue),
+          `${formatTaka(t.salesCustomerDue)}${t.salesPartnerDue > 0 ? ` (পার্টনার ${formatTaka(t.salesPartnerDue)})` : ""}`,
         ],
         emptyText: "কোনো শাখা নেই",
       };

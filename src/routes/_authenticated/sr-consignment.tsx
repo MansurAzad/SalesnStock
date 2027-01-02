@@ -16,6 +16,7 @@ import { useT } from "@/lib/i18n";
 import { useOnline } from "@/lib/offline";
 import { fetchRetailerAssignments, fetchRetailers, fetchSrUsers } from "@/lib/retailers";
 import { downloadXlsx } from "@/lib/xlsx";
+import { fetchAllPages } from "@/lib/paginated-query";
 import {
   acceptLiability,
   acknowledgeConsignment,
@@ -101,16 +102,16 @@ function SrConsignmentPage() {
   const productsQ = useQuery({
     queryKey: ["all-products-chart"],
     enabled: manage,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("products")
-        .select("id,brand,model,variant,kind")
-        .order("brand")
-        .order("model")
-        .limit(1000);
-      if (error) throw error;
-      return data ?? [];
-    },
+    queryFn: async () =>
+      fetchAllPages(
+        supabase
+          .from("products")
+          .select("id,brand,model,variant,kind")
+          .order("brand")
+          .order("model"),
+        1000,
+        { tiebreaker: "id" },
+      ),
   });
   const [chartProduct, setChartProduct] = useState("");
   const [chartType, setChartType] = useState<"percent" | "fixed">("fixed");
@@ -311,6 +312,16 @@ function SrConsignmentPage() {
       ) : null}
       {dashQ.isLoading ? <p className="text-sm">{t("Loading…")}</p> : null}
       {dashQ.error ? <p className="text-sm text-destructive">{errText(dashQ.error)}</p> : null}
+      {dash &&
+      ((dash.custody?.length ?? 0) >= 200 ||
+        (dash.settlements?.length ?? 0) >= 100 ||
+        (dash.liabilities?.length ?? 0) >= 200) ? (
+        <Card className="border-amber-500/50 p-3 text-sm">
+          {t(
+            "List truncated at the server limit — narrow the SR/date filter to see everything. Summary totals are complete.",
+          )}
+        </Card>
+      ) : null}
 
       {manage ? (
         <Card className="grid gap-2 p-3 sm:grid-cols-4">

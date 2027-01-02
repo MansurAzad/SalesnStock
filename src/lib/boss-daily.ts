@@ -1,9 +1,10 @@
 import { supabase } from "@/integrations/supabase/client";
 import { dhakaDate, dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
-import { fetchAllPages } from "@/lib/paginated-query";
+import { fetchAllPages, untypedFrom } from "@/lib/paginated-query";
 import { netSalesBreakdown, type PartnerCaseRow } from "@/lib/sales-breakdown";
 import { fetchItemCosts } from "@/lib/cost";
 import { dailyCashRow } from "@/lib/daily-cash-row";
+import { cappedPartnerPending, isZeroCostLine, lineCost, lineQty } from "@/lib/report-math";
 
 /**
  * Boss dashboard — Phase 1 data layer (daily screens only).
@@ -81,6 +82,8 @@ export async function fetchBossBranches(): Promise<BossBranch[]> {
       .eq("active", true)
       .order("is_dealer_house", { ascending: false })
       .order("name"),
+    1000,
+    { tiebreaker: "id" },
   );
   return rows.map((b) => ({
     id: b.id as string,
@@ -124,6 +127,13 @@ export function bossToday(): string {
 
 export type DailySaleItemRow = {
   price: number | string;
+  /** Quantity/button/accessory lines: pieces on the line (IMEI = 1). */
+  qty?: number | string | null;
+  /** Quantity lines only: cost per piece. Never fetched for managers. */
+  unit_cost?: number | string | null;
+  item_id?: string | null;
+  product_id?: string | null;
+  products?: { brand?: string | null; model?: string | null; variant?: string | null } | null;
   inventory_items?: {
     id?: string;
     /** Merged from the inventory_item_costs RPC (0091), never selected. */
@@ -174,10 +184,12 @@ export type DailySalesSummary = {
   receivable: number;
   /** Number of non-returned invoices. */
   count: number;
-  /** Phones sold (sale-item rows on non-returned sales). */
+  /** Units sold (qty summed — a 20-pc button-phone line counts 20). */
   phones: number;
-  /** Σ purchase_price of the phones sold — COGS, same definition as Reports. */
+  /** Σ line cost — IMEI purchase_price + unit_cost*qty quantity lines. */
   cogs: number;
+  /** Sold units with zero/unknown cost — profit is overstated. */
+  zeroCostUnits: number;
 };
 
 export type DailyTotals = {
@@ -217,10 +229,12 @@ export function aggregateDailySales(
   const active = sales.filter((s) => s.status !== "returned");
   let phones = 0;
   let cogs = 0;
+  let zeroCostUnits = 0;
   for (const s of active) {
     for (const item of s.sale_items ?? []) {
-      phones += 1;
-      cogs += Number(item.inventory_items?.purchase_price ?? 0);
+      phones += lineQty(item);
+      cogs += lineCost(item);
+      if (isZeroCostLine(item)) zeroCostUnits += lineQty(item);
     }
   }
   return {
@@ -230,6 +244,7 @@ export function aggregateDailySales(
     count: breakdown.count,
     phones,
     cogs,
+    zeroCostUnits,
   };
 }
 
@@ -411,10 +426,13 @@ export type StockOnHandRow = {
 };
 
 export type StockOnHandSummary = {
-  /** Sellable phones on the shelf right now. */
+  /** Sellable units right now (IMEI phones + quantity stock). */
   qty: number;
-  /** Their cost value (Σ purchase_price). */
+  /** Cost value (IMEI purchase_price + quantity avg_cost*qty). */
   costValue: number;
+  /** Quantity/button/accessory part of qty/costValue. */
+  quantityQty: number;
+  quantityCostValue: number;
   /** Their retail value (Σ sale_price). */
   retailValue: number;
   damagedQty: number;
@@ -428,6 +446,8 @@ export function aggregateStockOnHand(rows: readonly StockOnHandRow[]): StockOnHa
   return {
     qty: sum((r) => r.qty),
     costValue: sum((r) => r.cost_value),
+    quantityQty: 0,
+    quantityCostValue: 0,
     retailValue: sum((r) => r.retail_value),
     damagedQty: sum((r) => r.damaged_qty),
     inTransitQty: sum((r) => r.in_transit_qty),
@@ -465,6 +485,12 @@ export type FinanceCaseRow = {
   id: string;
   amount: number | string;
   status: string;
+  sale_id?: string | null;
+  sales?: {
+    total?: number | string | null;
+    paid?: number | string | null;
+    status?: string | null;
+  } | null;
 };
 
 export type PartnerPendingSummary = {
@@ -475,11 +501,24 @@ export type PartnerPendingSummary = {
 
 /** Pending partner receivable from finance_cases rows (status = 'pending'). */
 export function aggregatePartnerPending(cases: readonly FinanceCaseRow[]): PartnerPendingSummary {
-  const pending = cases.filter((c) => c.status === "pending");
-  return {
-    total: pending.reduce((a, c) => a + Number(c.amount), 0),
-    count: pending.length,
-  };
+  // Capped per sale at total - paid (shared across cases); a
+  // returned sale owes 0. Legacy rows without the linked sale
+  // keep the uncapped sum.
+  const capped = cappedPartnerPending(
+    cases.map((c) => ({
+      sale_id: c.sale_id ?? null,
+      amount: Number(c.amount),
+      status: c.status,
+      sales: c.sales
+        ? {
+            total: Number(c.sales.total ?? 0),
+            paid: Number(c.sales.paid ?? 0),
+            status: c.sales.status ?? null,
+          }
+        : null,
+    })),
+  );
+  return { total: capped.amount, count: capped.count };
 }
 
 export type DailyProfitInput = {
@@ -637,12 +676,14 @@ async function fetchSalesToday(branchId: string, date: string) {
     supabase
       .from("sales")
       .select(
-        "id,total,paid,status,sale_items(price, inventory_items(id, products(brand,model,variant)))",
+        "id,total,paid,status,sale_items(price,qty,unit_cost,item_id,product_id,products(brand,model,variant),inventory_items(id,products(brand,model,variant)))",
       )
       .eq("branch_id", branchId)
       .gte("created_at", dhakaDayStartIso(date))
       .lte("created_at", dhakaDayEndIso(date))
       .order("created_at", { ascending: false }),
+    1000,
+    { tiebreaker: "id" },
   );
   return mergeSaleItemCosts(rows as unknown as DailySaleRow[]);
 }
@@ -654,36 +695,62 @@ async function fetchSalesToday(branchId: string, date: string) {
  * book, stock_reconciliation for movement, customer_dues for dues).
  */
 export async function fetchDailyBranch(branchId: string, date: string): Promise<DailyBranchData> {
-  const [salesRows, cashRows, reconRows, onHandRows, dueRows, caseRows, purchaseRows, txRows] =
-    await Promise.all([
-      fetchSalesToday(branchId, date),
-      supabase.rpc("daily_cash_reconciliation", { _branch: branchId, _day: date }),
-      supabase.rpc("stock_reconciliation", { _branch: branchId, _from: date, _to: date }),
-      supabase.rpc("stock_on_hand", { _branch: branchId }),
-      supabase.rpc("customer_dues", { _branch: branchId }),
-      fetchAllPages(
-        supabase.from("finance_cases").select("id,amount,status,sale_id").eq("branch_id", branchId),
-      ),
-      fetchAllPages(
-        supabase
-          .from("purchases")
-          .select("id,total,paid")
-          .eq("branch_id", branchId)
-          .gte("created_at", dhakaDayStartIso(date))
-          .lte("created_at", dhakaDayEndIso(date)),
-      ),
-      // A-H4: profit expenses need the category split the cash RPC
-      // bucket does not carry.
-      fetchAllPages(
-        supabase
-          .from("transactions")
-          .select("kind,amount,category")
-          .eq("branch_id", branchId)
-          .eq("kind", "expense")
-          .gte("created_at", dhakaDayStartIso(date))
-          .lte("created_at", dhakaDayEndIso(date)),
-      ),
-    ]);
+  const [
+    salesRows,
+    cashRows,
+    reconRows,
+    onHandRows,
+    dueRows,
+    caseRows,
+    purchaseRows,
+    txRows,
+    qtyStockRows,
+  ] = await Promise.all([
+    fetchSalesToday(branchId, date),
+    supabase.rpc("daily_cash_reconciliation", { _branch: branchId, _day: date }),
+    supabase.rpc("stock_reconciliation", { _branch: branchId, _from: date, _to: date }),
+    supabase.rpc("stock_on_hand", { _branch: branchId }),
+    supabase.rpc("customer_dues", { _branch: branchId }),
+    fetchAllPages(
+      supabase
+        .from("finance_cases")
+        .select("id,amount,status,sale_id,sales(total,paid,status)")
+        .eq("branch_id", branchId),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    fetchAllPages(
+      supabase
+        .from("purchases")
+        .select("id,total,paid")
+        .eq("branch_id", branchId)
+        .gte("created_at", dhakaDayStartIso(date))
+        .lte("created_at", dhakaDayEndIso(date)),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    // A-H4: profit expenses need the category split the cash RPC
+    // bucket does not carry.
+    fetchAllPages(
+      supabase
+        .from("transactions")
+        .select("kind,amount,category")
+        .eq("branch_id", branchId)
+        .eq("kind", "expense")
+        .gte("created_at", dhakaDayStartIso(date))
+        .lte("created_at", dhakaDayEndIso(date)),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    // Quantity/button/accessory stock (stock_on_hand is IMEI only).
+    fetchAllPages<unknown>(
+      untypedFrom(supabase, "accessory_stock")
+        .select("id,qty_on_hand,qty_damaged,products(sale_price)")
+        .eq("branch_id", branchId),
+      1000,
+      { tiebreaker: "id" },
+    ).catch(() => [] as unknown[]),
+  ]);
   for (const r of [cashRows, reconRows, onHandRows, dueRows]) {
     if (r.error) throw r.error;
   }
@@ -696,6 +763,34 @@ export async function fetchDailyBranch(branchId: string, date: string): Promise<
     (reconRows.data ?? []) as unknown as StockReconRow[],
   );
   const stockOnHand = aggregateStockOnHand((onHandRows.data ?? []) as StockOnHandRow[]);
+  {
+    const qtyRows = qtyStockRows as unknown as {
+      id: string;
+      qty_on_hand: number | string;
+      qty_damaged: number | string;
+      products?: { sale_price?: number | string | null } | null;
+    }[];
+    if (qtyRows.length > 0) {
+      const { data: costData } = await (
+        supabase as unknown as {
+          rpc: (
+            n: string,
+            a: Record<string, unknown>,
+          ) => Promise<{ data: { id: string; avg_cost: number | string }[] | null }>;
+        }
+      ).rpc("accessory_costs", { _ids: qtyRows.map((r) => r.id) });
+      const costs = new Map((costData ?? []).map((c) => [c.id, Number(c.avg_cost ?? 0)]));
+      for (const r of qtyRows) {
+        const q = Number(r.qty_on_hand ?? 0);
+        stockOnHand.quantityQty += q;
+        stockOnHand.quantityCostValue += q * (costs.get(r.id) ?? 0);
+        stockOnHand.qty += q;
+        stockOnHand.costValue += q * (costs.get(r.id) ?? 0);
+        stockOnHand.retailValue += q * Number(r.products?.sale_price ?? 0);
+        stockOnHand.damagedQty += Number(r.qty_damaged ?? 0);
+      }
+    }
+  }
   const dues = aggregateCustomerDues((dueRows.data ?? []) as CustomerDueRow[]);
   const partnerPending = aggregatePartnerPending(caseRows as unknown as FinanceCaseRow[]);
   const purchases = aggregatePurchases(purchaseRows as { total: number; paid: number }[]);
@@ -740,6 +835,8 @@ export async function fetchDailyTotals(branchId: string, date: string): Promise<
         .gte("created_at", dhakaDayStartIso(date))
         .lte("created_at", dhakaDayEndIso(date))
         .order("created_at", { ascending: false }),
+      1000,
+      { tiebreaker: "id" },
     ),
     supabase.rpc("daily_cash_reconciliation", { _branch: branchId, _day: date }),
   ]);
@@ -776,7 +873,8 @@ export type ManagerDailySaleRow = {
   total: number | string;
   paid: number | string;
   status: string;
-  sale_items?: readonly { price: number | string }[] | null;
+  sale_items?:
+    readonly { price: number | string; qty?: number | string | null | undefined }[] | null;
 };
 
 export type ManagerDailySales = {
@@ -788,7 +886,7 @@ export type ManagerDailySales = {
   receivable: number;
   /** Number of non-returned invoices. */
   count: number;
-  /** Phones sold (sale-item rows on non-returned sales). */
+  /** Units sold (qty summed; quantity lines count their pieces). */
   phones: number;
 };
 
@@ -805,7 +903,7 @@ export function aggregateManagerDailySales(
   const breakdown = netSalesBreakdown(sales, cases);
   const active = sales.filter((s) => s.status !== "returned");
   let phones = 0;
-  for (const s of active) phones += (s.sale_items ?? []).length;
+  for (const s of active) for (const item of s.sale_items ?? []) phones += lineQty(item);
   return {
     total: breakdown.total,
     paid: breakdown.paid,
@@ -836,11 +934,13 @@ async function fetchManagerSalesToday(branchId: string, date: string) {
   const rows = await fetchAllPages(
     supabase
       .from("sales")
-      .select("id,total,paid,status,sale_items(price)")
+      .select("id,total,paid,status,sale_items(price,qty)")
       .eq("branch_id", branchId)
       .gte("created_at", dhakaDayStartIso(date))
       .lte("created_at", dhakaDayEndIso(date))
       .order("created_at", { ascending: false }),
+    1000,
+    { tiebreaker: "id" },
   );
   return rows as unknown as ManagerDailySaleRow[];
 }
@@ -862,7 +962,12 @@ export async function fetchManagerDailyBranch(
     supabase.rpc("daily_cash_reconciliation", { _branch: branchId, _day: date }),
     supabase.rpc("customer_dues", { _branch: branchId }),
     fetchAllPages(
-      supabase.from("finance_cases").select("id,amount,status,sale_id").eq("branch_id", branchId),
+      supabase
+        .from("finance_cases")
+        .select("id,amount,status,sale_id,sales(total,paid,status)")
+        .eq("branch_id", branchId),
+      1000,
+      { tiebreaker: "id" },
     ),
   ]);
   for (const r of [cashRows, dueRows]) {
@@ -902,6 +1007,8 @@ export async function fetchDealerHouse(branchId: string, date: string): Promise<
         .gte("created_at", dhakaDayStartIso(date))
         .lte("created_at", dhakaDayEndIso(date))
         .order("created_at", { ascending: false }),
+      1000,
+      { tiebreaker: "id" },
     ),
   ]);
   for (const r of [reconRows, onHandRows]) {

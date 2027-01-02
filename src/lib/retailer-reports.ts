@@ -69,6 +69,8 @@ export type AssignmentReportRow = {
   closing: number;
   overdue: number;
   last_transaction: string | null;
+  /** Inactive assignments stay visible (due may remain) but flagged. */
+  active: boolean;
 };
 
 export type RetailerBalanceRow = {
@@ -135,13 +137,19 @@ export function assignmentReportRows(input: {
   const retailerById = new Map(input.retailers.map((r) => [r.id, r]));
   const search = filters.search.trim().toLowerCase();
 
-  // Current overdue per assignment (unpaid invoices past due date).
+  // Overdue AS OF period end: later sales/collections must not change
+  // a past period's overdue figure.
+  const asOf = filters.to || input.today;
+  const collectionsAsOf = input.collections.filter(
+    (c) => (c.collected_on ?? "").slice(0, 10) <= asOf,
+  );
+  const collectionIdsAsOf = new Set(collectionsAsOf.map((c) => c.id));
   const overdueByAssignment = new Map<string, number>();
   for (const reminder of dueReminders(
-    input.sales,
-    input.allocations,
-    input.today,
-    input.collections,
+    input.sales.filter((sale) => (sale.created_at ?? "").slice(0, 10) <= asOf),
+    input.allocations.filter((a) => collectionIdsAsOf.has(a.collection_id)),
+    asOf,
+    collectionsAsOf,
     input.writeOffAllocations ?? [],
   )) {
     const id = reminder.sale.assignment_id;
@@ -182,9 +190,10 @@ export function assignmentReportRows(input: {
       if (filters.to && day > filters.to) continue;
       if (!last || day > last) last = day;
       const net = num(entry.debit) - num(entry.credit);
-      if (filters.from && day < filters.from) {
+      if (entry.entry_type === "opening") {
+        // Opening due is opening even when dated inside the period.
         opening += net;
-      } else if (!filters.from && entry.entry_type === "opening") {
+      } else if (filters.from && day < filters.from) {
         opening += net;
       } else if (entry.entry_type === "sale") {
         sales += num(entry.debit) - num(entry.credit);
@@ -213,6 +222,7 @@ export function assignmentReportRows(input: {
       closing,
       overdue,
       last_transaction: last,
+      active: assignment.active !== false,
     });
   }
   return rows.sort((a, b) => b.closing - a.closing || a.shop_name.localeCompare(b.shop_name));
@@ -522,6 +532,7 @@ export function statementInRange(
     .slice()
     .sort(
       (a, b) =>
+        entryDay(a).localeCompare(entryDay(b)) ||
         (a.entry_type === "opening" ? 0 : 1) - (b.entry_type === "opening" ? 0 : 1) ||
         a.created_at.localeCompare(b.created_at) ||
         a.id.localeCompare(b.id),
@@ -564,6 +575,7 @@ export function balanceListSheet(rows: readonly RetailerBalanceRow[]): XlsxSheet
     opening: round2(rows.reduce((s, r) => s + r.opening, 0)),
     sales: round2(rows.reduce((s, r) => s + r.sales, 0)),
     collections: round2(rows.reduce((s, r) => s + r.collections, 0)),
+    other: round2(rows.reduce((s, r) => s + r.other, 0)),
     closing: round2(rows.reduce((s, r) => s + r.closing, 0)),
     overdue: round2(rows.reduce((s, r) => s + r.overdue, 0)),
   };
@@ -603,7 +615,7 @@ export function balanceListSheet(rows: readonly RetailerBalanceRow[]): XlsxSheet
       totals.opening,
       totals.sales,
       totals.collections,
-      "",
+      totals.other,
       totals.closing,
       totals.overdue,
       "",

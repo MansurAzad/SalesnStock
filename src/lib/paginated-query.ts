@@ -41,3 +41,25 @@ export async function fetchAllPages<T>(
     if (page.length < pageSize) return rows;
   }
 }
+
+/**
+ * Tables missing from the generated Database types (e.g.
+ * accessory_stock) still need typed-enough queries. This returns a
+ * minimal chainable builder; callers cast rows to their row type.
+ */
+export type UntypedResult = {
+  data: unknown[] | null;
+  error: { message: string } | null;
+  count: number | null;
+};
+export type UntypedQuery = PromiseLike<UntypedResult> & {
+  select: (columns: string, options?: object) => UntypedQuery;
+  eq: (column: string, value: unknown) => UntypedQuery;
+  in: (column: string, values: readonly unknown[]) => UntypedQuery;
+  order: (column: string, options?: { ascending?: boolean }) => UntypedQuery;
+  limit: (count: number) => UntypedQuery;
+  range: (from: number, to: number) => PromiseLike<UntypedResult>;
+};
+export function untypedFrom(client: unknown, table: string): UntypedQuery {
+  return (client as { from: (t: string) => UntypedQuery }).from(table);
+}

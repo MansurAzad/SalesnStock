@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { netSalesBreakdown } from "@/lib/sales-breakdown";
+import { cappedPartnerPending } from "@/lib/report-math";
 import { dhakaDate, dhakaDayStartIso } from "@/lib/date";
 import { buildWidgetTotals, postWidgetTotals } from "@/lib/widget-data";
 
@@ -71,7 +72,9 @@ function Dashboard() {
         // transaction history on every dashboard load for a number that
         // is not a balance was the other half of the problem.
         .gte("created_at", monthStart.toISOString());
-      const finBase = supabase.from("finance_cases").select("id,amount,status,sale_id");
+      const finBase = supabase
+        .from("finance_cases")
+        .select("id,amount,status,sale_id,sales(total,paid,status)");
       const expBase = supabase.from("expenses").select("id,amount,status").eq("status", "pending");
 
       const salesQ = scoped ? salesBase.eq("branch_id", branch) : salesBase;
@@ -82,12 +85,12 @@ function Dashboard() {
       const expQ = scoped ? expBase.eq("branch_id", branch) : expBase;
 
       const [sales, stock, inst, tx, fin, exp, ageing, low] = await Promise.all([
-        fetchAllPages(salesQ),
+        fetchAllPages(salesQ, 1000, { tiebreaker: "id" }),
         stockQ,
-        fetchAllPages(instQ),
-        fetchAllPages(txQ),
-        fetchAllPages(finQ),
-        fetchAllPages(expQ),
+        fetchAllPages(instQ, 1000, { tiebreaker: "id" }),
+        fetchAllPages(txQ, 1000, { tiebreaker: "id" }),
+        fetchAllPages(finQ, 1000, { tiebreaker: "id" }),
+        fetchAllPages(expQ, 1000, { tiebreaker: "id" }),
         supabase.rpc("kisti_ageing", { _branch: scoped ? branch : null }),
         supabase.rpc("low_stock_products", { _branch: scoped ? branch : null }),
       ]);
@@ -123,11 +126,13 @@ function Dashboard() {
 
       return {
         todaySales: todayBreakdown.total,
-        todayPaid: todayBreakdown.paid,
+        todayPaid: todayBreakdown.paidAtSale,
+        todaySettled: todayBreakdown.settled,
         todayReceivable: todayBreakdown.receivable,
         todayOtherDue: todayBreakdown.otherDue,
         monthSales: monthBreakdown.total,
-        monthPaid: monthBreakdown.paid,
+        monthPaid: monthBreakdown.paidAtSale,
+        monthSettled: monthBreakdown.settled,
         monthReceivable: monthBreakdown.receivable,
         monthOtherDue: monthBreakdown.otherDue,
         stock: stock.count ?? 0,
@@ -136,9 +141,21 @@ function Dashboard() {
         upcoming: upcomingTotal,
         ledgerNet,
         pendingFinance: fin.filter((x) => x.status === "pending").length,
-        pendingFinanceAmount: fin
-          .filter((x) => x.status === "pending")
-          .reduce((a, x) => a + Number(x.amount), 0),
+        // Capped per sale at total - paid; returned sales owe 0.
+        pendingFinanceAmount: cappedPartnerPending(
+          fin.map((x) => ({
+            sale_id: x.sale_id,
+            amount: Number(x.amount),
+            status: x.status,
+            sales: x.sales
+              ? {
+                  total: Number(x.sales.total),
+                  paid: Number(x.sales.paid),
+                  status: x.sales.status,
+                }
+              : null,
+          })),
+        ).amount,
         pendingExpenses: exp.length,
         pendingExpenseAmount: exp.reduce((a, x) => a + Number(x.amount), 0),
         ageing: ageing.data ?? [],
@@ -177,7 +194,10 @@ function Dashboard() {
       value: taka(data?.todaySales),
       to: "/sales",
       sub: [
-        { label: "Cash / down payments collected", value: taka(data?.todayPaid) },
+        { label: "Collected at sale (down payments)", value: taka(data?.todayPaid) },
+        ...((data?.todaySettled ?? 0) > 0
+          ? [{ label: "Partner settled (whenever settled)", value: taka(data?.todaySettled) }]
+          : []),
         { label: "Partner receivables", value: taka(data?.todayReceivable) },
         ...((data?.todayOtherDue ?? 0) > 0
           ? [{ label: "Customer due", value: taka(data?.todayOtherDue) }]
@@ -189,7 +209,10 @@ function Dashboard() {
       value: taka(data?.monthSales),
       to: "/sales",
       sub: [
-        { label: "Cash / down payments collected", value: taka(data?.monthPaid) },
+        { label: "Collected at sale (down payments)", value: taka(data?.monthPaid) },
+        ...((data?.monthSettled ?? 0) > 0
+          ? [{ label: "Partner settled (whenever settled)", value: taka(data?.monthSettled) }]
+          : []),
         { label: "Partner receivables", value: taka(data?.monthReceivable) },
         ...((data?.monthOtherDue ?? 0) > 0
           ? [{ label: "Customer due", value: taka(data?.monthOtherDue) }]

@@ -107,6 +107,16 @@ function CustomerDetail() {
               ),
           )
         : [];
+      const writeoffRows = await fetchAllPages(
+        supabase
+          .from("customer_collections" as never)
+          .select("amount")
+          .eq("customer_id", customerId)
+          .eq("kind", "write_off")
+          .eq("status", "active"),
+        1000,
+        { tiebreaker: "id" },
+      ).catch(() => [] as { amount: number | string }[]);
       const [preference, consentHistory, followUps, reminders] = await Promise.all([
         supabase
           .from("due_reminder_preferences")
@@ -154,6 +164,10 @@ function CustomerDetail() {
         plans,
         installments: insts,
         financeCases,
+        writeoffs: (writeoffRows as { amount: number | string }[]).reduce(
+          (a, r) => a + Number(r.amount ?? 0),
+          0,
+        ),
         reminderPreference: preference.data,
         consentHistory,
         followUps,
@@ -198,7 +212,13 @@ function CustomerDetail() {
     sales,
     financeCases,
   );
-  const outstanding = customerOutstanding(totalBought, totalPaid, kistiPaid, partnerFinanced);
+  const outstanding = customerOutstanding(
+    totalBought,
+    totalPaid,
+    kistiPaid,
+    partnerFinanced,
+    data?.writeoffs ?? 0,
+  );
 
   const canEdit =
     !!me &&

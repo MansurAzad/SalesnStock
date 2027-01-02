@@ -114,6 +114,12 @@ export type YearSalesAgg = {
   partner: number;
   /** Kisti sales (sale_type installment). */
   kisti: number;
+  /** Customer due sales (বাকি). */
+  due: number;
+  /** Retailer credit sales. */
+  retailer: number;
+  /** Sold units with zero/unknown cost — profit is overstated. */
+  zeroCostUnits: number;
   /** Sales per month, ascending. */
   byMonth: { month: string; total: number; count: number }[];
 };
@@ -188,6 +194,8 @@ export async function fetchYearTotals(branchId: string, year: YearString): Promi
         .eq("branch_id", branchId)
         .gte("created_at", range.startIso)
         .lte("created_at", range.endIso),
+      1000,
+      { tiebreaker: "id" },
     ),
     fetchAllPages(
       supabase
@@ -196,6 +204,8 @@ export async function fetchYearTotals(branchId: string, year: YearString): Promi
         .eq("branch_id", branchId)
         .gte("created_at", range.startIso)
         .lte("created_at", range.endIso),
+      1000,
+      { tiebreaker: "id" },
     ),
   ]);
   return {

@@ -95,6 +95,20 @@ export type MonthlyRunResult = {
 
 type DealerFetch = { section: DealerNightlySection | null; error: string | null };
 
+async function fetchWriteoffs(admin: Admin, branchId: string) {
+  const { data } = await (
+    admin as unknown as {
+      rpc: (
+        n: string,
+        a: Record<string, unknown>,
+      ) => Promise<{
+        data: { sale_id: string; written_off: number | string }[] | null;
+      }>;
+    }
+  ).rpc("customer_credit_writeoffs", { _branch: branchId });
+  return new Map((data ?? []).map((r) => [r.sale_id, Number(r.written_off ?? 0)]));
+}
+
 async function fetchBranchReport(
   admin: Admin,
   branch: { id: string; name: string; brand: string | null; is_dealer_house: boolean | null },
@@ -104,17 +118,19 @@ async function fetchBranchReport(
 ): Promise<BranchNightlyReport> {
   const startIso = dhakaDayStartIso(date);
   const endIso = dhakaDayEndIso(date);
-  const [sales, expenses, cases, stock, dues, managerDues] = await Promise.all([
+  const [sales, expenses, cases, stock, dues, managerDues, writeoffsBySale] = await Promise.all([
     fetchAllPages(
       admin
         .from("sales")
         .select(
-          "id,invoice_no,created_at,branch_id,sale_type,payment_method,status,subtotal,discount,total,paid,customers(name,phone),sale_items(price,inventory_items(products(brand,model,variant)))",
+          "id,invoice_no,created_at,branch_id,sale_type,payment_method,status,subtotal,discount,total,paid,customers(name,phone),retailers(shop_name,owner_name,phone),sale_items(price,qty,product_id,products(brand,model,variant),inventory_items(products(brand,model,variant)))",
         )
         .eq("branch_id", branch.id)
         .gte("created_at", startIso)
         .lte("created_at", endIso)
         .order("created_at", { ascending: true }),
+      1000,
+      { tiebreaker: "id" },
     ),
     fetchAllPages(
       admin
@@ -123,6 +139,8 @@ async function fetchBranchReport(
         .eq("branch_id", branch.id)
         .eq("expense_date", date)
         .order("amount", { ascending: false }),
+      1000,
+      { tiebreaker: "id" },
     ),
     fetchAllPages(
       admin
@@ -133,12 +151,15 @@ async function fetchBranchReport(
         .eq("branch_id", branch.id)
         .eq("status", "pending")
         .order("created_at", { ascending: true }),
+      1000,
+      { tiebreaker: "id" },
     ),
     admin.rpc("nightly_stock_on_hand", { _branch: branch.id }),
     // Combined (owner) dues include বাকি; manager branch files use
     // the legacy dues below and never show customer credit.
     admin.rpc("nightly_customer_dues_v2" as never, { _branch: branch.id } as never),
     admin.rpc("nightly_customer_dues", { _branch: branch.id }),
+    fetchWriteoffs(admin, branch.id),
   ]);
   if (stock.error) throw new Error(`stock: ${stock.error.message}`);
   if (dues.error) throw new Error(`dues: ${dues.error.message}`);
@@ -152,6 +173,7 @@ async function fetchBranchReport(
     customerDues: (dues.data ?? []) as unknown as RawCustomerDueRow[],
     managerCustomerDues: (managerDues.data ?? []) as unknown as RawCustomerDueRow[],
     financeCases: cases as unknown as RawFinanceCaseRow[],
+    writeoffsBySale,
     partnerName,
   });
   // 0110: dealer section rides ONLY on the dealer house branch
@@ -341,7 +363,9 @@ export async function runNightlyReports(admin: Admin, date: string): Promise<Nig
     .order("name");
   if (branchesError) throw new Error(`branches: ${branchesError.message}`);
 
-  const partnerRows = await fetchAllPages(admin.from("finance_partners").select("id,name"));
+  const partnerRows = await fetchAllPages(admin.from("finance_partners").select("id,name"), 1000, {
+    tiebreaker: "id",
+  });
   const partnerName = (id: string) =>
     (partnerRows as { id: string; name: string }[]).find((p) => p.id === id)?.name ?? "—";
 
@@ -427,68 +451,89 @@ async function fetchBranchMonthlyReport(
   const { from, to } = monthRange(month);
   const startIso = dhakaDayStartIso(from);
   const endIso = dhakaDayEndIso(to);
-  const [sales, purchases, expenses, transactions, opening, cases, stock, dues, managerDues] =
-    await Promise.all([
-      fetchAllPages(
-        admin
-          .from("sales")
-          .select(
-            "id,invoice_no,created_at,branch_id,sale_type,payment_method,status,subtotal,discount,total,paid,customers(name,phone),sale_items(price,inventory_items(products(brand,model,variant)))",
-          )
-          .eq("branch_id", branch.id)
-          .gte("created_at", startIso)
-          .lte("created_at", endIso)
-          .order("created_at", { ascending: true }),
-      ),
-      fetchAllPages(
-        admin
-          .from("purchases")
-          .select(
-            "id,created_at,branch_id,supplier_invoice,total,paid,returned,suppliers(name,phone),purchase_items(cost,returned,inventory_items(products(brand,model,variant)))",
-          )
-          .eq("branch_id", branch.id)
-          .gte("created_at", startIso)
-          .lte("created_at", endIso)
-          .order("created_at", { ascending: true }),
-      ),
-      fetchAllPages(
-        admin
-          .from("expenses")
-          .select("id,expense_date,category,amount,method,status,note,voucher_no,bill_no")
-          .eq("branch_id", branch.id)
-          .gte("expense_date", from)
-          .lte("expense_date", to)
-          .order("expense_date", { ascending: true }),
-      ),
-      fetchAllPages(
-        admin
-          .from("transactions")
-          .select("kind,amount,method,category")
-          .eq("branch_id", branch.id)
-          .gte("created_at", startIso)
-          .lte("created_at", endIso),
-      ),
+  const [
+    sales,
+    purchases,
+    expenses,
+    transactions,
+    opening,
+    cases,
+    stock,
+    dues,
+    managerDues,
+    writeoffsBySale,
+  ] = await Promise.all([
+    fetchAllPages(
       admin
-        .from("daily_cash_records")
-        .select("day,opening_cash")
+        .from("sales")
+        .select(
+          "id,invoice_no,created_at,branch_id,sale_type,payment_method,status,subtotal,discount,total,paid,customers(name,phone),retailers(shop_name,owner_name,phone),sale_items(price,qty,product_id,products(brand,model,variant),inventory_items(products(brand,model,variant)))",
+        )
         .eq("branch_id", branch.id)
-        .lte("day", from)
-        .order("day", { ascending: false })
-        .limit(1),
-      fetchAllPages(
-        admin
-          .from("finance_cases")
-          .select(
-            "id,created_at,branch_id,partner_id,sale_id,customer_name,customer_phone,amount,status,sales(invoice_no,total,paid,status)",
-          )
-          .eq("branch_id", branch.id)
-          .eq("status", "pending")
-          .order("created_at", { ascending: true }),
-      ),
-      admin.rpc("nightly_stock_on_hand", { _branch: branch.id }),
-      admin.rpc("nightly_customer_dues_v2" as never, { _branch: branch.id } as never),
-      admin.rpc("nightly_customer_dues", { _branch: branch.id }),
-    ]);
+        .gte("created_at", startIso)
+        .lte("created_at", endIso)
+        .order("created_at", { ascending: true }),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    fetchAllPages(
+      admin
+        .from("purchases")
+        .select(
+          "id,created_at,branch_id,supplier_invoice,total,paid,returned,suppliers(name,phone),purchase_items(cost,returned,qty,product_id,products(brand,model,variant),inventory_items(products(brand,model,variant)))",
+        )
+        .eq("branch_id", branch.id)
+        .gte("created_at", startIso)
+        .lte("created_at", endIso)
+        .order("created_at", { ascending: true }),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    fetchAllPages(
+      admin
+        .from("expenses")
+        .select("id,expense_date,category,amount,method,status,note,voucher_no,bill_no")
+        .eq("branch_id", branch.id)
+        .gte("expense_date", from)
+        .lte("expense_date", to)
+        .order("expense_date", { ascending: true }),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    fetchAllPages(
+      admin
+        .from("transactions")
+        .select("kind,amount,method,category")
+        .eq("branch_id", branch.id)
+        .gte("created_at", startIso)
+        .lte("created_at", endIso),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    admin
+      .from("daily_cash_records")
+      .select("day,opening_cash")
+      .eq("branch_id", branch.id)
+      .lte("day", from)
+      .order("day", { ascending: false })
+      .limit(1),
+    fetchAllPages(
+      admin
+        .from("finance_cases")
+        .select(
+          "id,created_at,branch_id,partner_id,sale_id,customer_name,customer_phone,amount,status,sales(invoice_no,total,paid,status)",
+        )
+        .eq("branch_id", branch.id)
+        .eq("status", "pending")
+        .order("created_at", { ascending: true }),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    admin.rpc("nightly_stock_on_hand", { _branch: branch.id }),
+    admin.rpc("nightly_customer_dues_v2" as never, { _branch: branch.id } as never),
+    admin.rpc("nightly_customer_dues", { _branch: branch.id }),
+    fetchWriteoffs(admin, branch.id),
+  ]);
   if (opening.error) throw new Error(`opening cash: ${opening.error.message}`);
   if (stock.error) throw new Error(`stock: ${stock.error.message}`);
   if (dues.error) throw new Error(`dues: ${dues.error.message}`);
@@ -505,13 +550,31 @@ async function fetchBranchMonthlyReport(
       method: string;
       category: string;
     }[],
-    openingCash: Number(
-      (opening.data?.[0] as { opening_cash?: number } | undefined)?.opening_cash ?? 0,
-    ),
+    openingCash: await (async () => {
+      const row = opening.data?.[0] as { day: string; opening_cash: number | string } | undefined;
+      if (!row) return 0;
+      if (row.day >= from) return Number(row.opening_cash);
+      const gap = await fetchAllPages(
+        admin
+          .from("transactions")
+          .select("kind,amount")
+          .eq("branch_id", branch.id)
+          .eq("method", "cash")
+          .gte("created_at", dhakaDayStartIso(row.day))
+          .lt("created_at", startIso),
+        1000,
+        { tiebreaker: "id" },
+      );
+      return (
+        Number(row.opening_cash) +
+        gap.reduce((a, t) => a + (t.kind === "income" ? Number(t.amount) : -Number(t.amount)), 0)
+      );
+    })(),
     stock: (stock.data ?? []) as unknown as RawStockRow[],
     customerDues: (dues.data ?? []) as unknown as RawCustomerDueRow[],
     managerCustomerDues: (managerDues.data ?? []) as unknown as RawCustomerDueRow[],
     financeCases: cases as unknown as RawFinanceCaseRow[],
+    writeoffsBySale,
     partnerName,
   });
   if (branch.is_dealer_house && dealer) {
@@ -551,7 +614,9 @@ export async function runMonthlyReports(admin: Admin, month: string): Promise<Mo
     .eq("active", true)
     .order("name");
   if (branchesError) throw new Error(`branches: ${branchesError.message}`);
-  const partnerRows = await fetchAllPages(admin.from("finance_partners").select("id,name"));
+  const partnerRows = await fetchAllPages(admin.from("finance_partners").select("id,name"), 1000, {
+    tiebreaker: "id",
+  });
   const partnerName = (id: string) =>
     (partnerRows as { id: string; name: string }[]).find((p) => p.id === id)?.name ?? "—";
 
@@ -718,7 +783,11 @@ export async function runNightlyReportsChunk(
   const errors: string[] = [];
   let generated = 0;
   if (missing.length > 0) {
-    const partnerRows = await fetchAllPages(admin.from("finance_partners").select("id,name"));
+    const partnerRows = await fetchAllPages(
+      admin.from("finance_partners").select("id,name"),
+      1000,
+      { tiebreaker: "id" },
+    );
     const partnerName = (id: string) =>
       (partnerRows as { id: string; name: string }[]).find((p) => p.id === id)?.name ?? "—";
     const dealer = await fetchDealerNightlySectionSafe(admin, date);
@@ -765,7 +834,9 @@ export async function runNightlyReportsChunk(
       errors,
     };
   }
-  const partnerRows = await fetchAllPages(admin.from("finance_partners").select("id,name"));
+  const partnerRows = await fetchAllPages(admin.from("finance_partners").select("id,name"), 1000, {
+    tiebreaker: "id",
+  });
   const partnerName = (id: string) =>
     (partnerRows as { id: string; name: string }[]).find((p) => p.id === id)?.name ?? "—";
   const dealer = await fetchDealerNightlySectionSafe(admin, date);
