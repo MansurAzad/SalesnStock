@@ -2497,10 +2497,16 @@ function Statements({ data, t }: { data: PolicyCentre; t: T }) {
     Total: r.total,
     Settled: r.settled,
     Outstanding: r.outstanding,
+    "Payable outstanding": r.payable_outstanding,
     "Cashback given": r.cashback_given,
   }));
   return (
     <div className="space-y-4">
+      {data.accruals_truncated && (
+        <p className="rounded-lg border border-amber-500/50 px-3 py-2 text-sm font-semibold">
+          {t("Warning: statement list was truncated — totals may be incomplete.")}
+        </p>
+      )}
       <div className="print:hidden flex flex-wrap gap-2">
         <div className="w-48">
           <SimpleSelect
@@ -2552,6 +2558,7 @@ function Statements({ data, t }: { data: PolicyCentre; t: T }) {
               <TableHead className="text-right">Total</TableHead>
               <TableHead className="text-right">Settled</TableHead>
               <TableHead className="text-right">{t("Outstanding")}</TableHead>
+              <TableHead className="text-right">{t("Payable outstanding")}</TableHead>
               <TableHead className="text-right">Cashback given</TableHead>
             </TableRow>
           </TableHeader>
@@ -2563,12 +2570,36 @@ function Statements({ data, t }: { data: PolicyCentre; t: T }) {
                 <TableCell className="text-right tabular">{taka(r.total)}</TableCell>
                 <TableCell className="text-right tabular">{taka(r.settled)}</TableCell>
                 <TableCell className="text-right tabular">{taka(r.outstanding)}</TableCell>
+                <TableCell className="text-right tabular">{taka(r.payable_outstanding)}</TableCell>
                 <TableCell className="text-right tabular">{taka(r.cashback_given)}</TableCell>
               </TableRow>
             ))}
+            {rows.length > 0 && (
+              <TableRow className="font-bold">
+                <TableCell>{t("Total")}</TableCell>
+                <TableCell className="text-right tabular">
+                  {rows.reduce((a, r) => a + r.accruals, 0)}
+                </TableCell>
+                <TableCell className="text-right tabular">
+                  {taka(rows.reduce((a, r) => a + r.total, 0))}
+                </TableCell>
+                <TableCell className="text-right tabular">
+                  {taka(rows.reduce((a, r) => a + r.settled, 0))}
+                </TableCell>
+                <TableCell className="text-right tabular">
+                  {taka(rows.reduce((a, r) => a + r.outstanding, 0))}
+                </TableCell>
+                <TableCell className="text-right tabular">
+                  {taka(rows.reduce((a, r) => a + r.payable_outstanding, 0))}
+                </TableCell>
+                <TableCell className="text-right tabular">
+                  {taka(rows.reduce((a, r) => a + r.cashback_given, 0))}
+                </TableCell>
+              </TableRow>
+            )}
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground">
+                <TableCell colSpan={7} className="text-center text-muted-foreground">
                   Nothing to show.
                 </TableCell>
               </TableRow>

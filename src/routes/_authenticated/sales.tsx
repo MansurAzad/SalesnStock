@@ -25,6 +25,12 @@ import {
 } from "@/components/FullCrudDialogs";
 import { isEditableCashSale } from "@/lib/full-crud-phase3";
 import { salePaymentDiscountRows } from "@/lib/sale-discount-rows";
+import {
+  downPaymentGross,
+  latestPartnerBySale,
+  lineProductLabel,
+  lineQty,
+} from "@/lib/report-math";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -375,7 +381,7 @@ function Sales() {
     gcTime: MONEY_CACHE_TTL_MS,
     enabled: !!branch,
     queryFn: async () => {
-      let q = supabase.from("finance_cases").select("sale_id,partner_id");
+      let q = supabase.from("finance_cases").select("sale_id,partner_id,status,created_at");
       if (branch !== "all") q = q.eq("branch_id", branch);
       return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
@@ -391,8 +397,16 @@ function Sales() {
         },
       ),
   });
+  // Pending/settled only, latest wins — a cancelled case must not
+  // label the sale as partner-financed.
   const partnerOfSale = useMemo(
-    () => new Map(salePartners.map((c) => [c.sale_id, c.partner_id])),
+    () =>
+      new Map(
+        [...latestPartnerBySale(salePartners).entries()].map(([saleId, c]) => [
+          saleId,
+          c.partner_id,
+        ]),
+      ),
     [salePartners],
   );
   const { data: me } = useMe();
@@ -705,7 +719,8 @@ function Sales() {
       ...s.sale_items.flatMap((i) => [
         i.inventory_items?.imei,
         i.inventory_items?.imei2,
-        productLabel(i.inventory_items?.products),
+        lineProductLabel(i),
+        `${lineQty(i)} pcs`,
       ]),
     ]
       .join(" ")
@@ -848,9 +863,11 @@ function Sales() {
         Phone: s.customers?.phone ?? "",
         Items: s.sale_items
           .map(
-            (i) => `${productLabel(i.inventory_items?.products)} ${i.inventory_items?.imei ?? ""}`,
+            (i) =>
+              `${lineProductLabel(i)} x${lineQty(i)}${i.inventory_items?.imei ? ` ${i.inventory_items.imei}` : ""}`,
           )
           .join("; "),
+        Qty: s.sale_items.reduce((a, i) => a + lineQty(i), 0),
         Type: s.sale_type,
         Method: methodLabel(s.payment_method),
         Total: Number(s.total),
@@ -1402,7 +1419,10 @@ function Sales() {
                           <ul className="space-y-1">
                             {s.sale_items.map((i, k) => (
                               <li key={k} className="flex flex-wrap items-center gap-x-2 text-xs">
-                                <span>{productLabel(i.inventory_items?.products)}</span>
+                                <span>
+                                  {lineProductLabel(i)}
+                                  {!i.inventory_items?.imei && ` · ${lineQty(i)} pcs`}
+                                </span>
                                 {i.inventory_items?.imei && (
                                   <Link
                                     to="/imei/$imei"
@@ -1470,7 +1490,13 @@ function Sales() {
                                   Down payment (before discount)
                                 </dt>
                                 <dd className="tabular">
-                                  {taka(Number(s.paid) + Number(s.down_payment_discount))}
+                                  {taka(
+                                    downPaymentGross(
+                                      Number(s.paid),
+                                      Number(s.down_payment_discount),
+                                      dueBadges?.get(s.id)?.due_amount ?? 0,
+                                    ),
+                                  )}
                                 </dd>
                               </div>
                             )}

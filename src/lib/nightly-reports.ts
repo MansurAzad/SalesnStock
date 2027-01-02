@@ -18,6 +18,7 @@ import {
   type SalesRegisterRow,
   type StockDetailRow,
 } from "@/lib/owner-reports";
+import { partnerDueBySale } from "@/lib/report-math";
 
 export { truncateGraphemes };
 
@@ -173,9 +174,14 @@ export type BranchNightlyReport = {
   salesTotals: {
     count: number;
     qty: number;
+    subtotal: number;
+    discount: number;
     total: number;
     paid: number;
     due: number;
+    customerDue: number;
+    partnerDue: number;
+    retailerDue: number;
     returned: number;
   };
   stock: StockDetailRow[];
@@ -225,6 +231,9 @@ export type CombinedNightlyReport = {
     salesTotal: number;
     salesPaid: number;
     salesDue: number;
+    salesCustomerDue: number;
+    salesPartnerDue: number;
+    salesRetailerDue: number;
     expenseTotal: number;
     stockQty: number;
     stockCostValue: number;
@@ -279,13 +288,35 @@ export type BranchReportRaw = {
   customerDues: readonly RawCustomerDueRow[];
   managerCustomerDues?: readonly RawCustomerDueRow[];
   financeCases: readonly RawFinanceCaseRow[];
+  writeoffsBySale?: ReadonlyMap<string, number>;
   partnerName: (id: string) => string;
 };
+
+const partnerMap = (cases: readonly RawFinanceCaseRow[]) =>
+  partnerDueBySale(
+    cases.map((c) => ({
+      sale_id: c.sale_id ?? null,
+      amount: Number(c.amount),
+      status: c.status,
+      sales: c.sales
+        ? {
+            total: Number(c.sales.total ?? 0),
+            paid: Number(c.sales.paid ?? 0),
+            status: c.sales.status ?? null,
+          }
+        : null,
+    })),
+  );
 
 /** Shape one branch's raw rows into the report model (pure). */
 export function shapeBranchReport(raw: BranchReportRaw): BranchNightlyReport {
   const branchName = () => raw.branch.name;
-  const sales = shapeSalesRegister(raw.sales, branchName);
+  const sales = shapeSalesRegister(
+    raw.sales,
+    branchName,
+    raw.writeoffsBySale,
+    partnerMap(raw.financeCases),
+  );
   const stock = shapeStockDetails(raw.stock);
   const expenses = shapeExpenses(raw.expenses);
   const dues = shapeCustomerDues(raw.customerDues, branchName);
@@ -341,6 +372,9 @@ export function combineBranchReports(
       salesTotal: sum((b) => b.salesTotals.total),
       salesPaid: sum((b) => b.salesTotals.paid),
       salesDue: sum((b) => b.salesTotals.due),
+      salesCustomerDue: sum((b) => b.salesTotals.customerDue),
+      salesPartnerDue: sum((b) => b.salesTotals.partnerDue),
+      salesRetailerDue: sum((b) => b.salesTotals.retailerDue),
       expenseTotal: sum((b) => b.expenseTotal),
       stockQty: sum((b) => b.stockTotals.qty),
       stockCostValue: sum((b) => b.stockTotals.costValue),
@@ -678,13 +712,19 @@ export type BranchMonthlyRaw = {
   customerDues: readonly RawCustomerDueRow[];
   managerCustomerDues?: readonly RawCustomerDueRow[];
   financeCases: readonly RawFinanceCaseRow[];
+  writeoffsBySale?: ReadonlyMap<string, number>;
   partnerName: (id: string) => string;
 };
 
 export function shapeBranchMonthlyReport(raw: BranchMonthlyRaw): BranchMonthlyReport {
   const { from, to } = monthRange(raw.month);
   const branchName = () => raw.branch.name;
-  const sales = shapeSalesRegister(raw.sales, branchName);
+  const sales = shapeSalesRegister(
+    raw.sales,
+    branchName,
+    raw.writeoffsBySale,
+    partnerMap(raw.financeCases),
+  );
   const purchases = shapePurchaseRegister(raw.purchases, branchName);
   const expenses = shapeExpenses(raw.expenses);
   const stock = shapeStockDetails(raw.stock);

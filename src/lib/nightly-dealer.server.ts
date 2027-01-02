@@ -15,6 +15,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllPages } from "@/lib/paginated-query";
+import { dhakaDate } from "@/lib/date";
 import {
   shapeDealerNightlySection,
   type DealerNightlySection,
@@ -217,7 +218,7 @@ export async function fetchDealerNightlySection(
     page<NonNullable<DealerRaw["consignmentSales"]>[number]>(
       admin
         .from("sr_consignment_sales")
-        .select("total,discount,received_now,status")
+        .select("total,discount,received_now,status,created_at")
         .order("created_at"),
     ).catch(() => []),
     page<NonNullable<DealerRaw["consignmentDeposits"]>[number]>(
@@ -262,7 +263,7 @@ export async function fetchDealerNightlySection(
     whatsappQueue,
     consignmentLines: consignmentLinesRaw.map((l) => ({
       ...l,
-      issued_on: String(l["created_at"] ?? "").slice(0, 10),
+      issued_on: l["created_at"] ? dhakaDate(new Date(String(l["created_at"]))) : "",
     })) as unknown as NonNullable<DealerRaw["consignmentLines"]>,
     consignmentSales,
     consignmentDeposits,

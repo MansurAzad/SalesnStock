@@ -289,11 +289,20 @@ export function MonthlyDeck({
                     )}
                   </div>
                   <BarList
-                    max={Math.max(data.sales.cash, data.sales.partner, data.sales.kisti, 1)}
+                    max={Math.max(
+                      data.sales.cash,
+                      data.sales.partner,
+                      data.sales.kisti,
+                      data.sales.due,
+                      data.sales.retailer,
+                      1,
+                    )}
                     rows={[
                       { label: t("Cash sales"), amount: data.sales.cash },
                       { label: t("Partner sales"), amount: data.sales.partner },
                       { label: t("Kisti sales"), amount: data.sales.kisti },
+                      { label: t("Customer due sales (বাকি)"), amount: data.sales.due },
+                      { label: t("Retailer credit sales"), amount: data.sales.retailer },
                     ]}
                   />
                   <div>
@@ -459,6 +468,12 @@ export function MonthlyDeck({
                       sub={t("Sales in full, incl. partner receivables")}
                     />
                     <Row label="Cost of goods sold" value={`−${taka(data.sales.cogs)}`} />
+                    {data.sales.zeroCostUnits > 0 && (
+                      <Row
+                        label={t("Warning: zero-cost units sold (profit overstated)")}
+                        value={String(data.sales.zeroCostUnits)}
+                      />
+                    )}
                     <Row label="Gross profit" value={taka(data.sales.total - data.sales.cogs)} />
                     <Row label="Expenses" value={`−${taka(data.cashFlow.profitExpenses)}`} />
                     <Row

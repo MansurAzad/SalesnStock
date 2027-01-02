@@ -176,7 +176,8 @@ function CustomerDuePage() {
                   Phone: c.phone,
                   Branch: c.branch_name,
                   "Credit limit": c.credit_limit ?? "",
-                  Due: c.due,
+                  "Due (excl. legacy kisti)": c.due,
+                  "Legacy kisti due": c.kisti_due,
                   Overdue: c.overdue,
                   "Not yet due": c.not_yet_due,
                   "1-30 days": c.age_1_30,
@@ -218,8 +219,12 @@ function CustomerDuePage() {
                 <TableRow>
                   <TableHead>{t("Customer")}</TableHead>
                   <TableHead>{t("Branch")}</TableHead>
-                  <TableHead className="text-right">{t("Due")}</TableHead>
+                  <TableHead className="text-right">
+                    {t("Due")} ({t("excl. legacy kisti")})
+                  </TableHead>
+                  <TableHead className="text-right">{t("Legacy kisti")}</TableHead>
                   <TableHead className="text-right">{t("Overdue")}</TableHead>
+                  <TableHead className="text-right">{t("Not yet due / no date")}</TableHead>
                   <TableHead className="text-right">1–30</TableHead>
                   <TableHead className="text-right">31–60</TableHead>
                   <TableHead className="text-right">61–90</TableHead>
@@ -245,9 +250,11 @@ function CustomerDuePage() {
                     <TableCell className="text-right font-semibold tabular">
                       {taka(c.due)}
                     </TableCell>
+                    <AgeCell v={c.kisti_due} />
                     <TableCell className="text-right tabular">
                       {c.overdue > 0 ? <Badge variant="destructive">{taka(c.overdue)}</Badge> : "—"}
                     </TableCell>
+                    <AgeCell v={c.not_yet_due} />
                     <AgeCell v={c.age_1_30} />
                     <AgeCell v={c.age_31_60} />
                     <AgeCell v={c.age_61_90} />

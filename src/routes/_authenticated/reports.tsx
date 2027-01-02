@@ -40,6 +40,17 @@ import { matchesImei } from "@/lib/imei";
 import { netSalesBreakdown } from "@/lib/sales-breakdown";
 import { isValidCalendarDate, reportRangeError } from "@/lib/nightly-reports";
 import { allocateDiscount } from "@/lib/owner-reports";
+import {
+  allocateInvoiceDiscount,
+  isZeroCostLine,
+  lineBrand,
+  lineCost,
+  lineProductLabel,
+  lineQty,
+  livePartnerSaleIds,
+  saleKindFor,
+  type SaleKind as ReportSaleKind,
+} from "@/lib/report-math";
 import { Stock360Section } from "@/components/Stock360Section";
 
 export const Route = createFileRoute("/_authenticated/reports")({
@@ -113,13 +124,15 @@ export function rowsTruncated(rows: readonly unknown[], limit: number): boolean 
 // then deletes the temporary plan and records a finance_case), so
 // sale_type alone cannot tell a kisti sale from a partner sale — the
 // finance_cases link is the authority.
-export type SaleKind = "cash" | "kisti" | "partner";
+export type SaleKind = ReportSaleKind;
 export function saleKind(
   sale: { id: string; sale_type: string },
   partnerSaleIds: ReadonlySet<string>,
 ): SaleKind {
-  if (partnerSaleIds.has(sale.id)) return "partner";
-  return sale.sale_type === "installment" ? "kisti" : "cash";
+  // customer_credit = বাকি (due), retailer_credit = retailer —
+  // neither is cash. partnerSaleIds holds only pending/settled
+  // cases, so a cancelled case never makes a sale "partner".
+  return saleKindFor(sale.sale_type, partnerSaleIds.has(sale.id));
 }
 
 // L-14c: a cancelled transfer moved nothing — it must not count in
@@ -489,16 +502,59 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
       // No purchase_price in the embed (0091 revokes the column); item
       // costs are merged from the inventory_item_costs RPC, and only
       // requested for can_see_cost roles.
+      // unit_cost is cost data: only requested for can_see_cost
+      // roles, exactly like the IMEI cost RPC below.
+      const itemCols = seeCost
+        ? "sale_items(price,qty,unit_cost,item_id,product_id,products(brand,model,variant,sale_price),inventory_items(id,imei,imei2,products(brand,model,variant,sale_price)))"
+        : "sale_items(price,qty,item_id,product_id,products(brand,model,variant,sale_price),inventory_items(id,imei,imei2,products(brand,model,variant,sale_price)))";
       let q = supabase
         .from("sales")
-        .select(
-          "*, customers(name,phone), sale_items(price, inventory_items(id, imei, imei2, products(brand,model,variant,sale_price)))",
-        )
+        .select(`*, customers(name,phone), retailers(shop_name,phone), ${itemCols}` as never)
         .gte("created_at", fromTs(from))
         .lte("created_at", toTs(to))
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
-      const sales = await fetchAllPages(q);
+      const sales = (await fetchAllPages(q, 1000, { tiebreaker: "id" })) as unknown as {
+        id: string;
+        invoice_no: string;
+        created_at: string;
+        branch_id: string;
+        sale_type: string;
+        status: string;
+        subtotal: number | string;
+        discount: number | string;
+        total: number | string;
+        paid: number | string;
+        payment_method: string;
+        created_by: string | null;
+        customers?: { name?: string | null; phone?: string | null } | null;
+        retailers?: { shop_name?: string | null; phone?: string | null } | null;
+        sale_items: {
+          price: number | string;
+          qty?: number | string | null;
+          unit_cost?: number | string | null;
+          item_id?: string | null;
+          product_id?: string | null;
+          products?: {
+            brand?: string | null;
+            model?: string | null;
+            variant?: string | null;
+            sale_price?: number | string | null;
+          } | null;
+          inventory_items?: {
+            id?: string;
+            imei?: string | null;
+            imei2?: string | null;
+            purchase_price?: number;
+            products?: {
+              brand?: string | null;
+              model?: string | null;
+              variant?: string | null;
+              sale_price?: number | string | null;
+            } | null;
+          } | null;
+        }[];
+      }[];
       const costs = seeCost
         ? await fetchItemCosts(
             sales.flatMap((sale) => sale.sale_items.map((i) => i.inventory_items?.id)),
@@ -528,15 +584,15 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
         )) &&
       // Brand scope is invoice-level here: an invoice counts when it
       // contains at least one item of the brand.
-      (brand === "any" ||
-        sale.sale_items.some((item) => item.inventory_items?.products?.brand === brand)),
+      (brand === "any" || sale.sale_items.some((item) => lineBrand(item) === brand)),
   );
   // sales.created_by has no foreign key, so PostgREST cannot embed the name.
   // The staff list is short, and knowing which salesman sold what is half the
   // point of a showroom day book.
   const { data: staff = [] } = useQuery({
     queryKey: ["rep-staff"],
-    queryFn: async () => fetchAllPages(supabase.from("profiles").select("id,full_name")),
+    queryFn: async () =>
+      fetchAllPages(supabase.from("profiles").select("id,full_name"), 1000, { tiebreaker: "id" }),
   });
   // L-14a: the set of sales a finance case points at — the authority for
   // "partner-financed" (see saleKind). The cases table is small, so the
@@ -547,18 +603,28 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
     queryFn: async () => {
       let q = supabase.from("finance_cases").select("sale_id,amount,status");
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
-  const partnerSaleIds = useMemo(
-    () =>
-      new Set(
-        partnerCases
-          .map((c) => c.sale_id)
-          .filter((id): id is string => typeof id === "string" && id !== ""),
-      ),
-    [partnerCases],
-  );
+  const partnerSaleIds = useMemo(() => livePartnerSaleIds(partnerCases), [partnerCases]);
+  // Cash-book money actually collected IN the period (all income
+  // rows) — distinct from breakdown.paid, which counts partner
+  // settlements whenever they landed.
+  const { data: periodCollected = 0 } = useQuery({
+    queryKey: ["rep-period-collected", branch, from, to],
+    enabled: !!branch,
+    queryFn: async () => {
+      let q = supabase
+        .from("transactions")
+        .select("amount")
+        .eq("kind", "income")
+        .gte("created_at", fromTs(from))
+        .lte("created_at", toTs(to));
+      if (branch !== "all") q = q.eq("branch_id", branch);
+      const rows = await fetchAllPages(q, 1000, { tiebreaker: "id" });
+      return rows.reduce((a, r) => a + Number(r.amount), 0);
+    },
+  });
   const activeSales = matchingSales.filter((s) => s.status !== "returned");
   const returnedSales = matchingSales.filter((s) => s.status === "returned");
   const rows: Row[] = activeSales.flatMap((s) => {
@@ -573,32 +639,42 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
       s.sale_items.map((i) => Number(i.price)),
       Math.max(0, itemSum - Number(s.total ?? 0)),
     );
+    // Discount column = this line's share of the INVOICE discount
+    // (display only; line prices are already net). It used to be
+    // current list price − price, which invents a discount whenever
+    // the list price changed after the sale.
+    const invoiceDiscountShares = allocateInvoiceDiscount(
+      s.sale_items.map((i) => Number(i.price)),
+      Number(s.discount ?? 0),
+    );
     return s.sale_items.map((i, itemIndex) => {
-      const list = Number(i.inventory_items?.products?.sale_price ?? 0);
+      const qty = lineQty(i);
+      const list =
+        Number(i.products?.sale_price ?? i.inventory_items?.products?.sale_price ?? 0) * qty;
       const price = Number(i.price);
       const discountShare = shares[itemIndex] ?? 0;
+      const cost = lineCost(i);
       return {
         Invoice: s.invoice_no,
         Date: dt(s.created_at),
         Branch: bname(s.branch_id),
-        Customer: s.customers?.name ?? "Walk-in",
-        Phone: s.customers?.phone ?? "",
-        Model: productLabel(i.inventory_items?.products),
+        Customer: s.retailers?.shop_name ?? s.customers?.name ?? "Walk-in",
+        Phone: s.retailers?.phone ?? s.customers?.phone ?? "",
+        Model: lineProductLabel(i),
         IMEI: i.inventory_items?.imei ?? "",
         "IMEI 2": i.inventory_items?.imei2 ?? "",
-        // M-14: one row is one IMEI, so Qty is 1 — the whole invoice's
-        // phone count used to repeat on every row and summed wrong in CSV.
-        Qty: 1,
+        // Quantity/button/accessory lines carry their pieces here.
+        Qty: qty,
         "List price": list,
-        Discount: Math.max(list - price, 0),
+        Discount: invoiceDiscountShares[itemIndex] ?? 0,
         "Invoice discount share": discountShare,
         "Sale price": price,
         ...(seeCost
           ? {
-              Cost: Number(i.inventory_items?.purchase_price ?? 0),
-              // Net of the allocated invoice discount — item profits now
-              // sum to the invoice gross profit.
-              Profit: price - discountShare - Number(i.inventory_items?.purchase_price ?? 0),
+              Cost: cost,
+              // Net of the allocated excess only — item profits sum
+              // to the invoice gross profit, discount counted once.
+              Profit: price - discountShare - cost,
             }
           : {}),
         // L-14a: a partner-financed sale is not a kisti sale — the balance
@@ -615,12 +691,18 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
   // Returned sales are already excluded via activeSales.
   const breakdown = netSalesBreakdown(activeSales, partnerCases);
   const total = breakdown.total;
-  const paid = breakdown.paid;
   // sale.total is the authoritative revenue (the server stores the effective
   // price after discount), so profit must be revenue minus cost — deriving it
   // from the per-item price and subtracting the discount again double-counts.
-  const cost = rows.reduce((a, r) => a + Number(r["Cost"]), 0);
+  const cost = rows.reduce((a, r) => a + Number(r["Cost"] ?? 0), 0);
   const profit = total - cost;
+  const unitsSold = rows.reduce((a, r) => a + Number(r["Qty"] ?? 0), 0);
+  const zeroCostUnits = seeCost
+    ? activeSales.reduce(
+        (a, s) => a + s.sale_items.reduce((x, i) => x + (isZeroCostLine(i) ? lineQty(i) : 0), 0),
+        0,
+      )
+    : 0;
   return (
     <>
       <div className="mb-3 flex max-w-lg flex-wrap gap-2 print:hidden">
@@ -639,10 +721,27 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
       <Summary
         items={[
           ["Invoices", activeSales.length],
-          ["Units sold", rows.length],
+          ["Units sold", unitsSold],
           [t("Net sales (incl. partner receivables)"), taka(total)],
           ...(seeCost ? [["Gross profit", taka(profit)] as [string, string]] : []),
-          [t("Cash / down payments collected"), taka(paid)],
+          ...(zeroCostUnits > 0
+            ? [
+                [t("Warning: zero-cost units sold (profit overstated)"), zeroCostUnits] as [
+                  string,
+                  number,
+                ],
+              ]
+            : []),
+          [t("Collected at sale (down payments)"), taka(breakdown.paidAtSale)],
+          ...(breakdown.settled > 0
+            ? [
+                [t("Partner settled (whenever settled)"), taka(breakdown.settled)] as [
+                  string,
+                  string,
+                ],
+              ]
+            : []),
+          [t("Cash-book collected in period"), taka(periodCollected)],
           [t("Partner receivables"), taka(breakdown.receivable)],
           ...(breakdown.otherDue > 0
             ? [[t("Customer due"), taka(breakdown.otherDue)] as [string, string]]
@@ -658,6 +757,14 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
           [
             "Partner-financed sales",
             activeSales.filter((s) => saleKind(s, partnerSaleIds) === "partner").length,
+          ],
+          [
+            "Customer due sales (বাকি)",
+            activeSales.filter((s) => saleKind(s, partnerSaleIds) === "due").length,
+          ],
+          [
+            "Retailer credit sales",
+            activeSales.filter((s) => saleKind(s, partnerSaleIds) === "retailer").length,
           ],
           ["Returned invoices", returnedSales.length],
           ["Returned sale value", taka(returnedSales.reduce((a, s) => a + Number(s.total), 0))],
@@ -689,7 +796,7 @@ function InventoryReport({ branch, from, to, brand, seeCost, bname }: P) {
         .lte("created_at", toTs(to))
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
-      const rows = await fetchAllPages(q);
+      const rows = await fetchAllPages(q, 1000, { tiebreaker: "id" });
       const costs = seeCost
         ? await fetchItemCosts(rows.map((r) => r.id))
         : new Map<string, number>();
@@ -724,7 +831,7 @@ function InventoryReport({ branch, from, to, brand, seeCost, bname }: P) {
         .gte("moved_at", fromTs(from))
         .lte("moved_at", toTs(to));
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   // M-15: damaged and in-transit phones are owned stock too, but no stock
@@ -738,7 +845,7 @@ function InventoryReport({ branch, from, to, brand, seeCost, bname }: P) {
         .select("id,status,products(brand)")
         .in("status", ["damaged", "in_transit"]);
       if (branch !== "all") q = q.eq("branch_id", branch);
-      const rows = await fetchAllPages(q);
+      const rows = await fetchAllPages(q, 1000, { tiebreaker: "id" });
       const costs = seeCost
         ? await fetchItemCosts(rows.map((r) => r.id))
         : new Map<string, number>();
@@ -894,7 +1001,7 @@ function TransferReport({ branch, from, to, brand, bname }: P) {
         .lte("created_at", toTs(to))
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.or(`from_branch_id.eq.${branch},to_branch_id.eq.${branch}`);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   const matching = data.filter(
@@ -962,7 +1069,7 @@ function KistiReport({ branch, from, to, bname }: P) {
         .lte("due_date", to)
         .order("due_date");
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   // Overdue money is late whether or not it falls inside the chosen dates, so
@@ -978,7 +1085,7 @@ function KistiReport({ branch, from, to, bname }: P) {
         .lt("due_date", dhakaDate())
         .order("due_date");
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   const { data: dues = [] } = useQuery({
@@ -1012,7 +1119,7 @@ function KistiReport({ branch, from, to, bname }: P) {
         .gte("created_at", fromTs(from))
         .lte("created_at", toTs(to));
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   const collected = sumKistiCollected(collectedTx);
@@ -1297,13 +1404,14 @@ function ExpenseReport({ branch, from, to, bname }: P) {
         .lte("expense_date", to)
         .order("expense_date", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
-      return fetchAllPages(q);
+      return fetchAllPages(q, 1000, { tiebreaker: "id" });
     },
   });
   // approved_by has no foreign key, so the signature is looked up by hand.
   const { data: staff = [] } = useQuery({
     queryKey: ["rep-staff"],
-    queryFn: async () => fetchAllPages(supabase.from("profiles").select("id,full_name")),
+    queryFn: async () =>
+      fetchAllPages(supabase.from("profiles").select("id,full_name"), 1000, { tiebreaker: "id" }),
   });
   const approved = data.filter((e) => e.status === "approved");
   const rows: Row[] = data.map((e) => ({

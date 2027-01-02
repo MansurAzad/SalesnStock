@@ -482,7 +482,10 @@ export type SaleItemInput = {
   product_id?: string | null;
   brand: string;
   model: string;
+  /** Line total already net (quantity lines: qty * unit price). */
   price: number;
+  /** Pieces on the line (quantity/button/accessory; IMEI = 1). */
+  qty?: number | null;
 };
 
 export type SaleInput = {
@@ -547,13 +550,18 @@ export function computeAccrualPreview(
   const lines: (AccrualPreviewLine & { stacking: boolean })[] = [];
   for (const policy of policies) {
     const matched = sale.items.filter((item) => policyMatchesItem(policy, sale, item));
-    if (matched.length === 0 || matched.length < (policy.min_qty || 1)) continue;
-    const tier = slabTier(policy, matched.length);
+    // min_qty and slab tiers count PIECES: one 20-pc button-phone
+    // line is 20, not 1.
+    const pieces = matched.reduce((a, item) => a + Math.max(Number(item.qty ?? 1) || 1, 1), 0);
+    if (matched.length === 0 || pieces < (policy.min_qty || 1)) continue;
+    const tier = slabTier(policy, pieces);
     const fixed = tier ? tier.fixed_amount : policy.fixed_amount;
     const percent = tier ? tier.percent : policy.percent;
     matched.forEach((item, idx) => {
       const bonus = tier && idx === 0 ? tier.bonus : 0;
-      const amount = round2(fixed + (item.price * percent) / 100 + bonus);
+      // Fixed amount is per piece; percent is on the line total.
+      const qty = Math.max(Number(item.qty ?? 1) || 1, 1);
+      const amount = round2(fixed * qty + (item.price * percent) / 100 + bonus);
       if (amount <= 0) return;
       lines.push({
         policy_id: policy.id,
@@ -650,6 +658,8 @@ export type StatementRow = {
   total: number;
   settled: number;
   outstanding: number;
+  /** SR/retailer payable still outstanding (summed, not brand due). */
+  payable_outstanding: number;
   cashback_given: number;
 };
 
@@ -677,6 +687,7 @@ export function statementRows(
       total: 0,
       settled: 0,
       outstanding: 0,
+      payable_outstanding: 0,
       cashback_given: 0,
     };
     if (a.status !== "reversed" && a.status !== "rejected") {
@@ -684,6 +695,7 @@ export function statementRows(
       row.total = round2(row.total + a.amount);
       row.settled = round2(row.settled + a.settled_amount);
       row.outstanding = round2(row.outstanding + a.outstanding);
+      row.payable_outstanding = round2(row.payable_outstanding + (a.payable_outstanding ?? 0));
       if (a.cashback_given) row.cashback_given = round2(row.cashback_given + a.amount);
     }
     rows.set(key, row);

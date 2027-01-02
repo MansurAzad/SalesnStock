@@ -14,6 +14,7 @@ describe("net sales breakdown (H-6)", () => {
     expect(netSalesBreakdown(sales)).toEqual({
       total: 165487,
       paid: 25000,
+      paidAtSale: 25000,
       receivable: 140487,
       settled: 0,
       otherDue: 0,
@@ -32,6 +33,7 @@ describe("net sales breakdown (H-6)", () => {
     expect(netSalesBreakdown(sales)).toEqual({
       total: 15490,
       paid: 5000,
+      paidAtSale: 5000,
       receivable: 10490,
       settled: 0,
       otherDue: 0,
@@ -44,12 +46,21 @@ describe("net sales breakdown (H-6)", () => {
         { total: 45000, paid: 45000, status: "completed" },
         { total: 12000, paid: 12000, status: "completed" },
       ]),
-    ).toEqual({ total: 57000, paid: 57000, receivable: 0, settled: 0, otherDue: 0, count: 2 });
+    ).toEqual({
+      total: 57000,
+      paid: 57000,
+      paidAtSale: 57000,
+      receivable: 0,
+      settled: 0,
+      otherDue: 0,
+      count: 2,
+    });
   });
   it("empty list is all zeros", () => {
     expect(netSalesBreakdown([])).toEqual({
       total: 0,
       paid: 0,
+      paidAtSale: 0,
       receivable: 0,
       settled: 0,
       otherDue: 0,

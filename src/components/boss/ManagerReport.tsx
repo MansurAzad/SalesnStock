@@ -470,6 +470,14 @@ export function ManagerMonthlyView({
               <span className="text-muted-foreground">{t("Kisti sales")}</span>
               <span className="font-semibold tabular">{taka(data.sales.kisti)}</span>
             </div>
+            <div className="flex items-baseline justify-between gap-3 py-1 text-sm">
+              <span className="text-muted-foreground">{t("Customer due sales (বাকি)")}</span>
+              <span className="font-semibold tabular">{taka(data.sales.due)}</span>
+            </div>
+            <div className="flex items-baseline justify-between gap-3 py-1 text-sm">
+              <span className="text-muted-foreground">{t("Retailer credit sales")}</span>
+              <span className="font-semibold tabular">{taka(data.sales.retailer)}</span>
+            </div>
           </Card>
 
           <ManagerDuesCard

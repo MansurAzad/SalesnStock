@@ -324,14 +324,16 @@ describe("dealer nightly section shaping (0110)", () => {
   });
 
   it("supplier payable/advance/overdue follow the accounting balance", () => {
-    // sup1: 20000 opening + (100000-10000-25000) - 0 unallocated = 85000.
+    // sup1: (20000 opening - 5000 opening allocation)
+    //   + (100000-10000 legacy-25000 allocated) - 0 unallocated
+    //   = 80000. Opening allocation must subtract (audit fix).
     // sup2: 0 + 0 - 10000 unallocated advance = -10000.
-    expect(section.supplier.payableTotal).toBe(85000);
+    expect(section.supplier.payableTotal).toBe(80000);
     expect(section.supplier.advanceTotal).toBe(10000);
     expect(section.supplier.overdueTotal).toBe(65000);
     expect(section.supplier.ageing.current).toBe(15000);
     expect(section.supplier.topPayable).toEqual([
-      { name: "টেকনো ডিস্ট্রিবিউশন", payable: 85000, overdue: 65000 },
+      { name: "টেকনো ডিস্ট্রিবিউশন", payable: 80000, overdue: 65000 },
     ]);
   });
 
@@ -429,7 +431,19 @@ describe("dealer section channels", () => {
     isDealerHouse: true,
     date: "2026-12-27",
     sales: [],
-    salesTotals: { count: 0, qty: 0, total: 0, paid: 0, due: 0, returned: 0 },
+    salesTotals: {
+      count: 0,
+      qty: 0,
+      subtotal: 0,
+      discount: 0,
+      total: 0,
+      paid: 0,
+      due: 0,
+      customerDue: 0,
+      partnerDue: 0,
+      retailerDue: 0,
+      returned: 0,
+    },
     stock: [],
     stockTotals: {
       products: 0,

@@ -444,6 +444,11 @@ function BossDashboard() {
                 ? ` (${t("Overdue")} ${taka(data.customerOverdueTotal)})`
                 : ""}
             </h3>
+            {data.customerDuesTruncated && (
+              <p className="mb-2 rounded-lg border border-amber-500/50 px-3 py-2 text-sm font-semibold">
+                {t("Warning: customer due list was truncated — the total may be incomplete.")}
+              </p>
+            )}
             <RegisterTable
               columns={[
                 t("Customer"),
@@ -537,7 +542,7 @@ function BossDashboard() {
           <ReportSection
             title={t("Sales register")}
             note={`${formatDhakaDate(from)}${to !== from ? ` — ${formatDhakaDate(to)}` : ""} · ${t("All sale types")}`}
-            totals={`${data.salesTotals.count} ${t("invoices")} · ${t("Total")} ${taka(data.salesTotals.total)} · ${t("Paid")} ${taka(data.salesTotals.paid)} · ${t("Due")} ${taka(data.salesTotals.due)}${data.salesTotals.returned > 0 ? ` · ${data.salesTotals.returned} ${t("returned")}` : ""}`}
+            totals={`${data.salesTotals.count} ${t("invoices")} · ${t("Subtotal")} ${taka(data.salesTotals.subtotal)} · ${t("Discount")} ${taka(data.salesTotals.discount)} · ${t("Total")} ${taka(data.salesTotals.total)} · ${t("Paid")} ${taka(data.salesTotals.paid)} · ${t("Customer due")} ${taka(data.salesTotals.customerDue)} · ${t("Partner receivable")} ${taka(data.salesTotals.partnerDue)}${data.salesTotals.retailerDue > 0 ? ` · ${t("Retailer due")} ${taka(data.salesTotals.retailerDue)}` : ""}${data.salesTotals.returned > 0 ? ` · ${data.salesTotals.returned} ${t("returned")}` : ""}`}
           >
             <RegisterTable
               columns={[
@@ -561,13 +566,7 @@ function BossDashboard() {
                 r.phone ? `${r.customer} · ${r.phone}` : r.customer,
                 r.products,
                 String(r.qty),
-                t(
-                  r.type === "installment"
-                    ? "Installment"
-                    : r.type === "cash"
-                      ? "Cash sale"
-                      : r.type,
-                ),
+                t(r.typeLabel),
                 r.method,
                 taka(r.total),
                 taka(r.paid),

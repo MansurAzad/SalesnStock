@@ -13,8 +13,44 @@ import {
   summarisePartnerReceivables,
 } from "@/lib/insights-facts";
 import { canSeeCost, fetchItemCosts } from "@/lib/cost";
+import { isZeroCostLine, lineCost, lineProductLabel, lineQty } from "@/lib/report-math";
+import { untypedFrom } from "@/lib/paginated-query";
 
 const RUN = "X-Lovable-AIG-Run-ID";
+
+type InsightSaleRow = {
+  created_at: string;
+  total: number | string;
+  paid: number | string;
+  discount: number | string;
+  sale_type: string;
+  payment_method: string;
+  branch_id: string;
+  sale_items:
+    | {
+        price: number | string;
+        qty?: number | string | null;
+        unit_cost?: number | string | null;
+        item_id?: string | null;
+        product_id?: string | null;
+        products?: { brand?: string | null; model?: string | null; variant?: string | null } | null;
+        inventory_items?: {
+          id?: string | null;
+          products?: {
+            brand?: string | null;
+            model?: string | null;
+            variant?: string | null;
+          } | null;
+        } | null;
+      }[]
+    | null;
+};
+type QtyStockRow = {
+  id: string;
+  qty_on_hand: number | string;
+  qty_damaged: number | string;
+  products?: { brand?: string | null; model?: string | null; variant?: string | null } | null;
+};
 
 export const Route = createFileRoute("/api/insights")({
   server: {
@@ -45,7 +81,8 @@ export const Route = createFileRoute("/api/insights")({
         // filter on the Dhaka date itself (expense_date is a date
         // column). Kisti has no date filter and is labelled all_time in
         // the facts below; inventory is current stock by design.
-        const sinceDay = dhakaDate(new Date(Date.now() - days * 86400000));
+        // Exactly `days` Dhaka calendar days including today.
+        const sinceDay = dhakaDate(new Date(Date.now() - (days - 1) * 86400000));
         const sinceInstant = dhakaDayStartIso(sinceDay);
 
         // L-21: role/menu gate — mirror the Insights page gate
@@ -95,15 +132,19 @@ export const Route = createFileRoute("/api/insights")({
         }
 
         // All reads run as the signed-in user, so branch permissions apply.
+        const itemCols = seeCost
+          ? "sale_items(price,qty,unit_cost,item_id,product_id,products(brand,model,variant),inventory_items(id,products(brand,model,variant)))"
+          : "sale_items(price,qty,item_id,product_id,products(brand,model,variant),inventory_items(id,products(brand,model,variant)))";
         let salesQ = sb
           .from("sales")
           .select(
-            "created_at,total,paid,discount,sale_type,payment_method,branch_id,sale_items(price,inventory_items(id,products(brand,model,variant)))",
+            `created_at,total,paid,discount,sale_type,payment_method,branch_id,${itemCols}` as never,
             { count: "exact" },
           )
           .neq("status", "returned")
           .gte("created_at", sinceInstant)
           .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
           .limit(3000);
         let invQ = sb
           .from("inventory_items")
@@ -119,39 +160,47 @@ export const Route = createFileRoute("/api/insights")({
           .neq("status", "sold")
           .neq("status", "returned")
           .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
           .limit(5000);
         let expQ = sb
           .from("expenses")
           .select("amount,category,method,status,expense_date,branch_id", { count: "exact" })
           .gte("expense_date", sinceDay)
           .order("expense_date", { ascending: false })
+          .order("id", { ascending: true })
           .limit(2000);
         let txQ = sb
           .from("transactions")
           .select("kind,category,amount,method,branch_id,created_at", { count: "exact" })
           .gte("created_at", sinceInstant)
           .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
           .limit(3000);
         let instQ = sb
           .from("installments")
           .select("amount,paid_amount,due_date,branch_id", { count: "exact" })
           .eq("cancelled", false)
           .order("due_date", { ascending: true })
+          .order("id", { ascending: true })
           .limit(4000);
         let purQ = sb
           .from("purchases")
           .select("total,paid,returned,branch_id,created_at", { count: "exact" })
           .gte("created_at", sinceInstant)
           .order("created_at", { ascending: false })
-          .limit(1000);
+          .order("id", { ascending: true })
+          .limit(5000);
         // M-10: partner receivables — pending finance cases (what the
         // partner still owes the showroom) and settlement cash received
         // inside the same Dhaka window (finance_partner_ledger).
         let casesQ = sb
           .from("finance_cases")
-          .select("status,amount,partner_id,branch_id", { count: "exact" })
+          .select("status,amount,partner_id,branch_id,sale_id,sales(total,paid,status)", {
+            count: "exact",
+          })
           .eq("status", "pending")
           .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
           .limit(2000);
         let ledgerQ = sb
           .from("finance_partner_ledger")
@@ -159,16 +208,26 @@ export const Route = createFileRoute("/api/insights")({
           .eq("kind", "received")
           .gte("created_at", sinceInstant)
           .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
           .limit(2000);
+        let qtyStockQ = untypedFrom(sb, "accessory_stock")
+          .select("id,branch_id,qty_on_hand,qty_damaged,created_at,products(brand,model,variant)", {
+            count: "exact",
+          })
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .limit(5000);
         const partnersQ = sb
           .from("finance_partners")
           .select("id,name", { count: "exact" })
           .order("name")
+          .order("id", { ascending: true })
           .limit(1000);
         let branchesQ = sb
           .from("branches")
           .select("id,name", { count: "exact" })
           .order("name")
+          .order("id", { ascending: true })
           .limit(1000);
         if (body.branchId) {
           salesQ = salesQ.eq("branch_id", body.branchId);
@@ -180,6 +239,7 @@ export const Route = createFileRoute("/api/insights")({
           casesQ = casesQ.eq("branch_id", body.branchId);
           ledgerQ = ledgerQ.eq("branch_id", body.branchId);
           branchesQ = branchesQ.eq("id", body.branchId);
+          qtyStockQ = qtyStockQ.eq("branch_id", body.branchId);
         }
         const [
           salesResult,
@@ -192,6 +252,7 @@ export const Route = createFileRoute("/api/insights")({
           casesResult,
           ledgerResult,
           partnersResult,
+          qtyStockResult,
         ] = await Promise.all([
           salesQ,
           invQ,
@@ -203,6 +264,7 @@ export const Route = createFileRoute("/api/insights")({
           casesQ,
           ledgerQ,
           partnersQ,
+          qtyStockQ,
         ]);
         const queryErrors = [
           { query: "sales", error: salesResult.error },
@@ -215,6 +277,7 @@ export const Route = createFileRoute("/api/insights")({
           { query: "finance_cases", error: casesResult.error },
           { query: "finance_partner_ledger", error: ledgerResult.error },
           { query: "finance_partners", error: partnersResult.error },
+          { query: "accessory_stock", error: qtyStockResult.error },
         ].filter(({ error }) => error !== null);
         if (queryErrors.length) {
           console.error(
@@ -226,7 +289,7 @@ export const Route = createFileRoute("/api/insights")({
           });
         }
 
-        const sales = salesResult.data ?? [];
+        const sales = (salesResult.data ?? []) as unknown as InsightSaleRow[];
         const inv = inventoryResult.data ?? [];
         const itemCosts = seeCost
           ? await fetchItemCosts(
@@ -276,7 +339,7 @@ export const Route = createFileRoute("/api/insights")({
               : installmentsResult.count > inst.length,
           purchases:
             purchasesResult.count === null
-              ? purchases.length >= 1000
+              ? purchases.length >= 5000
               : purchasesResult.count > purchases.length,
           finance_cases:
             casesResult.count === null ? cases.length >= 2000 : casesResult.count > cases.length,
@@ -303,7 +366,8 @@ export const Route = createFileRoute("/api/insights")({
         const mix: Record<string, number> = {};
         let revenue = 0,
           paid = 0,
-          discount = 0;
+          discount = 0,
+          zeroCostUnits = 0;
         for (const s of sales ?? []) {
           const total = Number(s.total);
           const items = s.sale_items ?? [];
@@ -320,17 +384,32 @@ export const Route = createFileRoute("/api/insights")({
           b.sales++;
           b.revenue += total;
           for (const it of items) {
-            const p = it.inventory_items?.products;
-            const m = p ? `${p.brand} ${p.model}${p.variant ? " " + p.variant : ""}` : "Unknown";
+            const m = lineProductLabel(it) === "—" ? "Unknown" : lineProductLabel(it);
             const g = (byModel[m] ??= { units: 0, revenue: 0, profit: 0 });
             // Spread the amount actually charged over the lines, so model revenue
             // adds up to the invoice total even when the invoice carried a discount.
             const share = sumPrice > 0 ? (total * Number(it.price)) / sumPrice : 0;
-            const cost = Number(itemCosts.get(it.inventory_items?.id ?? "") ?? 0);
-            g.units++;
+            const cost = lineCost(
+              it,
+              it.inventory_items?.id
+                ? Number(itemCosts.get(it.inventory_items.id) ?? 0)
+                : undefined,
+            );
+            if (
+              seeCost &&
+              isZeroCostLine(
+                it,
+                it.inventory_items?.id
+                  ? Number(itemCosts.get(it.inventory_items.id) ?? 0)
+                  : undefined,
+              )
+            ) {
+              zeroCostUnits += lineQty(it);
+            }
+            g.units += lineQty(it);
             g.revenue += share;
             g.profit += share - cost;
-            b.units++;
+            b.units += lineQty(it);
             b.profit += share - cost;
           }
         }
@@ -353,6 +432,30 @@ export const Route = createFileRoute("/api/insights")({
             g.oldestDays,
             Math.floor((Date.now() - new Date(i.created_at).getTime()) / 86400000),
           );
+        }
+        // Quantity/button/accessory stock folds into the same
+        // by-model stock table; damaged quantity joins otherStock.
+        const qtyStock = (qtyStockResult.data ?? []) as unknown as QtyStockRow[];
+        const qtyCosts = new Map<string, number>();
+        if (seeCost && qtyStock.length > 0) {
+          const { data: costData } = await (
+            sb as unknown as {
+              rpc: (
+                n: string,
+                a: Record<string, unknown>,
+              ) => Promise<{ data: { id: string; avg_cost: number | string }[] | null }>;
+            }
+          ).rpc("accessory_costs", { _ids: qtyStock.map((x) => x.id) });
+          for (const c of costData ?? []) qtyCosts.set(c.id, Number(c.avg_cost ?? 0));
+        }
+        for (const x of qtyStock) {
+          const p = x.products;
+          const m = p ? `${p.brand} ${p.model}${p.variant ? " " + p.variant : ""}` : "Unknown";
+          const g = (stock[m] ??= { qty: 0, value: 0, oldestDays: 0 });
+          g.qty += Number(x.qty_on_hand ?? 0);
+          g.value += Number(x.qty_on_hand ?? 0) * (qtyCosts.get(x.id) ?? 0);
+          otherStock.damaged.units += Number(x.qty_damaged ?? 0);
+          otherStock.damaged.value_cost += Number(x.qty_damaged ?? 0) * (qtyCosts.get(x.id) ?? 0);
         }
         const r = (n: number) => Math.round(n);
 
@@ -450,6 +553,7 @@ export const Route = createFileRoute("/api/insights")({
             revenue: r(revenue),
             collected: r(paid),
             discount: r(discount),
+            ...(seeCost ? { zero_cost_units_sold: zeroCostUnits } : {}),
           },
           sale_mix: mix,
           daily_revenue: Object.fromEntries(Object.entries(byDay).sort()),

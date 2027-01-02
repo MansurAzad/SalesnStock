@@ -525,8 +525,14 @@ export function RetailerReportsSection(props: RetailerReportsSectionProps) {
                         className="flex flex-wrap items-center gap-2 text-sm"
                       >
                         <span className="min-w-0 flex-1 truncate">
-                          {a.brand} · {srName(a.sr_user_id)} — {t("Opening")} {taka(a.opening)},{" "}
-                          {t("Sales")} {taka(a.sales)}, {t("Collections")} {taka(a.collections)},{" "}
+                          {a.brand} · {srName(a.sr_user_id)}
+                          {!a.active && (
+                            <Badge variant="secondary" className="ml-1">
+                              {t("Inactive")}
+                            </Badge>
+                          )}{" "}
+                          — {t("Opening")} {taka(a.opening)}, {t("Sales")} {taka(a.sales)},{" "}
+                          {t("Collections")} {taka(a.collections)},{" "}
                           <span className="font-semibold">
                             {t("Closing balance")} {taka(a.closing)}
                           </span>

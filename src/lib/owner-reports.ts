@@ -1,8 +1,9 @@
 import { supabase } from "@/integrations/supabase/client";
 import { dhakaDayEndIso, dhakaDayStartIso } from "@/lib/date";
-import { fetchAllPages } from "@/lib/paginated-query";
+import { fetchAllPages, untypedFrom } from "@/lib/paginated-query";
 import type { BossBranch } from "@/lib/boss-daily";
 import type { XlsxSheet } from "@/lib/xlsx";
+import { lineQty, partnerDueBySale, saleTypeLabel } from "@/lib/report-math";
 
 /**
  * Owner register reports — data layer for the /boss page (2026-12-11).
@@ -54,9 +55,17 @@ export type RawSaleRow = {
   total: number | string;
   paid: number | string;
   customers?: { name?: string | null; phone?: string | null } | null;
+  retailers?: {
+    shop_name?: string | null;
+    owner_name?: string | null;
+    phone?: string | null;
+  } | null;
   sale_items?:
     | readonly {
         price: number | string;
+        qty?: number | string | null | undefined;
+        product_id?: string | null;
+        products?: ProductRef | null;
         inventory_items?: { products?: ProductRef | null } | null;
       }[]
     | null;
@@ -75,6 +84,9 @@ export type RawPurchaseRow = {
     | readonly {
         cost: number | string;
         returned: boolean;
+        qty?: number | string | null | undefined;
+        product_id?: string | null;
+        products?: ProductRef | null;
         inventory_items?: { products?: ProductRef | null } | null;
       }[]
     | null;
@@ -143,11 +155,17 @@ export type SalesRegisterRow = {
   products: string;
   qty: number;
   type: string;
+  typeLabel: string;
   method: string;
+  subtotal: number;
   discount: number;
   total: number;
   paid: number;
+  /** customerDue + partnerDue + retailerDue. */
   due: number;
+  customerDue: number;
+  partnerDue: number;
+  retailerDue: number;
   status: string;
 };
 
@@ -220,9 +238,14 @@ export type OwnerReports = {
   salesTotals: {
     count: number;
     qty: number;
+    subtotal: number;
+    discount: number;
     total: number;
     paid: number;
     due: number;
+    customerDue: number;
+    partnerDue: number;
+    retailerDue: number;
     returned: number;
   };
   purchases: PurchaseRegisterRow[];
@@ -237,6 +260,8 @@ export type OwnerReports = {
     inTransitQty: number;
   };
   customerDues: CustomerDueReportRow[];
+  /** RPC hit its row cap — the due list/total may be incomplete. */
+  customerDuesTruncated: boolean;
   customerDueTotal: number;
   customerCreditDueTotal: number;
   customerOverdueTotal: number;
@@ -250,13 +275,16 @@ export type OwnerReports = {
 
 /** "Samsung Galaxy A55 8/256 ×2; Vivo Y28 ×1" — product summary, never IMEI. */
 export function productSummary(
-  items: readonly { products?: ProductRef | null | undefined }[],
+  items: readonly {
+    products?: ProductRef | null | undefined;
+    qty?: number | string | null | undefined;
+  }[],
 ): string {
   const counts = new Map<string, number>();
   for (const item of items) {
     const p = item.products;
     const label = [p?.brand, p?.model, p?.variant].filter(Boolean).join(" ").trim() || "—";
-    counts.set(label, (counts.get(label) ?? 0) + 1);
+    counts.set(label, (counts.get(label) ?? 0) + lineQty(item));
   }
   return [...counts.entries()].map(([label, n]) => (n > 1 ? `${label} ×${n}` : label)).join("; ");
 }
@@ -282,30 +310,46 @@ export function shapeSalesRegister(
   rows: readonly RawSaleRow[],
   branchName: (id: string) => string,
   writeoffsBySale: ReadonlyMap<string, number> = new Map(),
+  partnerDue: ReadonlyMap<string, number> = new Map(),
 ): { rows: SalesRegisterRow[]; totals: OwnerReports["salesTotals"] } {
   const shaped = rows.map((r) => {
     const { date, time } = dhakaParts(r.created_at);
     const total = num(r.total);
     const paid = num(r.paid);
+    const returned = r.status === "returned";
+    // Due split: partner receivable is never customer due, and
+    // retailer credit is the retailer's — three separate figures.
+    // Write-off reduces customer due without moving paid (M6).
+    const open = returned ? 0 : Math.max(total - paid - (writeoffsBySale.get(r.id) ?? 0), 0);
+    const partner = returned ? 0 : Math.min(partnerDue.get(r.id) ?? 0, open);
+    const retailer = r.sale_type === "retailer_credit" ? open - partner : 0;
+    const customer = open - partner - retailer;
     return {
       id: r.id,
       date,
       time,
       invoice: r.invoice_no,
       branch: branchName(r.branch_id),
-      customer: r.customers?.name ?? "—",
-      phone: r.customers?.phone ?? "",
+      customer: r.retailers?.shop_name ?? r.customers?.name ?? "—",
+      phone: r.retailers?.phone ?? r.customers?.phone ?? "",
       products: productSummary(
-        (r.sale_items ?? []).map((i) => ({ products: i.inventory_items?.products })),
+        (r.sale_items ?? []).map((i) => ({
+          products: i.products ?? i.inventory_items?.products,
+          qty: i.qty,
+        })),
       ),
-      qty: (r.sale_items ?? []).length,
+      qty: (r.sale_items ?? []).reduce((a, i) => a + lineQty(i), 0),
       type: r.sale_type,
+      typeLabel: saleTypeLabel(r.sale_type),
       method: r.payment_method,
+      subtotal: num(r.subtotal),
       discount: num(r.discount),
       total,
       paid,
-      // Write-off reduces due without moving paid (M6).
-      due: Math.max(total - paid - (writeoffsBySale.get(r.id) ?? 0), 0),
+      due: customer + partner + retailer,
+      customerDue: customer,
+      partnerDue: partner,
+      retailerDue: retailer,
       status: r.status,
     };
   });
@@ -317,9 +361,14 @@ export function shapeSalesRegister(
     totals: {
       count: live.length,
       qty: live.reduce((a, r) => a + r.qty, 0),
+      subtotal: live.reduce((a, r) => a + r.subtotal, 0),
+      discount: live.reduce((a, r) => a + r.discount, 0),
       total: live.reduce((a, r) => a + r.total, 0),
       paid: live.reduce((a, r) => a + r.paid, 0),
       due: live.reduce((a, r) => a + r.due, 0),
+      customerDue: live.reduce((a, r) => a + r.customerDue, 0),
+      partnerDue: live.reduce((a, r) => a + r.partnerDue, 0),
+      retailerDue: live.reduce((a, r) => a + r.retailerDue, 0),
       returned: shaped.length - live.length,
     },
   };
@@ -342,10 +391,12 @@ export function shapePurchaseRegister(
       phone: r.suppliers?.phone ?? "",
       invoice: r.supplier_invoice ?? "",
       products: productSummary(
-        items.filter((i) => !i.returned).map((i) => ({ products: i.inventory_items?.products })),
+        items
+          .filter((i) => !i.returned)
+          .map((i) => ({ products: i.products ?? i.inventory_items?.products, qty: i.qty })),
       ),
-      qty: items.filter((i) => !i.returned).length,
-      returnedQty: items.filter((i) => i.returned).length,
+      qty: items.filter((i) => !i.returned).reduce((a, i) => a + lineQty(i), 0),
+      returnedQty: items.filter((i) => i.returned).reduce((a, i) => a + lineQty(i), 0),
       total,
       returned,
       paid,
@@ -430,6 +481,7 @@ export function shapeCustomerDues(
   total: number;
   overdueTotal: number;
   creditTotal: number;
+  truncated: boolean;
 } {
   // One row per customer even when the RPC returns one per branch
   // (all-branches view calls it per branch and merges here).
@@ -478,6 +530,7 @@ export function shapeCustomerDues(
     total: shaped.reduce((a, r) => a + r.due, 0),
     overdueTotal: shaped.reduce((a, r) => a + r.overdue, 0),
     creditTotal: shaped.reduce((a, r) => a + r.creditDue, 0),
+    truncated: rows.some((r) => r.truncated === true),
   };
 }
 
@@ -595,7 +648,7 @@ export async function fetchOwnerReports(
   const salesQuery = supabase
     .from("sales")
     .select(
-      "id,invoice_no,created_at,branch_id,sale_type,payment_method,status,subtotal,discount,total,paid,customers(name,phone),sale_items(price,inventory_items(products(brand,model,variant)))",
+      "id,invoice_no,created_at,branch_id,sale_type,payment_method,status,subtotal,discount,total,paid,customers(name,phone),retailers(shop_name,owner_name,phone),sale_items(price,qty,product_id,products(brand,model,variant),inventory_items(products(brand,model,variant)))",
     )
     .gte("created_at", fromIso)
     .lte("created_at", toIso)
@@ -603,7 +656,7 @@ export async function fetchOwnerReports(
   const purchasesQuery = supabase
     .from("purchases")
     .select(
-      "id,created_at,branch_id,supplier_invoice,total,paid,returned,suppliers(name,phone),purchase_items(cost,returned,inventory_items(products(brand,model,variant)))",
+      "id,created_at,branch_id,supplier_invoice,total,paid,returned,suppliers(name,phone),purchase_items(cost,returned,qty,product_id,products(brand,model,variant),inventory_items(products(brand,model,variant)))",
     )
     .gte("created_at", fromIso)
     .lte("created_at", toIso)
@@ -616,38 +669,61 @@ export async function fetchOwnerReports(
     .eq("status", "pending")
     .order("created_at", { ascending: true });
 
-  const [saleRows, purchaseRows, caseRows, partnerRows, stockResults, dueResults, writeoffResults] =
-    await Promise.all([
-      fetchAllPages(
-        selection.branchId === "all" ? salesQuery : salesQuery.eq("branch_id", selection.branchId),
+  const [
+    saleRows,
+    purchaseRows,
+    caseRows,
+    partnerRows,
+    stockResults,
+    dueResults,
+    qtyStockRows,
+    writeoffResults,
+  ] = await Promise.all([
+    fetchAllPages(
+      selection.branchId === "all" ? salesQuery : salesQuery.eq("branch_id", selection.branchId),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    fetchAllPages(
+      selection.branchId === "all"
+        ? purchasesQuery
+        : purchasesQuery.eq("branch_id", selection.branchId),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    fetchAllPages(
+      selection.branchId === "all" ? casesQuery : casesQuery.eq("branch_id", selection.branchId),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    fetchAllPages(supabase.from("finance_partners").select("id,name"), 1000, { tiebreaker: "id" }),
+    Promise.all(branchIds.map((id) => supabase.rpc("stock_on_hand", { _branch: id }))),
+    Promise.all(branchIds.map((id) => supabase.rpc("customer_dues", { _branch: id }))),
+    fetchAllPages<unknown>(
+      untypedFrom(supabase, "accessory_stock")
+        .select(
+          "id,product_id,branch_id,qty_on_hand,qty_damaged,products(brand,model,variant,sale_price)",
+        )
+        .in("branch_id", branchIds),
+      1000,
+      { tiebreaker: "id" },
+    ),
+    Promise.all(
+      branchIds.map((id) =>
+        (
+          supabase as unknown as {
+            rpc: (
+              n: string,
+              a: Record<string, unknown>,
+            ) => Promise<{
+              data: { sale_id: string; written_off: number | string }[] | null;
+              error: Error | null;
+            }>;
+          }
+        ).rpc("customer_credit_writeoffs", { _branch: id }),
       ),
-      fetchAllPages(
-        selection.branchId === "all"
-          ? purchasesQuery
-          : purchasesQuery.eq("branch_id", selection.branchId),
-      ),
-      fetchAllPages(
-        selection.branchId === "all" ? casesQuery : casesQuery.eq("branch_id", selection.branchId),
-      ),
-      fetchAllPages(supabase.from("finance_partners").select("id,name")),
-      Promise.all(branchIds.map((id) => supabase.rpc("stock_on_hand", { _branch: id }))),
-      Promise.all(branchIds.map((id) => supabase.rpc("customer_dues", { _branch: id }))),
-      Promise.all(
-        branchIds.map((id) =>
-          (
-            supabase as unknown as {
-              rpc: (
-                n: string,
-                a: Record<string, unknown>,
-              ) => Promise<{
-                data: { sale_id: string; written_off: number | string }[] | null;
-                error: Error | null;
-              }>;
-            }
-          ).rpc("customer_credit_writeoffs", { _branch: id }),
-        ),
-      ),
-    ]);
+    ),
+  ]);
   for (const r of [...stockResults, ...dueResults, ...writeoffResults]) {
     if (r.error) throw r.error;
   }
@@ -663,11 +739,61 @@ export async function fetchOwnerReports(
     saleRows as unknown as RawSaleRow[],
     branchName,
     writeoffsBySale,
+    partnerDueBySale(
+      (caseRows as unknown as RawFinanceCaseRow[]).map((c) => ({
+        sale_id: c.sale_id ?? null,
+        amount: num(c.amount),
+        status: c.status,
+        sales: c.sales
+          ? { total: num(c.sales.total), paid: num(c.sales.paid), status: c.sales.status ?? null }
+          : null,
+      })),
+    ),
   );
   const purchases = shapePurchaseRegister(purchaseRows as unknown as RawPurchaseRow[], branchName);
-  const stock = shapeStockDetails(
-    stockResults.flatMap((r) => (r.data ?? []) as unknown as RawStockRow[]),
-  );
+  // Quantity/button/accessory stock lives in accessory_stock, not
+  // in stock_on_hand (IMEI only) — merge it in, cost via the gated
+  // accessory_costs RPC (empty for non-cost roles).
+  const qtyRows = qtyStockRows as unknown as {
+    id: string;
+    product_id: string;
+    qty_on_hand: number | string;
+    qty_damaged: number | string;
+    products?: {
+      brand?: string | null;
+      model?: string | null;
+      variant?: string | null;
+      sale_price?: number | string | null;
+    } | null;
+  }[];
+  const qtyCosts = new Map<string, number>();
+  if (qtyRows.length > 0) {
+    const { data: costData } = await (
+      supabase as unknown as {
+        rpc: (
+          n: string,
+          a: Record<string, unknown>,
+        ) => Promise<{ data: { id: string; avg_cost: number | string }[] | null }>;
+      }
+    ).rpc("accessory_costs", { _ids: qtyRows.map((r) => r.id) });
+    for (const c of costData ?? []) qtyCosts.set(c.id, Number(c.avg_cost ?? 0));
+  }
+  const stock = shapeStockDetails([
+    ...stockResults.flatMap((r) => (r.data ?? []) as unknown as RawStockRow[]),
+    ...qtyRows
+      .filter((r) => num(r.qty_on_hand) > 0 || num(r.qty_damaged) > 0)
+      .map((r) => ({
+        product_id: r.product_id,
+        brand: r.products?.brand ?? "—",
+        model: r.products?.model ?? "—",
+        variant: r.products?.variant ?? null,
+        qty: num(r.qty_on_hand),
+        cost_value: num(r.qty_on_hand) * (qtyCosts.get(r.id) ?? 0),
+        retail_value: num(r.qty_on_hand) * num(r.products?.sale_price),
+        damaged_qty: num(r.qty_damaged),
+        damaged_cost_value: num(r.qty_damaged) * (qtyCosts.get(r.id) ?? 0),
+      })),
+  ]);
   const dues = shapeCustomerDues(
     dueResults.flatMap((r) => (r.data ?? []) as unknown as RawCustomerDueRow[]),
     branchName,
@@ -686,6 +812,7 @@ export async function fetchOwnerReports(
     stock: stock.rows,
     stockTotals: stock.totals,
     customerDues: dues.rows,
+    customerDuesTruncated: dues.truncated,
     customerDueTotal: dues.total,
     customerCreditDueTotal: dues.creditTotal,
     customerOverdueTotal: dues.overdueTotal,
@@ -716,13 +843,22 @@ export function buildExportSheets(
     rows: [
       ...title("Owner reports summary"),
       ["Report", "Amount (BDT)"],
+      ["Sales subtotal (period, gross)", data.salesTotals.subtotal],
+      ["Sales discount (period)", data.salesTotals.discount],
       ["Sales total (period)", data.salesTotals.total],
-      ["Sales collected (paid)", data.salesTotals.paid],
-      ["Sales due / receivable", data.salesTotals.due],
+      ["Sales collected (paid at sale)", data.salesTotals.paid],
+      ["Customer due from period sales", data.salesTotals.customerDue],
+      ["Partner receivable from period sales", data.salesTotals.partnerDue],
+      ["Retailer due from period sales", data.salesTotals.retailerDue],
       ["Purchases total (period, net of returns)", data.purchaseTotals.total],
       ["Purchases paid", data.purchaseTotals.paid],
       ["Purchases due", data.purchaseTotals.due],
-      ["Customer due (current)", data.customerDueTotal],
+      [
+        data.customerDuesTruncated
+          ? "Customer due (current) — WARNING: list truncated, total may be incomplete"
+          : "Customer due (current)",
+        data.customerDueTotal,
+      ],
       ["of which বাকি (customer credit)", data.customerCreditDueTotal],
       ["Partner company receivable (current)", data.partnerTotal],
       ["Stock qty (current)", data.stockTotals.qty],
@@ -837,7 +973,7 @@ export function buildExportSheets(
   const salesSheet: XlsxSheet = {
     name: "Sales Register",
     headerRow,
-    widths: [12, 18, 24, 24, 16, 34, 8, 14, 12, 12, 14, 14, 14, 12],
+    widths: [12, 18, 24, 24, 16, 34, 8, 18, 12, 14, 12, 14, 14, 14, 14, 14, 12],
     rows: [
       ...title("Sales register"),
       [
@@ -850,10 +986,13 @@ export function buildExportSheets(
         "Qty",
         "Type",
         "Method",
+        "Subtotal",
         "Discount",
         "Total",
         "Paid",
-        "Due",
+        "Customer due",
+        "Partner due",
+        "Retailer due",
         "Status",
       ],
       ...data.sales.map((r) => [
@@ -864,12 +1003,15 @@ export function buildExportSheets(
         r.phone,
         r.products,
         r.qty,
-        r.type,
+        r.typeLabel,
         r.method,
+        r.subtotal,
         r.discount,
         r.total,
         r.paid,
-        r.due,
+        r.customerDue,
+        r.partnerDue,
+        r.retailerDue,
         r.status,
       ]),
       [
@@ -882,10 +1024,13 @@ export function buildExportSheets(
         data.salesTotals.qty,
         "",
         "",
-        "",
+        data.salesTotals.subtotal,
+        data.salesTotals.discount,
         data.salesTotals.total,
         data.salesTotals.paid,
-        data.salesTotals.due,
+        data.salesTotals.customerDue,
+        data.salesTotals.partnerDue,
+        data.salesTotals.retailerDue,
         "",
       ],
     ],

@@ -277,6 +277,7 @@ export type DealerRaw = {
     discount: number | string;
     received_now: number | string;
     status: string;
+    created_at?: string | null;
   }[];
   consignmentDeposits?: readonly {
     amount: number | string;
@@ -613,7 +614,13 @@ export function shapeDealerNightlySection(raw: DealerRaw): DealerNightlySection 
   const supplierAgeing = emptyAgeing();
   const supplierRows: { name: string; balance: number; overdue: number }[] = [];
   for (const supplier of raw.suppliers) {
-    let balance = num(supplier.opening_payable) - (unallocatedBySupplier.get(supplier.id) ?? 0);
+    // Opening is reduced by payments allocated to it AND by
+    // unallocated cleared entries — subtracting only the latter
+    // double-counted the opening once it was paid.
+    let balance =
+      num(supplier.opening_payable) -
+      (openingAllocatedBySupplier.get(supplier.id) ?? 0) -
+      (unallocatedBySupplier.get(supplier.id) ?? 0);
     const ageing = emptyAgeing();
     addAgeing(
       ageing,
@@ -858,9 +865,18 @@ export function shapeDealerNightlySection(raw: DealerRaw): DealerNightlySection 
       };
     })(),
     consignment: (() => {
-      const lines = (raw.consignmentLines ?? []).filter((l) => l.status !== "cancelled");
-      const sales = (raw.consignmentSales ?? []).filter((x) => x.status === "active");
-      const deposits = (raw.consignmentDeposits ?? []).filter((x) => x.status === "active");
+      // As-of the nightly date: later issues/sales/deposits do not
+      // belong in an earlier day's section. (Line sold/returned
+      // quantities are current state — no dated history exists.)
+      const lines = (raw.consignmentLines ?? []).filter(
+        (l) => l.status !== "cancelled" && day(l.issued_on) <= date,
+      );
+      const sales = (raw.consignmentSales ?? []).filter(
+        (x) => x.status === "active" && (!x.created_at || dhakaDay(x.created_at) <= date),
+      );
+      const deposits = (raw.consignmentDeposits ?? []).filter(
+        (x) => x.status === "active" && day(x.deposited_on) <= date,
+      );
       const inHand = (l: (typeof lines)[number]) =>
         num(l.qty_issued) -
         num(l.qty_sold) -
@@ -887,7 +903,9 @@ export function shapeDealerNightlySection(raw: DealerRaw): DealerNightlySection 
         returnedValue: round2(sum((l) => num(l.qty_returned) * num(l.unit_price))),
         depositedTotal,
         depositedByMethod,
-        retailerDueRemaining: round2(Math.max(soldValue - depositedTotal, 0)),
+        // Retailer due is what the retailer has not yet given the
+        // SR (sold - received); deposit is SR -> house, separate.
+        retailerDueRemaining: round2(Math.max(soldValue - received, 0)),
         cashWithSr: round2(Math.max(received - depositedTotal, 0)),
         inHandQty: sum(inHand),
         inHandValue: round2(sum((l) => inHand(l) * num(l.unit_price))),
