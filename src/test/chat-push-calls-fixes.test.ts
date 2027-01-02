@@ -16,6 +16,15 @@ import { serviceWorkerReady, syncAppBadge } from "@/lib/push";
 import { checkPushRate, claimPushSend, resetPushDedupeForTests } from "@/lib/push-server.server";
 import { bufferToBase64Url, sendWebPush } from "@/lib/web-push.server";
 
+// Pad ECDH private keys to the full 32-byte VAPID scalar: Node drops
+// leading zero bytes, so ~1 in 256 generated keys is 31 bytes and
+// vapidProblem rightly rejects it as the wrong shape.
+function paddedPrivateKey(keys: ReturnType<typeof createECDH>): string {
+  const raw = keys.getPrivateKey();
+  const padded = raw.length === 32 ? raw : Buffer.concat([Buffer.alloc(32 - raw.length), raw]);
+  return bufferToBase64Url(padded);
+}
+
 const T0 = Date.parse("2026-12-12T00:00:00Z");
 const call = (over: Partial<ChatCall> = {}): ChatCall => ({
   id: "call-1",
@@ -96,7 +105,7 @@ describe("M8 prune 401/403 subscriptions", () => {
   const keys = createECDH("prime256v1");
   const vapid = {
     publicKey: bufferToBase64Url(keys.generateKeys()),
-    privateKey: bufferToBase64Url(keys.getPrivateKey()),
+    privateKey: paddedPrivateKey(keys),
     subject: "mailto:admin@example.com",
   };
   const sub = { endpoint: "https://push.example/x", p256dh: "P", auth: "A" };
