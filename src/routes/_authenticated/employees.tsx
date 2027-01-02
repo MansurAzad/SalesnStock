@@ -7,6 +7,7 @@ import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { taka, useBranches, useMe } from "@/lib/erp";
 import { localDate } from "@/lib/date";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -676,6 +677,7 @@ function Monthly({
         >
           CSV
         </Button>
+        <RecordExportButtons title="Attendance" rows={csvRows} />
         {payrollAllowed && (
           <Button disabled={!canRunPayroll || !monthOk} onClick={() => setPayrollOpen(true)}>
             Run payroll

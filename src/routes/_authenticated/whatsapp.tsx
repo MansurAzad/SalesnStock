@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/BranchPicker";
 import { useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { downloadXlsx } from "@/lib/xlsx";
+import { PdfSheetsButton } from "@/components/ListTools";
 import {
   canManageWhatsapp,
   canUseWhatsapp,
@@ -310,6 +311,11 @@ function WhatsappPage() {
         >
           <Download className="mr-1 h-4 w-4" /> Excel
         </Button>
+        <PdfSheetsButton
+          title="WhatsApp queue"
+          disabled={!centre}
+          sheets={() => (centre ? waExcelSheets(centre) : [])}
+        />
         <Button
           variant="outline"
           disabled={!centre}

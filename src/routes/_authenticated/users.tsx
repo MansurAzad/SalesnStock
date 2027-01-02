@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/BranchPicker";
+import { RecordExportButtons } from "@/components/ListTools";
 import { MENU_ACCESS_OPTIONS, ROLE_MENU_DEFAULTS, roleLabel, useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { HqOnly } from "@/components/HqOnly";
@@ -224,6 +225,17 @@ function Users() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <div className="mb-3">
+          <RecordExportButtons
+            title="User list"
+            rows={shown.map((u) => ({
+              Name: u.full_name ?? "",
+              Email: u.email ?? "",
+              Role: u.roles.map((r) => roleLabel[r] ?? r).join(", "),
+              Branch: branches.find((b) => b.id === u.branch_id)?.name ?? "",
+            }))}
+          />
+        </div>
         {error && (
           <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
             Could not load the users: {error.message}

@@ -8,6 +8,7 @@ import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
 import { canSeeCost, fetchItemCosts } from "@/lib/cost";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -433,6 +434,9 @@ function DataTable({ rows, name, money = [] }: { rows: Row[]; name: string; mone
         >
           <Download className="mr-1 h-4 w-4" /> CSV
         </Button>
+        <span className="print:hidden">
+          <RecordExportButtons title={name} rows={rows} />
+        </span>
       </div>
       <div className="max-h-[60vh] overflow-auto print:max-h-none print:overflow-visible">
         <Table>

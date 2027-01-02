@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/BranchPicker";
+import { ListSearch, RecordExportButtons } from "@/components/ListTools";
 import { useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { HqOnly } from "@/components/HqOnly";
@@ -57,6 +58,14 @@ function Branches() {
     is_dealer_house: boolean;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const shownBranches = branches.filter(
+    (b) =>
+      !search ||
+      `${b.name} ${b.code ?? ""} ${b.brand ?? ""} ${b.address ?? ""} ${b.phone ?? ""}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
+  );
 
   async function add() {
     const name = f.name.trim();
@@ -182,6 +191,24 @@ function Branches() {
             </Button>
           </Card>
         )}
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <ListSearch
+            value={search}
+            onChange={setSearch}
+            count={shownBranches.length}
+            total={branches.length}
+          />
+          <RecordExportButtons
+            title="Branch list"
+            rows={shownBranches.map((b) => ({
+              Name: b.name,
+              Code: b.code ?? "",
+              Brand: b.brand ?? "",
+              Address: b.address ?? "",
+              Phone: b.phone ?? "",
+            }))}
+          />
+        </div>
         <Card>
           <Table>
             <TableHeader>
@@ -197,7 +224,7 @@ function Branches() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {branches.map((b) => (
+              {shownBranches.map((b) => (
                 <TableRow key={b.id}>
                   <TableCell className="font-medium">
                     {b.name}{" "}

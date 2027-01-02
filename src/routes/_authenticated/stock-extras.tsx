@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/BranchPicker";
 import { useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import {
   assignStockBin,
   canImportStockExtras,
@@ -178,6 +179,20 @@ function StockExtrasPage() {
         >
           <Download className="mr-1 h-4 w-4" /> Excel/CSV
         </Button>
+        <RecordExportButtons
+          title="SIM and spare stock"
+          rows={(centre?.items ?? []).map((i) => ({
+            kind: i.kind,
+            name: i.name,
+            branch: i.branch_name,
+            sim_number: i.sim_number ?? "",
+            serial: i.serial_no ?? "",
+            qty: i.qty_on_hand,
+            status: i.status,
+            bin: i.bin_code ?? "",
+            sale_price: i.sale_price,
+          }))}
+        />
         <Button variant="outline" size="sm" onClick={() => window.print()}>
           <Printer className="mr-1 h-4 w-4" /> {t("Print")}
         </Button>

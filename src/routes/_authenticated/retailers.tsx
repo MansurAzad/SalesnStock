@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Handshake, MapPin, Pencil, Phone, Plus, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/BranchPicker";
+import { CollapsibleSection, RecordExportButtons } from "@/components/ListTools";
 import { taka, useMe } from "@/lib/erp";
 import { deleteRetailerRecord, isSuperAdminRole } from "@/lib/crud-integration-0105";
 import { useT } from "@/lib/i18n";
@@ -356,6 +357,20 @@ function RetailersPage() {
             ))}
           </SelectContent>
         </Select>
+        <RecordExportButtons
+          title="Retailer list"
+          rows={shown.map((r) => ({
+            Shop: r.shop_name,
+            Owner: r.owner_name ?? "",
+            Phone: r.phone ?? "",
+            Area: r.area ?? "",
+            Status: r.approval_status,
+            "Credit limit": Number(r.credit_limit ?? 0),
+            "Discount %": Number(r.discount_pct ?? 0),
+            "Payment days": Number(r.payment_days ?? 0),
+            "Opening due": retailerOpeningDue(assignments, r.id),
+          }))}
+        />
       </div>
 
       {(retailersQuery.error || assignmentsQuery.error) && (
@@ -592,14 +607,22 @@ function RetailersPage() {
 
       {/* Phase 2+3: credit sales, collections, statement, ageing, commission */}
       {(reader || isSrOnly) && (
-        <RetailerCreditSection
-          retailers={retailers}
-          assignments={assignments}
-          me={me ? { id: me.id, roles: me.roles } : null}
-          srName={srName}
-          approver={approver}
-          reader={reader}
-        />
+        <div className="mt-4">
+          <CollapsibleSection
+            page="retailers"
+            section="credit"
+            title={t("Retailer credit & collections")}
+          >
+            <RetailerCreditSection
+              retailers={retailers}
+              assignments={assignments}
+              me={me ? { id: me.id, roles: me.roles } : null}
+              srName={srName}
+              approver={approver}
+              reader={reader}
+            />
+          </CollapsibleSection>
+        </div>
       )}
 
       {(reader || isSrOnly) && (
@@ -613,19 +636,27 @@ function RetailersPage() {
       )}
 
       {(reader || isSrOnly) && (
-        <SrIncomeStatementSection
-          me={me ? { id: me.id, roles: me.roles } : null}
-          srUsers={srUsers}
-        />
+        <div className="mt-4">
+          <CollapsibleSection page="retailers" section="sr-income" title={t("SR income statement")}>
+            <SrIncomeStatementSection
+              me={me ? { id: me.id, roles: me.roles } : null}
+              srUsers={srUsers}
+            />
+          </CollapsibleSection>
+        </div>
       )}
 
       {(reader || isSrOnly) && (
-        <SrWorklistSection
-          me={me ? { id: me.id, roles: me.roles } : null}
-          srName={srName}
-          approver={approver}
-          reader={reader || isSrOnly}
-        />
+        <div className="mt-4">
+          <CollapsibleSection page="retailers" section="sr-worklist" title={t("SR worklist")}>
+            <SrWorklistSection
+              me={me ? { id: me.id, roles: me.roles } : null}
+              srName={srName}
+              approver={approver}
+              reader={reader || isSrOnly}
+            />
+          </CollapsibleSection>
+        </div>
       )}
 
       {/* Create / edit retailer */}

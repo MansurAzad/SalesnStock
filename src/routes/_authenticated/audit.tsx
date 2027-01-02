@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { localDate, localDayEndIso, localDayStartIso } from "@/lib/date";
 import { useMe } from "@/lib/erp";
 import { diffAuditDetails, formatAuditValue, humanizeAuditField } from "@/lib/audit-diff";
@@ -263,16 +264,16 @@ function Audit() {
 
   const visible = rows.slice(0, MAX_ROWS);
 
+  function exportRows() {
+    return rows.map((r) => ({
+      Time: new Date(r.created_at).toLocaleString(),
+      User: r.who,
+      Action: r.action,
+      Details: detailsText(r.details),
+    }));
+  }
   function exportCsv() {
-    downloadCsv(
-      rows.map((r) => ({
-        Time: new Date(r.created_at).toLocaleString(),
-        User: r.who,
-        Action: r.action,
-        Details: detailsText(r.details),
-      })),
-      `audit_${from}_${to}.csv`,
-    );
+    downloadCsv(exportRows(), `audit_${from}_${to}.csv`);
   }
 
   // The same filter controls render inline on desktop (inside the
@@ -403,6 +404,7 @@ function Audit() {
               >
                 <Download className="mr-1 h-4 w-4" /> CSV
               </Button>
+              <RecordExportButtons title="Audit log" rows={exportRows()} />
               {filtersActive > 0 && (
                 <Button variant="ghost" size="sm" onClick={clearAll}>
                   <X className="mr-1 h-4 w-4" /> Clear all

@@ -42,6 +42,7 @@ import {
 import { fetchAllPages } from "@/lib/paginated-query";
 import { matchesImei } from "@/lib/imei";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { localDayEndIso, localDayStartIso, localToday } from "@/lib/date";
 import { EntryDateField } from "@/components/EntryDateField";
 import { applyEntryDate } from "@/lib/entry-date";
@@ -285,26 +286,26 @@ function Transfers() {
     setFrom("");
     setTo("");
   }
-  function exportCsv() {
-    downloadCsv(
-      shown.flatMap((tr) =>
-        tr.transfer_items.map((ti) => ({
-          Transfer: tr.transfer_no,
-          Date: new Date(tr.created_at).toLocaleDateString(),
-          From: bname(tr.from_branch_id),
-          To: bname(tr.to_branch_id),
-          IMEI: ti.inventory_items?.imei ?? "",
-          "IMEI 2": ti.inventory_items?.imei2 ?? "",
-          Product: ti.inventory_items?.products
-            ? `${ti.inventory_items.products.brand} ${ti.inventory_items.products.model}`
-            : "",
-          Status: tr.status,
-          Received: tr.received_at ? new Date(tr.received_at).toLocaleDateString() : "",
-          Note: tr.note ?? "",
-        })),
-      ),
-      `transfers-${from || "all"}-to-${to || "all"}.csv`,
+  function exportRows() {
+    return shown.flatMap((tr) =>
+      tr.transfer_items.map((ti) => ({
+        Transfer: tr.transfer_no,
+        Date: new Date(tr.created_at).toLocaleDateString(),
+        From: bname(tr.from_branch_id),
+        To: bname(tr.to_branch_id),
+        IMEI: ti.inventory_items?.imei ?? "",
+        "IMEI 2": ti.inventory_items?.imei2 ?? "",
+        Product: ti.inventory_items?.products
+          ? `${ti.inventory_items.products.brand} ${ti.inventory_items.products.model}`
+          : "",
+        Status: tr.status,
+        Received: tr.received_at ? new Date(tr.received_at).toLocaleDateString() : "",
+        Note: tr.note ?? "",
+      })),
     );
+  }
+  function exportCsv() {
+    downloadCsv(exportRows(), `transfers-${from || "all"}-to-${to || "all"}.csv`);
   }
   const toggleExpand = (id: string) =>
     setExpanded((prev) => {
@@ -443,6 +444,7 @@ function Transfers() {
             <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
               <Download className="mr-1 h-4 w-4" /> CSV
             </Button>
+            <RecordExportButtons title="Transfers" rows={exportRows()} />
             {filtersActive > 0 && (
               <Button variant="ghost" size="sm" onClick={clearAll}>
                 <X className="mr-1 h-4 w-4" /> Clear all
