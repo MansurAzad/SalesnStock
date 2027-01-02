@@ -26,6 +26,9 @@ import { askDeleteReason, invalidateAfterCrud, isSuperAdmin } from "@/lib/full-c
 import { deletePurchaseOrder, isDeletablePurchaseOrder } from "@/lib/full-crud-phase6";
 import { useT } from "@/lib/i18n";
 import { fetchAllPages } from "@/lib/paginated-query";
+import { EntryDateField } from "@/components/EntryDateField";
+import { applyEntryDate } from "@/lib/entry-date";
+import { localToday } from "@/lib/date";
 import type { Tables } from "@/integrations/supabase/types";
 
 type PurchaseOrder = Tables<"purchase_orders">;
@@ -138,6 +141,8 @@ export function PurchaseOrders({ branch }: { branch: string }) {
   const [receiptPaid, setReceiptPaid] = useState("0");
   const [receiptMethod, setReceiptMethod] = useState("cash");
   const [receiptNote, setReceiptNote] = useState("");
+  const [entryDate, setEntryDate] = useState(() => localToday());
+  const [entryReason, setEntryReason] = useState("");
   const [varianceReason, setVarianceReason] = useState("");
   const [savingReceipt, setSavingReceipt] = useState(false);
 
@@ -413,7 +418,7 @@ export function PurchaseOrders({ branch }: { branch: string }) {
       toast.error(`IMEI ${matchedExisting.imei} is already in branch inventory`);
       return;
     }
-    const { error } = await supabase.rpc("receive_purchase_order", {
+    const { data: purchaseId, error } = await supabase.rpc("receive_purchase_order", {
       _order: order.id,
       _invoice: receiptInvoice,
       _items: parsedReceipt.map((row) => ({
@@ -427,11 +432,17 @@ export function PurchaseOrders({ branch }: { branch: string }) {
       _note: receiptNote.trim(),
       _variance_reason: varianceReason.trim(),
     });
-    setSavingReceipt(false);
     if (error) {
+      setSavingReceipt(false);
       toast.error(error.message);
       return;
     }
+    try {
+      await applyEntryDate("purchase", purchaseId, entryDate, entryReason);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+    setSavingReceipt(false);
     toast.success(
       `${parsedReceipt.length} received IMEI${parsedReceipt.length === 1 ? "" : "s"} added to stock`,
     );
@@ -659,6 +670,13 @@ export function PurchaseOrders({ branch }: { branch: string }) {
                 ))}
               </select>
             </div>
+            <EntryDateField
+              value={entryDate}
+              onChange={setEntryDate}
+              reason={entryReason}
+              onReasonChange={setEntryReason}
+              id="po-entry-date"
+            />
           </div>
           {receivingItems.map((item) => {
             const product = productById.get(item.product_id);

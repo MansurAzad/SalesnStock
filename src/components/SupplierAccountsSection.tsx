@@ -38,6 +38,8 @@ import {
 import { taka, useBranches } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { invalidateMoneyQueries } from "@/lib/query-invalidation";
+import { EntryDateField } from "@/components/EntryDateField";
+import { applyEntryDate } from "@/lib/entry-date";
 import {
   SUPPLIER_KIND_LABELS,
   SUPPLIER_METHODS,
@@ -702,6 +704,7 @@ function EntryDialog({
             note: note || null,
             reason,
           });
+          await applyEntryDate("supplier_entry", edit.id, date, reason);
           return null;
         }
         const id = (await recordSupplierEntry({
@@ -716,6 +719,7 @@ function EntryDialog({
           chequeDate: chequeDate || null,
           note: note || null,
         })) as string;
+        await applyEntryDate("supplier_entry", id, date, reason);
         return id;
       },
       edit ? "Entry updated" : "Entry recorded",
@@ -815,8 +819,13 @@ function EntryDialog({
               </Select>
             </div>
             <div className="space-y-1">
-              <Label>{t("Date")}</Label>
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <EntryDateField
+                value={date}
+                onChange={setDate}
+                reason={reason}
+                onReasonChange={setReason}
+                id="supplier-entry-date"
+              />
             </div>
             {method === "cheque" && (
               <>

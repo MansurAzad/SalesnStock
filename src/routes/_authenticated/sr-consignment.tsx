@@ -1,4 +1,7 @@
 import { SaleDetailButton } from "@/components/SalePurchaseDetail";
+import { EntryDateField } from "@/components/EntryDateField";
+import { applyEntryDate } from "@/lib/entry-date";
+import { localToday } from "@/lib/date";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -166,6 +169,8 @@ function SrConsignmentPage() {
   const [receivedNow, setReceivedNow] = useState("");
   const [receivedMethod, setReceivedMethod] = useState("cash");
   const [overrideReason, setOverrideReason] = useState("");
+  const [saleEntryDate, setSaleEntryDate] = useState(() => localToday());
+  const [saleEntryReason, setSaleEntryReason] = useState("");
 
   // ---- settlement
   const openSt = dash?.settlements.find((s) => s.status === "open") ?? null;
@@ -180,6 +185,10 @@ function SrConsignmentPage() {
   const [chequeDate, setChequeDate] = useState("");
   const [shortageKind, setShortageKind] = useState<"shortage" | "damage">("shortage");
   const [shortageReason, setShortageReason] = useState("");
+  const [depositEntryDate, setDepositEntryDate] = useState(() => localToday());
+  const [depositEntryReason, setDepositEntryReason] = useState("");
+  const [payoutEntryDate, setPayoutEntryDate] = useState(() => localToday());
+  const [payoutEntryReason, setPayoutEntryReason] = useState("");
 
   const saleAssignmentRow = myAssignments.find((a) => a.id === saleAssignment);
   const saleCustody = (dash?.custody ?? []).filter(
@@ -588,6 +597,13 @@ function SrConsignmentPage() {
               "Unpaid part stays as retailer due. Received money stays with the SR until deposit.",
             )}
           </p>
+          <EntryDateField
+            value={saleEntryDate}
+            onChange={setSaleEntryDate}
+            reason={saleEntryReason}
+            onReasonChange={setSaleEntryReason}
+            id="consignment-sale-entry-date"
+          />
           <Button
             disabled={busy || !saleAssignment}
             onClick={() =>
@@ -610,6 +626,15 @@ function SrConsignmentPage() {
                   toast.success(t("Saved offline — will sync when online"));
                 } else {
                   const r = await sellConsignment(input);
+                  if (r.sale_id)
+                    await applyEntryDate("sale", r.sale_id, saleEntryDate, saleEntryReason);
+                  if (r.accessory_sale_id)
+                    await applyEntryDate(
+                      "sale",
+                      r.accessory_sale_id,
+                      saleEntryDate,
+                      saleEntryReason,
+                    );
                   toast.success(
                     `${r.invoice_no ?? ""} · ${r.qty} ${t("pcs")} · ${taka(r.total)} · ${t("retailer due")} ${taka(r.retailer_due)}`,
                   );
@@ -779,6 +804,13 @@ function SrConsignmentPage() {
                   </>
                 ) : null}
               </div>
+              <EntryDateField
+                value={depositEntryDate}
+                onChange={setDepositEntryDate}
+                reason={depositEntryReason}
+                onReasonChange={setDepositEntryReason}
+                id="consignment-deposit-entry-date"
+              />
               <div className="flex flex-wrap gap-2">
                 <Button
                   disabled={busy || !depositAssignment || !(Number(depositAmount) > 0)}
@@ -793,6 +825,12 @@ function SrConsignmentPage() {
                         chequeNo: chequeNo || undefined,
                         chequeDate: chequeDate || undefined,
                       });
+                      await applyEntryDate(
+                        "retailer_collection",
+                        r.collection_id,
+                        depositEntryDate,
+                        depositEntryReason,
+                      );
                       toast.success(
                         `${r.receipt_no} · ${t("retailer due remaining")} ${taka(r.balance)}`,
                       );
@@ -1138,16 +1176,30 @@ function SrConsignmentPage() {
               <Label>{t("Reference")}</Label>
               <Input value={payoutRef} onChange={(e) => setPayoutRef(e.target.value)} />
             </div>
+            <EntryDateField
+              value={payoutEntryDate}
+              onChange={setPayoutEntryDate}
+              reason={payoutEntryReason}
+              onReasonChange={setPayoutEntryReason}
+              id="commission-payout-entry-date"
+            />
             <Button
               disabled={busy || !payoutSr || !(Number(payoutAmount) > 0)}
               onClick={() =>
                 run(async () => {
-                  await recordCommissionPayout({
+                  const payoutId = await recordCommissionPayout({
                     sr: payoutSr,
                     amount: Number(payoutAmount),
                     method: payoutMethod,
                     reference: payoutRef || undefined,
+                    paidOn: payoutEntryDate,
                   });
+                  await applyEntryDate(
+                    "commission_payout",
+                    payoutId,
+                    payoutEntryDate,
+                    payoutEntryReason,
+                  );
                   setPayoutAmount("");
                 }, "Commission given — SR has now received it")
               }

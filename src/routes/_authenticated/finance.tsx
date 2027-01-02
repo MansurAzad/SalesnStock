@@ -50,6 +50,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { cappedPartnerPending, lineProductLabel, lineQty } from "@/lib/report-math";
+import { applyEntryDate, parseFlexibleDate } from "@/lib/entry-date";
+import { localToday } from "@/lib/date";
 import { PAYMENT_METHODS } from "@/lib/payment-methods";
 import { downloadCsv } from "@/lib/csv";
 import { localDayEndIso, localDayStartIso } from "@/lib/date";
@@ -381,6 +383,25 @@ function Finance() {
       toast.error("Unknown payment method");
       return;
     }
+    const dateText = prompt(
+      "Entry date (DD/MM/YYYY) — leave as today, or give the date the money was received",
+      localToday().split("-").reverse().join("/"),
+    );
+    if (dateText === null) return;
+    const entryDate = parseFlexibleDate(dateText);
+    if (!entryDate) {
+      toast.error("Invalid date");
+      return;
+    }
+    if (entryDate > localToday()) {
+      toast.error("Entry date cannot be in the future");
+      return;
+    }
+    let entryReason = "";
+    if (entryDate < localToday()) {
+      entryReason =
+        prompt("Reason for backdated entry (required if cash already counted)", "") ?? "";
+    }
     const { error } = await supabase.rpc("settle_finance", {
       _case: id,
       _received: received,
@@ -389,6 +410,11 @@ function Finance() {
     if (error) {
       toast.error(error.message);
       return;
+    }
+    try {
+      await applyEntryDate("finance_settlement", id, entryDate, entryReason);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
     }
     toast.success("Settled and added to accounts");
     qc.invalidateQueries();

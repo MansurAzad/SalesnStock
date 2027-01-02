@@ -3,6 +3,13 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 type Lang = "en" | "bn";
 
 const dict: Record<string, string> = {
+  // 0131 backdated / flexible entry dates.
+  "Entry date": "এন্ট্রির তারিখ",
+  "Invalid date": "ভুল তারিখ",
+  "Entry date cannot be in the future": "এন্ট্রির তারিখ ভবিষ্যতের হতে পারবে না",
+  "This entry will show in the accounts of": "এই এন্ট্রি দেখাবে এই তারিখের হিসাবে:",
+  "Reason for backdated entry (required if cash already counted)":
+    "আগের তারিখে এন্ট্রির কারণ (নগদ গণনা হয়ে গেলে আবশ্যক)",
   // 0129 sale/purchase detail + full CRUD.
   Detail: "বিস্তারিত",
   "Sale invoice": "বিক্রির ইনভয়েস",

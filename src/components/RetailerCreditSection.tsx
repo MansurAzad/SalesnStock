@@ -1,4 +1,7 @@
 import { SaleDetailButton } from "@/components/SalePurchaseDetail";
+import { EntryDateField } from "@/components/EntryDateField";
+import { applyEntryDate } from "@/lib/entry-date";
+import { localToday } from "@/lib/date";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -637,6 +640,8 @@ export function RetailerCreditSection({
     method: string;
     overrideReason: string;
     note: string;
+    entryDate: string;
+    entryReason: string;
   };
 
   async function queueCreditSale(input: CreditSaleInput): Promise<boolean> {
@@ -713,6 +718,11 @@ export function RetailerCreditSection({
         // stock, permission) is surfaced, never queued.
         if (isNetworkError(error)) return await queueCreditSale(input);
         throw error;
+      }
+      try {
+        await applyEntryDate("sale", created.sale_id, input.entryDate, input.entryReason);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
       }
       toast.success(t("Credit sale saved"));
       refresh();
@@ -856,6 +866,16 @@ export function RetailerCreditSection({
       } catch (error) {
         if (isNetworkError(error)) return await queueCollection(input);
         throw error;
+      }
+      try {
+        await applyEntryDate(
+          "retailer_collection",
+          created.collection_id,
+          input.collectedOn,
+          input.reason,
+        );
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
       }
       toast.success(t("Collection recorded"));
       refresh();
@@ -2038,6 +2058,8 @@ function CreditSaleDialog({
     method: string;
     overrideReason: string;
     note: string;
+    entryDate: string;
+    entryReason: string;
   }) => Promise<boolean>;
 }) {
   const { t } = useT();
@@ -2052,6 +2074,8 @@ function CreditSaleDialog({
   const [method, setMethod] = useState<string>("cash");
   const [overrideReason, setOverrideReason] = useState("");
   const [note, setNote] = useState("");
+  const [entryDate, setEntryDate] = useState(() => localToday());
+  const [entryReason, setEntryReason] = useState("");
 
   // 0114: retailer price from the price list is the default sale
   // price (fallback: catalogue sale_price when offline/no row).
@@ -2145,6 +2169,8 @@ function CreditSaleDialog({
       method,
       overrideReason,
       note,
+      entryDate,
+      entryReason,
     });
   }
 
@@ -2349,6 +2375,13 @@ function CreditSaleDialog({
               onChange={(e) => setOverrideReason(e.target.value)}
             />
           </div>
+          <EntryDateField
+            value={entryDate}
+            onChange={setEntryDate}
+            reason={entryReason}
+            onReasonChange={setEntryReason}
+            id="retailer-sale-entry-date"
+          />
           <div className="space-y-1.5">
             <Label htmlFor="credit-sale-note">{t("Note")}</Label>
             <Textarea

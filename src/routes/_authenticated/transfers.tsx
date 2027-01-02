@@ -42,7 +42,9 @@ import {
 import { fetchAllPages } from "@/lib/paginated-query";
 import { matchesImei } from "@/lib/imei";
 import { downloadCsv } from "@/lib/csv";
-import { localDayEndIso, localDayStartIso } from "@/lib/date";
+import { localDayEndIso, localDayStartIso, localToday } from "@/lib/date";
+import { EntryDateField } from "@/components/EntryDateField";
+import { applyEntryDate } from "@/lib/entry-date";
 import { InternalTransferLedgerSection } from "@/components/InternalTransferLedgerSection";
 import {
   receiveTransferWithExceptions,
@@ -700,6 +702,8 @@ function NewTransfer() {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [entryDate, setEntryDate] = useState(() => localToday());
+  const [entryReason, setEntryReason] = useState("");
   const fromOptions = me?.canWriteHq ? branches : branches.filter((b) => b.id === me?.branch_id);
   // Prefill from ?imei=… (linked from the IMEI detail page): look the item up
   // once, open this dialog with its branch as the source, and pre-pick it.
@@ -818,7 +822,7 @@ function NewTransfer() {
     if (busy) return;
     setBusy(true);
     try {
-      const { error } = await supabase.rpc("create_transfer", {
+      const { data: transferId, error } = await supabase.rpc("create_transfer", {
         _from: from,
         _to: to,
         _item_ids: [...sel],
@@ -827,6 +831,11 @@ function NewTransfer() {
       if (error) {
         toast.error(error.message);
         return;
+      }
+      try {
+        await applyEntryDate("transfer", transferId, entryDate, entryReason);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
       }
       toast.success(`${sel.size} items sent`);
       setSel(new Set());
@@ -940,6 +949,13 @@ function NewTransfer() {
             <div className="p-4 text-center text-sm text-muted-foreground">No stock</div>
           )}
         </div>
+        <EntryDateField
+          value={entryDate}
+          onChange={setEntryDate}
+          reason={entryReason}
+          onReasonChange={setEntryReason}
+          id="transfer-entry-date"
+        />
         <Button disabled={busy || !from || !to || sel.size === 0} onClick={submit}>
           Send {sel.size} items
         </Button>
