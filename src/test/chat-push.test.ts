@@ -20,6 +20,16 @@ import {
   vapidProblem,
 } from "@/lib/web-push.server";
 
+// Node's ECDH getPrivateKey() drops leading zero bytes, so ~1 in 256
+// generated scalars come back 31 bytes (rarely 30). Real VAPID keys
+// from generate-vapid-keys are always the full 32-byte scalar, so
+// pad test keys the same way instead of flaking on a short scalar.
+function paddedPrivateKey(keys: ReturnType<typeof createECDH>): string {
+  const raw = keys.getPrivateKey();
+  const padded = raw.length === 32 ? raw : Buffer.concat([Buffer.alloc(32 - raw.length), raw]);
+  return bufferToBase64Url(padded);
+}
+
 describe("chat push payload", () => {
   it("direct text: sender is the title, preview is the body", () => {
     const payload = buildChatPushPayload({
@@ -150,7 +160,7 @@ describe("app badge sync", () => {
 describe("vapid config validation", () => {
   const keys = createECDH("prime256v1");
   const publicKey = bufferToBase64Url(keys.generateKeys());
-  const privateKey = bufferToBase64Url(keys.getPrivateKey());
+  const privateKey = paddedPrivateKey(keys);
 
   it("accepts a generated key pair", () => {
     expect(vapidProblem({ publicKey, privateKey, subject: "mailto:admin@example.com" })).toBeNull();
@@ -164,6 +174,28 @@ describe("vapid config validation", () => {
       "private key",
     );
     expect(vapidProblem({ publicKey, privateKey, subject: "admin" })).toContain("subject");
+  });
+
+  it("accepts a scalar with a leading zero byte, rejects the unpadded form", () => {
+    // Deterministic version of the ~1-in-256 generated-key flake:
+    // a 32-byte scalar starting with 0x00 is a valid VAPID private
+    // key; the same scalar without the leading zero (31 bytes, what
+    // Node ECDH returns) is not the generate-vapid-keys format.
+    const scalar = Buffer.concat([Buffer.alloc(1), Buffer.alloc(31, 7)]);
+    expect(
+      vapidProblem({
+        publicKey,
+        privateKey: bufferToBase64Url(scalar),
+        subject: "mailto:a@b.com",
+      }),
+    ).toBeNull();
+    expect(
+      vapidProblem({
+        publicKey,
+        privateKey: bufferToBase64Url(scalar.subarray(1)),
+        subject: "mailto:a@b.com",
+      }),
+    ).toContain("private key");
   });
 
   it("cleans quoted env values and normalizes bare-email subjects", () => {
@@ -180,7 +212,7 @@ describe("sendWebPush (web-push library)", () => {
   const vapidKeys = createECDH("prime256v1");
   const vapid = {
     publicKey: bufferToBase64Url(vapidKeys.generateKeys()),
-    privateKey: bufferToBase64Url(vapidKeys.getPrivateKey()),
+    privateKey: paddedPrivateKey(vapidKeys),
     subject: "mailto:admin@example.com",
   };
   const sub = {
