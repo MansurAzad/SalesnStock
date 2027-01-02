@@ -1,4 +1,7 @@
 import { SaleDetailButton } from "@/components/SalePurchaseDetail";
+import { EntryDateField } from "@/components/EntryDateField";
+import { applyEntryDate } from "@/lib/entry-date";
+import { localToday } from "@/lib/date";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -512,6 +515,8 @@ function CustomerPanel({
   const [chequeNo, setChequeNo] = useState("");
   const [chequeDate, setChequeDate] = useState("");
   const [note, setNote] = useState("");
+  const [entryDate, setEntryDate] = useState(() => localToday());
+  const [entryReason, setEntryReason] = useState("");
   const [writeOff, setWriteOff] = useState("");
   const [writeOffReason, setWriteOffReason] = useState("");
   const [limit, setLimit] = useState(
@@ -528,16 +533,20 @@ function CustomerPanel({
   const wa = customerDueWhatsapp(customer, customer.branch_name);
 
   const collect = useMutation({
-    mutationFn: () =>
-      recordCustomerCollection({
+    mutationFn: async () => {
+      const result = await recordCustomerCollection({
         customerId: customer.customer_id,
         amount: collectAmount,
         method,
         reference,
         chequeNo,
         chequeDate,
+        collectedOn: entryDate,
         note,
-      }),
+      });
+      await applyEntryDate("customer_collection", result.id, entryDate, entryReason);
+      return result;
+    },
     onSuccess: (result) => {
       toast.success(t("Collection recorded"));
       setAmount("");
@@ -730,6 +739,13 @@ function CustomerPanel({
       <div className="grid gap-5 lg:grid-cols-2">
         <div className="space-y-2">
           <div className="font-semibold">{t("Collect due (বাকি আদায়)")}</div>
+          <EntryDateField
+            value={entryDate}
+            onChange={setEntryDate}
+            reason={entryReason}
+            onReasonChange={setEntryReason}
+            id="customer-collection-entry-date"
+          />
           <div className="grid grid-cols-2 gap-2">
             <div>
               <Label className="text-xs">{t("Amount")}</Label>

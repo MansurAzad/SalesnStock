@@ -64,6 +64,8 @@ import { fetchAllPages } from "@/lib/paginated-query";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { FilterChips, type FilterChip } from "@/components/FilterChips";
 import { Highlight } from "@/components/Highlight";
+import { applyEntryDate, parseFlexibleDate } from "@/lib/entry-date";
+import { localToday } from "@/lib/date";
 import { useSearchShortcuts } from "@/lib/search-shortcuts";
 import { downloadCsv } from "@/lib/csv";
 import { Stock360Section } from "@/components/Stock360Section";
@@ -505,6 +507,16 @@ function Inventory() {
         : "Why is this phone being added back to stock?",
     );
     if (!reason?.trim()) return;
+    const dateText = window.prompt(
+      "Entry date (DD/MM/YYYY) — leave as today, or give the adjustment date",
+      localToday().split("-").reverse().join("/"),
+    );
+    if (dateText === null) return;
+    const entryDate = parseFlexibleDate(dateText);
+    if (!entryDate || entryDate > localToday()) {
+      toast.error("Invalid date");
+      return;
+    }
     if (!acquireBusy(`adjust:${id}`)) return;
     try {
       const { data: voucher, error } = await supabase.rpc("adjust_inventory", {
@@ -515,6 +527,22 @@ function Inventory() {
       if (error) {
         toast.error(error.message);
         return;
+      }
+      if (entryDate !== localToday()) {
+        const { data: latest } = await supabase
+          .from("inventory_movements")
+          .select("id")
+          .eq("item_id", id)
+          .order("moved_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (latest?.id) {
+          try {
+            await applyEntryDate("stock_adjustment", latest.id, entryDate, reason.trim());
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : String(e));
+          }
+        }
       }
       toast.success(`Adjustment voucher ${voucher} recorded`);
       qc.invalidateQueries({ queryKey: ["inventory"] });

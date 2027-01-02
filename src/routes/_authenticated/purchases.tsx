@@ -6,6 +6,9 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ButtonPhonePurchaseCard } from "@/components/ButtonPhoneSaleCards";
+import { EntryDateField } from "@/components/EntryDateField";
+import { applyEntryDate } from "@/lib/entry-date";
+import { localToday } from "@/lib/date";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { PurchaseOrders } from "@/components/PurchaseOrders";
 import { PurchaseDetailButton } from "@/components/SalePurchaseDetail";
@@ -215,6 +218,8 @@ function Receive({ branch }: { branch: string }) {
   const [paid, setPaid] = useState("0");
   const [method, setMethod] = useState("cash");
   const [note, setNote] = useState("");
+  const [entryDate, setEntryDate] = useState(() => localToday());
+  const [entryReason, setEntryReason] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const canReceive = !!me?.canWriteHq && !!branch && branch !== "all";
@@ -304,7 +309,7 @@ function Receive({ branch }: { branch: string }) {
         toast.error(`IMEI ${matchedExisting.imei} is already in branch inventory`);
         return;
       }
-      const { error } = await supabase.rpc("create_purchase", {
+      const { data: purchaseId, error } = await supabase.rpc("create_purchase", {
         _supplier: supplier,
         _branch: branch,
         _invoice: invoice,
@@ -322,6 +327,7 @@ function Receive({ branch }: { branch: string }) {
         toast.error(error.message);
         return;
       }
+      await applyEntryDate("purchase", purchaseId as unknown as string, entryDate, entryReason);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not save the purchase");
       return;
@@ -412,6 +418,15 @@ function Receive({ branch }: { branch: string }) {
                 </option>
               ))}
             </select>
+          </div>
+          <div className="col-span-2">
+            <EntryDateField
+              value={entryDate}
+              onChange={setEntryDate}
+              reason={entryReason}
+              onReasonChange={setEntryReason}
+              id="purchase-entry-date"
+            />
           </div>
           <div className="col-span-2">
             <Label htmlFor="purchase-note">Note</Label>
@@ -515,6 +530,8 @@ function History({ branch }: { branch: string }) {
     setBusyKeys(new Set(busyRef.current));
   };
   const [payMethod, setPayMethod] = useState("cash");
+  const [payEntryDate, setPayEntryDate] = useState(() => localToday());
+  const [payEntryReason, setPayEntryReason] = useState("");
   // Full-CRUD Phase 2 (0074): Super Admin-only purchase + payment edit.
   const isSuperAdminUser = isSuperAdmin(me);
   const [editingPurchase, setEditingPurchase] = useState<PurchaseEntry | null>(null);
@@ -742,6 +759,22 @@ function History({ branch }: { branch: string }) {
       if (error) {
         toast.error(error.message);
         return;
+      }
+      if (payEntryDate !== localToday()) {
+        const { data: latest } = await supabase
+          .from("purchase_payments")
+          .select("id")
+          .eq("purchase_id", paying.id)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (latest?.id) {
+          try {
+            await applyEntryDate("purchase_payment", latest.id, payEntryDate, payEntryReason);
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : String(e));
+          }
+        }
       }
       toast.success("Payment saved");
       setPaying(null);
@@ -1225,6 +1258,13 @@ function History({ branch }: { branch: string }) {
                 ))}
               </select>
             </div>
+            <EntryDateField
+              value={payEntryDate}
+              onChange={setPayEntryDate}
+              reason={payEntryReason}
+              onReasonChange={setPayEntryReason}
+              id="supplier-payment-entry-date"
+            />
             <Button
               className="w-full"
               disabled={

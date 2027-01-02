@@ -497,6 +497,8 @@ export function sellConsignment(input: {
 }) {
   return rpc<{
     id: string;
+    sale_id: string | null;
+    accessory_sale_id: string | null;
     invoice_no: string | null;
     qty: number;
     total: number;
@@ -573,20 +575,23 @@ export function depositConsignment(input: {
   chequeDate?: string | undefined;
   note?: string | undefined;
 }) {
-  return rpc<{ receipt_no: string; balance: number; cheque_status: string }>(
-    "deposit_sr_consignment",
-    {
-      _settlement: input.settlement,
-      _assignment: input.assignment,
-      _amount: input.amount,
-      _method: input.method,
-      _reference: input.reference ?? null,
-      _allocations: null,
-      _cheque_no: input.chequeNo ?? null,
-      _cheque_date: input.chequeDate ?? null,
-      _note: input.note ?? null,
-    },
-  );
+  return rpc<{
+    receipt_no: string;
+    balance: number;
+    cheque_status: string;
+    collection_id: string;
+    deposit_id: string;
+  }>("deposit_sr_consignment", {
+    _settlement: input.settlement,
+    _assignment: input.assignment,
+    _amount: input.amount,
+    _method: input.method,
+    _reference: input.reference ?? null,
+    _allocations: null,
+    _cheque_no: input.chequeNo ?? null,
+    _cheque_date: input.chequeDate ?? null,
+    _note: input.note ?? null,
+  });
 }
 
 export function declareShortage(
@@ -657,12 +662,13 @@ export function recordCommissionPayout(input: {
   amount: number;
   method: string;
   reference?: string | undefined;
+  paidOn?: string | undefined;
 }) {
   return rpc<string>("record_sr_commission_payout", {
     _sr_user_id: input.sr,
     _amount: input.amount,
     _method: input.method,
-    _paid_on: null,
+    _paid_on: input.paidOn ?? null,
     _period: input.reference ?? null,
     _note: "SR consignment commission given by Dealer House",
   });

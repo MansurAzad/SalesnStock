@@ -22,7 +22,9 @@ import { X } from "lucide-react";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { ButtonPhonePosCard } from "@/components/ButtonPhoneSaleCards";
 import { matchesImei } from "@/lib/imei";
-import { dhakaDate } from "@/lib/date";
+import { dhakaDate, localToday } from "@/lib/date";
+import { EntryDateField } from "@/components/EntryDateField";
+import { applyEntryDate } from "@/lib/entry-date";
 import { SALE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
@@ -88,6 +90,8 @@ function POS() {
     new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
   );
   const [overrideReason, setOverrideReason] = useState("");
+  const [entryDate, setEntryDate] = useState(() => localToday());
+  const [entryReason, setEntryReason] = useState("");
   const [method, setMethod] = useState("cash");
   const [down, setDown] = useState("0");
   const [financePartner, setFinancePartner] = useState("");
@@ -529,6 +533,14 @@ function POS() {
                 })
               : await supabase.rpc("create_sale", saleArgs);
       if (error) throw error;
+      // Flexible entry date: shift sale + linked rows to that date.
+      try {
+        await applyEntryDate("sale", saleId, entryDate, entryReason);
+      } catch (e) {
+        toast.error(
+          `Sale saved with today's date — backdating failed: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
       toast.success("Sale completed");
       // Policy accruals (0102): additive and best-effort — a failure
       // here warns but never undoes or blocks the completed sale;
@@ -570,6 +582,12 @@ function POS() {
             saleType === "due"
               ? "Due (বাকি) sales require an internet connection. Please reconnect before checkout."
               : "Partner-financed sales require an internet connection. Please reconnect before checkout.",
+          );
+          return;
+        }
+        if (entryDate !== localToday()) {
+          toast.error(
+            "Backdated sales require an internet connection. Please reconnect before checkout.",
           );
           return;
         }
@@ -1008,6 +1026,13 @@ function POS() {
               </>
             )}
           </div>
+          <EntryDateField
+            value={entryDate}
+            onChange={setEntryDate}
+            reason={entryReason}
+            onReasonChange={setEntryReason}
+            id="pos-entry-date"
+          />
           <Button
             size="lg"
             className="w-full"

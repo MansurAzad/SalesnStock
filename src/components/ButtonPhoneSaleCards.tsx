@@ -9,6 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { EntryDateField } from "@/components/EntryDateField";
+import { applyEntryDate } from "@/lib/entry-date";
+import { localToday } from "@/lib/date";
 
 const selectCls = "h-10 w-full rounded-md border bg-background px-2 text-sm";
 
@@ -88,6 +91,8 @@ export function ButtonPhonePosCard({ branch }: { branch: string }) {
   const [price, setPrice] = useState("");
   const [method, setMethod] = useState("cash");
   const [busy, setBusy] = useState(false);
+  const [entryDate, setEntryDate] = useState(() => localToday());
+  const [entryReason, setEntryReason] = useState("");
   const picked = (productsQ.data ?? []).find((p) => p.id === product);
   const unit = Number(price || picked?.sale_price || 0);
   const total = unit * Number(qty || 0);
@@ -132,12 +137,19 @@ export function ButtonPhonePosCard({ branch }: { branch: string }) {
           </select>
         </div>
       </div>
+      <EntryDateField
+        value={entryDate}
+        onChange={setEntryDate}
+        reason={entryReason}
+        onReasonChange={setEntryReason}
+        id="qty-sale-entry-date"
+      />
       <Button
         disabled={busy || !product || Number(qty) <= 0 || total <= 0}
         onClick={async () => {
           setBusy(true);
           try {
-            await rpc("create_quantity_sale", {
+            const saleId = (await rpc("create_quantity_sale", {
               _branch: branch,
               _customer: null,
               _lines: [{ product_id: product, qty: Number(qty), price: unit }],
@@ -145,7 +157,8 @@ export function ButtonPhonePosCard({ branch }: { branch: string }) {
               _paid: total,
               _method: method,
               _discount_reason: null,
-            });
+            })) as string;
+            await applyEntryDate("sale", saleId, entryDate, entryReason);
             toast.success(`${t("Button phone sale")} · ${qty} ${t("pcs")} · ${taka(total)}`);
             setQty("1");
             await qc.invalidateQueries({ queryKey: ["button-phone-stock"] });
@@ -185,6 +198,8 @@ export function ButtonPhoneRetailerSaleCard(props: {
   const [method, setMethod] = useState("cash");
   const [override, setOverride] = useState("");
   const [busy, setBusy] = useState(false);
+  const [entryDate, setEntryDate] = useState(() => localToday());
+  const [entryReason, setEntryReason] = useState("");
   const a = props.assignments.find((x) => x.id === assignment);
   const products = useMemo(
     () =>
@@ -267,6 +282,13 @@ export function ButtonPhoneRetailerSaleCard(props: {
           <Input value={override} onChange={(e) => setOverride(e.target.value)} />
         </div>
       </div>
+      <EntryDateField
+        value={entryDate}
+        onChange={setEntryDate}
+        reason={entryReason}
+        onReasonChange={setEntryReason}
+        id="qty-retailer-entry-date"
+      />
       <Button
         disabled={busy || !assignment || !product || Number(qty) <= 0 || total <= 0}
         onClick={async () => {
@@ -279,7 +301,8 @@ export function ButtonPhoneRetailerSaleCard(props: {
               _method: method,
               _override_reason: override || null,
               _note: null,
-            })) as { invoice_no: string; total: number; due: number };
+            })) as { sale_id: string; invoice_no: string; total: number; due: number };
+            await applyEntryDate("sale", r.sale_id, entryDate, entryReason);
             toast.success(`${r.invoice_no} · ${taka(r.total)} · ${t("due")} ${taka(r.due)}`);
             await qc.invalidateQueries({ queryKey: ["retailers"] });
             await qc.invalidateQueries({ queryKey: ["retailer-assignments"] });
@@ -322,6 +345,8 @@ export function ButtonPhonePurchaseCard() {
   const [paid, setPaid] = useState("0");
   const [invoice, setInvoice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [entryDate, setEntryDate] = useState(() => localToday());
+  const [entryReason, setEntryReason] = useState("");
   const total = Number(qty || 0) * Number(cost || 0);
   return (
     <Card className="space-y-3 p-3 sm:p-4">
@@ -382,12 +407,19 @@ export function ButtonPhonePurchaseCard() {
           <Input value={invoice} onChange={(e) => setInvoice(e.target.value)} />
         </div>
       </div>
+      <EntryDateField
+        value={entryDate}
+        onChange={setEntryDate}
+        reason={entryReason}
+        onReasonChange={setEntryReason}
+        id="qty-purchase-entry-date"
+      />
       <Button
         disabled={busy || !supplier || !branch || !product || total <= 0}
         onClick={async () => {
           setBusy(true);
           try {
-            await rpc("create_quantity_purchase", {
+            const purchaseId = (await rpc("create_quantity_purchase", {
               _supplier: supplier,
               _branch: branch,
               _invoice: invoice || null,
@@ -395,7 +427,8 @@ export function ButtonPhonePurchaseCard() {
               _paid: Number(paid || 0),
               _method: "cash",
               _note: null,
-            });
+            })) as string;
+            await applyEntryDate("purchase", purchaseId, entryDate, entryReason);
             toast.success(`${t("Button phone purchase")} · ${qty} ${t("pcs")} · ${taka(total)}`);
             setQty("");
             await qc.invalidateQueries({ queryKey: ["button-phone-stock"] });
