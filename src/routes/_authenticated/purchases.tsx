@@ -491,6 +491,7 @@ function Receive({ branch }: { branch: string }) {
 }
 
 function History({ branch }: { branch: string }) {
+  const { t } = useT();
   const urlSearch = Route.useSearch();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -1057,6 +1058,13 @@ function History({ branch }: { branch: string }) {
           <FilterChips chips={chips} />
         </div>
       )}
+      {me && (
+        <p className="m-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm font-medium">
+          {isSuperAdminUser
+            ? t("Super Admin: Edit and Delete buttons are on every row below.")
+            : t("Edit and delete buttons show only in the Super Admin account.")}
+        </p>
+      )}
       <Table>
         <TableHeader>
           <TableRow>
@@ -1069,7 +1077,7 @@ function History({ branch }: { branch: string }) {
             <TableHead className="text-right">Total</TableHead>
             <TableHead className="text-right">Paid</TableHead>
             <TableHead className="text-right">Due</TableHead>
-            <TableHead />
+            <TableHead className="sticky right-0 bg-card">{t("Actions")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -1117,8 +1125,8 @@ function History({ branch }: { branch: string }) {
                     <Badge variant="outline">Paid</Badge>
                   )}
                 </TableCell>
-                <TableCell>
-                  <div className="flex gap-1">
+                <TableCell className="sticky right-0 bg-card shadow-[-8px_0_12px_-12px_rgba(0,0,0,0.45)]">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     {canActOn(p) && due(p) > 0 && (
                       <Button
                         size="sm"
@@ -1137,22 +1145,8 @@ function History({ branch }: { branch: string }) {
                         Print
                       </Link>
                     </Button>
-                    {isSuperAdminUser && (
-                      <Button size="sm" variant="ghost" onClick={() => setEditingPurchase(p)}>
-                        Edit
-                      </Button>
-                    )}
-                    {isSuperAdminUser && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-destructive"
-                        disabled={busyKeys.has(`delete-purchase:${p.id}`)}
-                        onClick={() => void deletePurchase(p)}
-                      >
-                        Delete
-                      </Button>
-                    )}
+                    {isSuperAdminUser && <PurchaseDetailButton purchaseId={p.id} mode="edit" />}
+                    {isSuperAdminUser && <PurchaseDetailButton purchaseId={p.id} mode="delete" />}
                   </div>
                 </TableCell>
               </TableRow>

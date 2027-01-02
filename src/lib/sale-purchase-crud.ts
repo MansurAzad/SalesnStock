@@ -164,6 +164,15 @@ export type PurchaseLineInput = {
   returned?: boolean;
 };
 
+/** Edit form shows unit price per piece; the RPC takes line amount. */
+export function unitPriceFromLineTotal(lineTotal: number, qty: number): number {
+  return Math.round((Number(lineTotal || 0) / Math.max(1, Number(qty || 1))) * 100) / 100;
+}
+
+export function lineTotalFromUnitPrice(unitPrice: number, qty: number): number {
+  return Math.round(Number(unitPrice || 0) * Number(qty || 0) * 100) / 100;
+}
+
 export function validateSaleLines(lines: SaleLineInput[]): string | null {
   if (!lines.length) return "A sale needs at least one item line";
   const imeis = new Set<string>();

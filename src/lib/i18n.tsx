@@ -16,6 +16,24 @@ const dict: Record<string, string> = {
     "আগের তারিখে এন্ট্রির কারণ (নগদ গণনা হয়ে গেলে আবশ্যক)",
   // 0129 sale/purchase detail + full CRUD.
   Detail: "বিস্তারিত",
+  "Edit and delete are Super Admin only. Sign in with the Super Admin account.":
+    "সম্পাদনা ও মোছা শুধু Super Admin-এর জন্য। Super Admin account দিয়ে ঢুকুন।",
+  "This sale is returned, so it cannot be edited. Undo the return first, or delete it.":
+    "এই বিক্রি ফেরত দেওয়া হয়েছে, তাই সম্পাদনা করা যাবে না। আগে ফেরত বাতিল করুন, অথবা মুছে ফেলুন।",
+  "Super Admin: Edit and Delete buttons are on every row below.":
+    "Super Admin: নিচে প্রতিটি সারিতেই Edit ও Delete বোতাম আছে।",
+  "Retailer and SR stay as entered so the retailer ledger stays correct; lines, prices, discount and date can be edited.":
+    "Retailer ও SR আগের মতোই থাকবে যাতে retailer ledger ঠিক থাকে; পণ্যের লাইন, দাম, ছাড় ও তারিখ বদলানো যাবে।",
+  "Stock now": "এখনকার স্টক",
+  "Line total": "লাইনের মোট",
+  "Items total": "পণ্যের মোট",
+  lines: "লাইন",
+  "Qty (pcs)": "পরিমাণ (পিস)",
+  "Add button-phone / accessory (search product)": "বাটন ফোন / অ্যাক্সেসরি যোগ করুন (পণ্য খুঁজুন)",
+  "Type brand or model…": "ব্র্যান্ড বা মডেল লিখুন…",
+  "This IMEI is already in the list": "এই IMEI ইতিমধ্যে তালিকায় আছে",
+  "Edit and delete buttons show only in the Super Admin account.":
+    "Edit ও Delete বোতাম শুধু Super Admin account-এ দেখা যায়।",
   "Sale invoice": "বিক্রির ইনভয়েস",
   "Purchase invoice": "কেনার ইনভয়েস",
   "Edit full sale": "পুরো বিক্রি সম্পাদনা",

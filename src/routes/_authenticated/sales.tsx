@@ -1169,6 +1169,13 @@ function Sales() {
           Could not load sales: {error.message}
         </p>
       )}
+      {me && (
+        <p className="mb-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm font-medium">
+          {isSuperAdmin
+            ? t("Super Admin: Edit and Delete buttons are on every row below.")
+            : t("Edit and delete buttons show only in the Super Admin account.")}
+        </p>
+      )}
       <Card>
         <Table>
           <TableHeader>
@@ -1182,7 +1189,7 @@ function Sales() {
               <TableHead>Type</TableHead>
               <TableHead className="text-right">{t("Total")}</TableHead>
               <TableHead className="text-right">{t("Paid")}</TableHead>
-              <TableHead />
+              <TableHead className="sticky right-0 bg-card">{t("Actions")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -1321,92 +1328,38 @@ function Sales() {
                     )}
                   </TableCell>
                   <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
-                  <TableCell>
-                    <SaleDetailButton saleId={s.id} />
-                    <Link
-                      to="/receipt/$saleId"
-                      params={{ saleId: s.id }}
-                      className="inline-flex items-center gap-1 text-sm text-primary"
-                    >
-                      <Printer className="h-4 w-4" /> Print
-                    </Link>
-                    {canReturn(s) && s.status !== "returned" && (
-                      <button
-                        className="ml-3 text-sm text-destructive"
-                        onClick={() => void openReturnDialog(s)}
+                  <TableCell className="sticky right-0 bg-card shadow-[-8px_0_12px_-12px_rgba(0,0,0,0.45)]">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <SaleDetailButton saleId={s.id} />
+                      <Link
+                        to="/receipt/$saleId"
+                        params={{ saleId: s.id }}
+                        className="inline-flex items-center gap-1 text-sm text-primary"
                       >
-                        {t("Return all")}
-                      </button>
-                    )}
-                    {isSuperAdmin && s.status === "returned" && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="ml-3 text-destructive"
-                        disabled={busyKeys.has(`undo-return:${s.id}`)}
-                        onClick={() => void undoReturn(s)}
-                      >
-                        {t("Undo return")}
-                      </Button>
-                    )}
-                    {canDelete(s) && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="ml-3 text-destructive"
-                        disabled={busyKeys.has(`delete-sale:${s.id}`)}
-                        onClick={() => void deleteSale(s)}
-                      >
-                        Delete
-                      </Button>
-                    )}
-                    {isSuperAdmin &&
-                      s.sale_type === "installment" &&
-                      partnerOfSale.has(s.id) &&
-                      s.status !== "returned" && (
+                        <Printer className="h-4 w-4" /> Print
+                      </Link>
+                      {canReturn(s) && s.status !== "returned" && (
+                        <button
+                          className="text-sm text-destructive"
+                          onClick={() => void openReturnDialog(s)}
+                        >
+                          {t("Return all")}
+                        </button>
+                      )}
+                      {isSuperAdmin && s.status === "returned" && (
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="ml-3"
-                          onClick={() => setEditingPartnerSale(s)}
+                          className="text-destructive"
+                          disabled={busyKeys.has(`undo-return:${s.id}`)}
+                          onClick={() => void undoReturn(s)}
                         >
-                          {t("Edit")}
+                          {t("Undo return")}
                         </Button>
                       )}
-                    {isSuperAdmin && isEditableCashSale(s) && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="ml-3"
-                        onClick={() => setEditingCashSale(s)}
-                      >
-                        {t("Edit")}
-                      </Button>
-                    )}
-                    {isSuperAdmin &&
-                      s.sale_type === "customer_credit" &&
-                      s.status !== "returned" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="ml-3"
-                          onClick={() => {
-                            setEditingCreditSale({
-                              id: s.id,
-                              invoice_no: s.invoice_no,
-                              subtotal: Number(s.subtotal),
-                              discount: Number(s.discount),
-                              paid: Number(s.paid),
-                              due_date: (s as { due_date?: string | null }).due_date ?? null,
-                            });
-                            setCreditDiscount(String(Number(s.discount)));
-                            setCreditDueDate((s as { due_date?: string | null }).due_date ?? "");
-                            setCreditReason("");
-                          }}
-                        >
-                          {t("Edit")}
-                        </Button>
-                      )}
+                      {isSuperAdmin && <SaleDetailButton saleId={s.id} mode="edit" />}
+                      {isSuperAdmin && <SaleDetailButton saleId={s.id} mode="delete" />}
+                    </div>
                   </TableCell>
                 </TableRow>
                 {expanded.has(s.id) && (
