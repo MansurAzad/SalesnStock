@@ -1005,6 +1005,8 @@ const dict: Record<string, string> = {
     "শুধু সুপার অ্যাডমিন পার্টনার সেল এডিট করতে পারবেন",
   "Down payment (before discount)": "ডাউন পেমেন্ট (ডিসকাউন্টের আগে)",
   "Down-payment discount": "ডাউন পেমেন্টের ডিসকাউন্ট",
+  "Product price": "পণ্যের মূল্য",
+  "Total to receive": "মোট পাওয়া যাবে",
   "Payer name": "প্রদানকারীর নাম",
   "Actually received": "আসলে পাওয়া গেছে",
   "Partner receivable": "পার্টনারের কাছে পাওনা",

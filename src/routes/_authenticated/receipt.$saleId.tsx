@@ -58,6 +58,9 @@ const BN: Record<string, string> = {
   "Financed (kisti)": "কিস্তিতে বাকি",
   Due: "বকেয়া",
   "Partner receivable": "ফাইন্যান্স পার্টনারের পাওনা",
+  "Product price": "পণ্যের মূল্য",
+  "Down payment discount": "ডাউন পেমেন্টের ছাড়",
+  "Total to receive": "মোট পাওয়া যাবে",
   "Price adjustment": "মূল্য সমন্বয়",
   "Financial partner": "ফাইন্যান্স পার্টনার",
   "Kisti schedule": "কিস্তির তালিকা",
@@ -151,6 +154,14 @@ function ReceiptPage() {
   const obligation = data?.obligation;
   const branch = branches.find((b) => b.id === sale.branch_id);
   const due = Number(sale.total) - Number(sale.paid);
+  // Partner-financed: discount comes only from the down payment, so
+  // the printed item price is the product price unchanged. Stored
+  // item prices are net of the discount; add it back for display.
+  const isPartnerSale = sale.sale_type === "installment";
+  const dpDiscount = isPartnerSale ? Number(sale.down_payment_discount ?? 0) : 0;
+  const itemNetSum = sale.sale_items.reduce((a, i) => a + Number(i.price), 0);
+  const grossItemPrice = (net: number) =>
+    dpDiscount > 0 && itemNetSum > 0 ? net + (dpDiscount * net) / itemNetSum : net;
   const f = FORMATS[fmt];
   const small = fmt === "receipt";
   const docTitle = T(
@@ -281,7 +292,7 @@ function ReceiptPage() {
                   )}
               </div>
             </td>
-            <td className="text-right tabular">{taka(i.price)}</td>
+            <td className="text-right tabular">{taka(grossItemPrice(Number(i.price)))}</td>
           </tr>
         ))}
       </tbody>
@@ -298,11 +309,13 @@ function ReceiptPage() {
     total: Number(sale.total),
     downPaymentDiscount: Number(sale.down_payment_discount),
   });
-  const summaryRows: [string, number][] = [
-    ["Subtotal", Number(sale.subtotal)],
-    ...discountRows,
-    ["Total", Number(sale.total)],
-  ];
+  const summaryRows: [string, number][] = isPartnerSale
+    ? [
+        ["Product price", Number(sale.subtotal)],
+        ["Down payment", Number(sale.paid) + dpDiscount + Number(obligation?.amount ?? 0)],
+        ["Down payment discount", -dpDiscount || 0],
+      ]
+    : [["Subtotal", Number(sale.subtotal)], ...discountRows, ["Total", Number(sale.total)]];
 
   const Pay = (
     <div className={`mt-2 text-xs tabular ${small ? "" : "ml-auto w-64"}`}>
@@ -350,6 +363,12 @@ function ReceiptPage() {
             <span>{taka(due)}</span>
           </div>
         )
+      )}
+      {isPartnerSale && (
+        <div className="flex justify-between border-t border-foreground pt-1 font-bold">
+          <span>{T("Total to receive")}</span>
+          <span>{taka(sale.total)}</span>
+        </div>
       )}
     </div>
   );

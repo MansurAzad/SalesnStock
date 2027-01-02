@@ -1257,7 +1257,8 @@ function Sales() {
                     )}
                     {Number(s.discount) > 0 && (
                       <div className="text-xs text-muted-foreground">
-                        −{taka(s.discount)} {s.discount_reason}
+                        {s.sale_type === "installment" ? "Down-payment discount " : ""}−
+                        {taka(s.discount)} {s.discount_reason}
                       </div>
                     )}
                     {showDueBadges &&
@@ -1279,7 +1280,18 @@ function Sales() {
                       </div>
                     )}
                   </TableCell>
-                  <TableCell className="text-right tabular">{taka(s.total)}</TableCell>
+                  <TableCell className="text-right tabular">
+                    {s.sale_type === "installment" ? (
+                      <>
+                        {taka(s.subtotal)}
+                        <div className="text-xs text-muted-foreground">
+                          to receive {taka(s.total)}
+                        </div>
+                      </>
+                    ) : (
+                      taka(s.total)
+                    )}
+                  </TableCell>
                   <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
                   <TableCell>
                     <Link
@@ -1437,9 +1449,21 @@ function Sales() {
                               <dd>{methodLabel(s.payment_method)}</dd>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <dt className="text-muted-foreground">Subtotal</dt>
+                              <dt className="text-muted-foreground">
+                                {s.sale_type === "installment" ? "Product price" : "Subtotal"}
+                              </dt>
                               <dd className="tabular">{taka(s.subtotal)}</dd>
                             </div>
+                            {s.sale_type === "installment" && (
+                              <div className="flex justify-between gap-4">
+                                <dt className="text-muted-foreground">
+                                  Down payment (before discount)
+                                </dt>
+                                <dd className="tabular">
+                                  {taka(Number(s.paid) + Number(s.down_payment_discount))}
+                                </dd>
+                              </div>
+                            )}
                             {salePaymentDiscountRows({
                               discount: Number(s.discount),
                               downPaymentDiscount: Number(s.down_payment_discount),
@@ -1454,7 +1478,9 @@ function Sales() {
                               </div>
                             ))}
                             <div className="flex justify-between gap-4">
-                              <dt className="text-muted-foreground">Total</dt>
+                              <dt className="text-muted-foreground">
+                                {s.sale_type === "installment" ? "Total to receive" : "Total"}
+                              </dt>
                               <dd className="tabular font-medium">{taka(s.total)}</dd>
                             </div>
                             <div className="flex justify-between gap-4">
