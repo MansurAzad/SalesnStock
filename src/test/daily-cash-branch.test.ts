@@ -35,7 +35,9 @@ describe("DailyCash branch state", () => {
   });
 
   it("deposit / opening / closing / counted behaviour is untouched", () => {
-    expect(dailyCash).toContain('supabase.rpc("record_hq_deposit"');
+    // Owner-approved 2027-01-02: deposit goes through the dated
+    // wrapper (0132); opening/closing/counted behaviour untouched.
+    expect(dailyCash).toContain('"record_hq_deposit_dated"');
     expect(dailyCash).toContain('supabase.rpc("save_daily_cash_opening"');
     expect(dailyCash).toContain("s.closing_cash");
     expect(dailyCash).toContain("s.counted_cash");

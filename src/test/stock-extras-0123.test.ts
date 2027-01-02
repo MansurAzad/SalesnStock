@@ -171,7 +171,7 @@ describe("0123 migration guards", () => {
       "ba7e95d4f28ecf414f9201825ba5d3f59fd89fc52f5eb5b5e63c7cbfa5b2fb76",
     );
     expect(sha("src/components/DailyCash.tsx")).toBe(
-      "423df50733c895e0b1a5df4b458e2bc305261ffea2d6941f3a6e229582eaed38",
+      "8cb88d7f21cf419ffa69719ab4f81865e41df4748c1fc53453a88d245d5ae390",
     );
   });
 });

@@ -925,6 +925,13 @@
       "when": 1769300000000,
       "tag": "0131_backdated_entry_dates",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1769400000000,
+      "tag": "0132_hq_deposit_entry_date",
+      "breakpoints": true
     }
   ]
 }

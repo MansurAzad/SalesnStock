@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { taka } from "@/lib/erp";
+import { taka, useBranches } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,10 @@ import {
 } from "@/lib/full-crud-phase1";
 import { EditHqDepositDialog, type HqDepositEntry } from "@/components/FullCrudDialogs";
 import { dailyCashRow } from "@/lib/daily-cash-row";
+import { EntryDateField } from "@/components/EntryDateField";
+import { ExportButtons } from "@/components/ListTools";
+import { localToday } from "@/lib/date";
+import { isFutureEntryDate } from "@/lib/entry-date";
 
 /**
  * The showroom day book (requirement B): the opening till, every bucket of
@@ -51,6 +55,13 @@ export function DailyCash({
   const [counted, setCounted] = useState("");
   const [note, setNote] = useState("");
   const [dep, setDep] = useState({ amount: "", method: "cash", note: "" });
+  // Owner-approved 2027-01-02: HQ deposit entry date (Troyee-style,
+  // default today) + Excel/PDF export of the deposit list. Nothing
+  // else in Daily Cash changes.
+  const [depDate, setDepDate] = useState(() => localToday());
+  const [depReason, setDepReason] = useState("");
+  const { data: branches = [] } = useBranches();
+  const branchName = branches.find((b) => b.id === branch)?.name;
   const [editingDeposit, setEditingDeposit] = useState<HqDepositEntry | null>(null);
   // Only copy the saved numbers into the boxes the first time a day loads, so
   // typing is never overwritten by a background refetch.
@@ -187,11 +198,26 @@ export function DailyCash({
       toast.error("Enter an amount greater than zero");
       return;
     }
-    const { error } = await supabase.rpc("record_hq_deposit", {
+    if (isFutureEntryDate(depDate)) {
+      toast.error(t("Entry date cannot be in the future"));
+      return;
+    }
+    // Atomic in SQL (0132): a refused date (future, counted day
+    // without Super Admin + reason) rolls the deposit back too.
+    const { error } = await (
+      supabase as unknown as {
+        rpc: (
+          n: string,
+          a: Record<string, unknown>,
+        ) => Promise<{ error: { message: string } | null }>;
+      }
+    ).rpc("record_hq_deposit_dated", {
       _branch: branch,
       _amount: amount,
       _method: dep.method,
       _note: dep.note.trim(),
+      _date: depDate,
+      _reason: depReason.trim() || null,
     });
     if (error) {
       toast.error(error.message);
@@ -199,7 +225,11 @@ export function DailyCash({
     }
     toast.success("Deposit recorded");
     setDep({ amount: "", method: "cash", note: "" });
+    setDepReason("");
+    // Show the day the deposit landed in.
+    if (depDate !== day) setDay(depDate);
     qc.invalidateQueries({ queryKey: ["daily-cash"] });
+    qc.invalidateQueries({ queryKey: ["daily-cash-deposits"] });
     qc.invalidateQueries({ queryKey: ["transactions"] });
   }
 
@@ -390,6 +420,20 @@ export function DailyCash({
           <div className="mt-4 border-t pt-3">
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <h3 className="mr-auto text-sm font-medium">{t("Deposits to head office today")}</h3>
+              <ExportButtons
+                title={`${t("HQ deposits")} ${day}`}
+                rows={deposits}
+                branch={branchName}
+                columns={[
+                  {
+                    header: t("Date"),
+                    value: (d) => new Date(d.created_at).toLocaleString(),
+                  },
+                  { header: t("Amount"), value: (d) => Number(d.amount), total: true },
+                  { header: t("Method"), value: (d) => methodLabel(d.method ?? "cash") },
+                  { header: t("Note"), value: (d) => d.note ?? "" },
+                ]}
+              />
               {isSuperAdmin && dayRecord && (
                 <Button
                   size="sm"
@@ -499,6 +543,15 @@ export function DailyCash({
                 <Button className="w-full" onClick={() => save()}>
                   {t("Save day book")}
                 </Button>
+              </div>
+              <div className="md:col-span-2">
+                <EntryDateField
+                  id="dc-dep-date"
+                  value={depDate}
+                  onChange={setDepDate}
+                  reason={depReason}
+                  onReasonChange={setDepReason}
+                />
               </div>
               <div className="space-y-1">
                 <Label className="text-xs" htmlFor="dc-dep-amount">
