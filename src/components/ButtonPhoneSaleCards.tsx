@@ -371,11 +371,13 @@ export function ButtonPhonePurchaseCard() {
           <Label>{t("Branch")}</Label>
           <select className={selectCls} value={branch} onChange={(e) => setBranch(e.target.value)}>
             <option value="">{t("Select branch")}</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
+            {branches
+              .filter((b) => b.is_dealer_house)
+              .map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
           </select>
         </div>
         <div>
