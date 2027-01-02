@@ -10,6 +10,43 @@
  */
 export type TrackingMode = "imei" | "quantity";
 
+/**
+ * Who may see the button-phone (IMEI ছাড়া) sections (owner,
+ * 2027-01-02): Central Dealer House accounts and SRs only, plus
+ * Super Admin / Dealer Admin / Dealer Manager oversight. Brand
+ * showroom managers/sales never see the section. Server RPCs
+ * enforce the same rule for button-phone lines (migration 0133);
+ * accessory quantity lines are unaffected.
+ */
+export const BUTTON_PHONE_ROLES = ["super_admin", "dealer_admin", "dealer_manager", "sr"] as const;
+
+export function canSeeButtonPhoneSection(
+  roles: readonly string[] | null | undefined,
+  ownBranchId: string | null | undefined,
+  branches: readonly { id: string; is_dealer_house?: boolean | null }[],
+): boolean {
+  if ((roles ?? []).some((r) => (BUTTON_PHONE_ROLES as readonly string[]).includes(r))) {
+    return true;
+  }
+  return !!ownBranchId && branches.some((b) => b.id === ownBranchId && !!b.is_dealer_house);
+}
+
+/**
+ * POS fast-sale card additionally needs the selected branch to be
+ * the Dealer House (a showroom context never shows it), unless the
+ * signed-in account is an SR.
+ */
+export function canSeeButtonPhonePosCard(
+  roles: readonly string[] | null | undefined,
+  selectedBranchId: string | null | undefined,
+  branches: readonly { id: string; is_dealer_house?: boolean | null }[],
+): boolean {
+  if ((roles ?? []).includes("sr")) return true;
+  return (
+    !!selectedBranchId && branches.some((b) => b.id === selectedBranchId && !!b.is_dealer_house)
+  );
+}
+
 export function isButtonPhone(p: { kind?: string | null; tracking_mode?: string | null }): boolean {
   return p.kind === "phone" && p.tracking_mode === "quantity";
 }

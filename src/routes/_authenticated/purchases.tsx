@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ButtonPhonePurchaseCard } from "@/components/ButtonPhoneSaleCards";
+import { canSeeButtonPhoneSection } from "@/lib/button-phone";
 import { EntryDateField } from "@/components/EntryDateField";
 import { applyEntryDate } from "@/lib/entry-date";
 import { localToday } from "@/lib/date";
@@ -135,6 +136,7 @@ export const Route = createFileRoute("/_authenticated/purchases")({
 function Purchases() {
   const [branch, setBranch] = useState("");
   const { data: me } = useMe();
+  const { data: branches = [] } = useBranches();
   const { t } = useT();
   const qc = useQueryClient();
 
@@ -172,7 +174,9 @@ function Purchases() {
         <TabsList>
           <TabsTrigger value="orders">{t("Purchase orders")}</TabsTrigger>
           {me?.canWriteHq && <TabsTrigger value="receive">{t("Direct goods receive")}</TabsTrigger>}
-          <TabsTrigger value="button-phone">{t("Button phone (IMEI ছাড়া)")}</TabsTrigger>
+          {canSeeButtonPhoneSection(me?.roles, me?.branch_id, branches) && (
+            <TabsTrigger value="button-phone">{t("Button phone (IMEI ছাড়া)")}</TabsTrigger>
+          )}
           <TabsTrigger value="history">History & dues</TabsTrigger>
           <TabsTrigger value="suppliers">Suppliers</TabsTrigger>
         </TabsList>
@@ -182,9 +186,11 @@ function Purchases() {
         <TabsContent value="receive">
           <Receive branch={branch} />
         </TabsContent>
-        <TabsContent value="button-phone">
-          <ButtonPhonePurchaseCard />
-        </TabsContent>
+        {canSeeButtonPhoneSection(me?.roles, me?.branch_id, branches) && (
+          <TabsContent value="button-phone">
+            <ButtonPhonePurchaseCard />
+          </TabsContent>
+        )}
         <TabsContent value="history">
           <History branch={branch} />
         </TabsContent>
