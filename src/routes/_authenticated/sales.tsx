@@ -16,6 +16,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useT } from "@/lib/i18n";
 import { EditPartnerSaleDialog } from "@/components/EditPartnerSaleDialog";
+import { SaleDetailButton } from "@/components/SalePurchaseDetail";
 import {
   EditCashSaleDialog,
   SwapCashSaleItemDialog,
@@ -356,7 +357,7 @@ function Sales() {
       let q = supabase
         .from("sales")
         .select(
-          "*, customers(name,phone), sale_items(id, item_id, price, inventory_items(imei, imei2, products(brand,model,variant)))",
+          "*, customers(name,phone), sale_items(id, item_id, product_id, qty, price, products(brand,model,variant), inventory_items(imei, imei2, products(brand,model,variant)))",
         )
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
@@ -1210,7 +1211,15 @@ function Sales() {
                   <TableCell className="text-xs">
                     {s.sale_items.map((i, k) => (
                       <div key={k}>
-                        {productLabel(i.inventory_items?.products)}{" "}
+                        {productLabel(
+                          i.inventory_items?.products ??
+                            (
+                              i as unknown as {
+                                products?: { brand: string; model: string; variant: string | null };
+                              }
+                            ).products,
+                        )}{" "}
+                        {!i.inventory_items?.imei && `${(i as { qty?: number }).qty ?? 1} pcs `}
                         {i.inventory_items?.imei ? (
                           <Link
                             to="/imei/$imei"
@@ -1294,6 +1303,7 @@ function Sales() {
                   </TableCell>
                   <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
                   <TableCell>
+                    <SaleDetailButton saleId={s.id} />
                     <Link
                       to="/receipt/$saleId"
                       params={{ saleId: s.id }}
@@ -1424,7 +1434,7 @@ function Sales() {
                                       setSwappingLine({
                                         sale: s,
                                         line: {
-                                          item_id: i.item_id,
+                                          item_id: i.item_id!,
                                           imei: i.inventory_items?.imei ?? null,
                                           price: Number(i.price),
                                           label: productLabel(i.inventory_items?.products),

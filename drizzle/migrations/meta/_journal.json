@@ -904,6 +904,13 @@
       "when": 1769000000000,
       "tag": "0128_button_phone_quantity",
       "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1769100000000,
+      "tag": "0129_sale_purchase_detail_full_crud",
+      "breakpoints": true
     }
   ]
 }

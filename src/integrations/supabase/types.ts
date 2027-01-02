@@ -1519,7 +1519,9 @@ export type Database = {
         Row: {
           cost: number;
           id: string;
-          item_id: string;
+          item_id: string | null;
+          product_id: string | null;
+          qty: number;
           purchase_id: string;
           returned: boolean;
         };
@@ -1543,6 +1545,13 @@ export type Database = {
             columns: ["item_id"];
             isOneToOne: false;
             referencedRelation: "inventory_items";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "purchase_items_product_id_fkey";
+            columns: ["product_id"];
+            isOneToOne: false;
+            referencedRelation: "products";
             referencedColumns: ["id"];
           },
           {
@@ -1649,7 +1658,14 @@ export type Database = {
       sale_items: {
         Row: {
           id: string;
-          item_id: string;
+          item_id: string | null;
+          product_id: string | null;
+          qty: number;
+          unit_cost: number | null;
+          commission_type: string | null;
+          commission_rate: number | null;
+          commission_base: string | null;
+          commission_amount: number | null;
           price: number;
           sale_id: string;
         };
@@ -1671,6 +1687,13 @@ export type Database = {
             columns: ["item_id"];
             isOneToOne: false;
             referencedRelation: "inventory_items";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "sale_items_product_id_fkey";
+            columns: ["product_id"];
+            isOneToOne: false;
+            referencedRelation: "products";
             referencedColumns: ["id"];
           },
           {

@@ -1,3 +1,4 @@
+import { SaleDetailButton } from "@/components/SalePurchaseDetail";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -919,6 +920,9 @@ function SrConsignmentPage() {
                 </Badge>
               ) : null}
             </span>
+            {(s.sale_id || s.accessory_sale_id) && (
+              <SaleDetailButton saleId={(s.sale_id || s.accessory_sale_id)!} />
+            )}
             {isSuper && s.status === "active" ? (
               <Button
                 size="sm"

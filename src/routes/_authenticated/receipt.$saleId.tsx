@@ -7,6 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { canAccessMenu, productLabel, taka, useBranches, useMe, useSettings } from "@/lib/erp";
 import { receiptDiscountRows } from "@/lib/receipt-math";
 import { Button } from "@/components/ui/button";
+import { SaleDetailButton } from "@/components/SalePurchaseDetail";
 
 export const Route = createFileRoute("/_authenticated/receipt/$saleId")({
   head: () => ({
@@ -107,7 +108,7 @@ function ReceiptPage() {
       const { data: sale, error } = await supabase
         .from("sales")
         .select(
-          "*, customers(name,phone,nid,address), sale_items(id, price, inventory_items(imei, imei2, status, products(brand,model,variant)))",
+          "*, customers(name,phone,nid,address), retailers(shop_name,owner_name,phone,address), sale_items(id, price, qty, product_id, products(brand,model,variant), inventory_items(imei, imei2, status, products(brand,model,variant)))",
         )
         .eq("id", saleId)
         .maybeSingle();
@@ -239,7 +240,10 @@ function ReceiptPage() {
       </div>
       <div className={small ? "" : "text-right"}>
         <div>
-          <b>{T("Customer")}:</b> {sale.customers?.name ?? T("Walk-in")}
+          <b>{T("Customer")}:</b>{" "}
+          {sale.customers?.name ??
+            (sale as { retailers?: { shop_name?: string } | null }).retailers?.shop_name ??
+            T("Walk-in")}
         </div>
         {sale.customers?.phone && (
           <div>
@@ -274,9 +278,19 @@ function ReceiptPage() {
           <tr key={i.id ?? k} className="border-b border-dashed align-top">
             <td className="py-1 pr-1">{k + 1}</td>
             <td>
-              {productLabel(i.inventory_items?.products)}
+              {productLabel(
+                i.inventory_items?.products ??
+                  (
+                    i as unknown as {
+                      products?: { brand: string; model: string; variant: string | null };
+                    }
+                  ).products,
+              )}{" "}
+              × {(i as { qty?: number }).qty ?? 1} pcs
               <div className="font-mono text-[10px]">
-                IMEI: {i.inventory_items?.imei}
+                {i.inventory_items?.imei
+                  ? `IMEI: ${i.inventory_items.imei}`
+                  : "Button phone / accessory (IMEI ছাড়া)"}
                 {i.inventory_items?.imei2 ? ` / ${i.inventory_items.imei2}` : ""}
                 {canViewService &&
                   sale.status !== "returned" &&
@@ -410,6 +424,7 @@ function ReceiptPage() {
             </Button>
           ))}
         </div>
+        <SaleDetailButton saleId={sale.id} />
         <Button onClick={() => window.print()}>
           <Printer className="mr-1 h-4 w-4" /> Print
         </Button>

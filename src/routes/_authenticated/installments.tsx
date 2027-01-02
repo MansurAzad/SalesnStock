@@ -15,6 +15,7 @@ import {
   type KistiPaymentRow,
 } from "@/lib/full-crud-phase5";
 import { EditKistiPaymentDialog } from "@/components/FullCrudDialogs";
+import { SaleDetailButton } from "@/components/SalePurchaseDetail";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -446,13 +447,16 @@ function Installments() {
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {plan.sale_id ? (
-                        <Link
-                          to="/receipt/$saleId"
-                          params={{ saleId: plan.sale_id }}
-                          className="text-primary hover:underline"
-                        >
-                          {plan.sales?.invoice_no ?? "—"}
-                        </Link>
+                        <>
+                          <Link
+                            to="/receipt/$saleId"
+                            params={{ saleId: plan.sale_id }}
+                            className="text-primary hover:underline"
+                          >
+                            {plan.sales?.invoice_no ?? "—"}
+                          </Link>
+                          <SaleDetailButton saleId={plan.sale_id} />
+                        </>
                       ) : (
                         (plan.sales?.invoice_no ?? "—")
                       )}

@@ -1,3 +1,4 @@
+import { SaleDetailButton } from "@/components/SalePurchaseDetail";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -691,7 +692,9 @@ function CustomerPanel({
           <TableBody>
             {invoices.map((i) => (
               <TableRow key={i.sale_id}>
-                <TableCell>{i.invoice_no}</TableCell>
+                <TableCell>
+                  {i.invoice_no} <SaleDetailButton saleId={i.sale_id} />
+                </TableCell>
                 <TableCell>
                   <Badge variant="outline">
                     {i.due_kind === "down_payment" ? t("Down payment due") : t("Cash due")}
