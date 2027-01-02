@@ -65,7 +65,9 @@ describe("purchase delete button matches the Super Admin server gate (0099)", ()
   it("purchases page gates Delete on isSuperAdminUser", () => {
     const src = read("../routes/_authenticated/purchases.tsx");
     const deleteButton = src.slice(src.indexOf('mode="edit"'));
-    expect(deleteButton).toContain('{isSuperAdminUser && <PurchaseDetailButton purchaseId={p.id} mode="delete" />}');
+    expect(deleteButton).toContain(
+      '{isSuperAdminUser && <PurchaseDetailButton purchaseId={p.id} mode="delete" />}',
+    );
     expect(deleteButton).not.toContain("canDeleteBranchRecord(me, p.branch_id)");
   });
 });
