@@ -562,10 +562,16 @@ function SalesReport({ branch, from, to, brand, seeCost, bname }: P) {
   const activeSales = matchingSales.filter((s) => s.status !== "returned");
   const returnedSales = matchingSales.filter((s) => s.status === "returned");
   const rows: Row[] = activeSales.flatMap((s) => {
-    // C-M2: this invoice's discount, allocated across its items.
+    // Item prices stored by create_sale are already net of the
+    // discount (they sum to sales.total), so allocating the full
+    // invoice discount again deducted it twice from per-item profit
+    // (user report 2027-01-02: discount minus from product price AND
+    // down payment). Only any amount by which item prices exceed the
+    // sale total is still unallocated.
+    const itemSum = s.sale_items.reduce((a, i) => a + Number(i.price), 0);
     const shares = allocateDiscount(
       s.sale_items.map((i) => Number(i.price)),
-      Number(s.discount ?? 0),
+      Math.max(0, itemSum - Number(s.total ?? 0)),
     );
     return s.sale_items.map((i, itemIndex) => {
       const list = Number(i.inventory_items?.products?.sale_price ?? 0);

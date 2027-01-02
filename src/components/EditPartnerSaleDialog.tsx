@@ -277,8 +277,12 @@ export function EditPartnerSaleDialog({
                 <dd className="tabular">{taka(preview.customerDownPayment)}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-muted-foreground">{t("Total")}</dt>
-                <dd className="tabular font-medium">{taka(preview.netSaleTotal)}</dd>
+                <dt className="text-muted-foreground">{t("Product price")}</dt>
+                <dd className="tabular">{taka(preview.productPrice)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{t("Total to receive")}</dt>
+                <dd className="tabular font-medium">{taka(preview.totalToReceive)}</dd>
               </div>
               <div className="flex justify-between gap-4">
                 <dt className="text-muted-foreground">{t("Partner receivable")}</dt>

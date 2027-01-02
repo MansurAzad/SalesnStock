@@ -969,23 +969,18 @@ function POS() {
             </div>
           )}
           <div className="space-y-1 border-t pt-3 text-sm tabular">
-            <Row l="Subtotal" v={taka(listSubtotal)} />
-            {effectiveDiscount > discountAmount && (
-              <Row l="Price adjustment" v={"− " + taka(effectiveDiscount - discountAmount)} />
-            )}
-            <Row
-              l={saleType === "installment" ? "Down payment discount" : t("Discount")}
-              v={"− " + taka(discountAmount)}
-            />
-            <Row l={t("Total")} v={taka(total)} big />
-            {saleType === "due" && (
+            {saleType === "installment" ? (
               <>
-                <Row l={t("Paid now")} v={taka(duePaidNow)} />
-                <Row l={t("Due (বাকি)")} v={taka(dueAmount)} />
-              </>
-            )}
-            {saleType === "installment" && (
-              <>
+                {/* Discount comes ONLY from the down payment — the
+                    product price stays unchanged (user rule
+                    2027-01-02; it previously read as deducted from
+                    both the price and the down payment). */}
+                <Row l="Product price" v={taka(subtotal)} big />
+                {effectiveDiscount > discountAmount && (
+                  <Row l="Price adjustment" v={"− " + taka(effectiveDiscount - discountAmount)} />
+                )}
+                <Row l="Down payment" v={taka(baseDownPayment)} />
+                <Row l="Down payment discount" v={"− " + taka(discountAmount)} />
                 <Row
                   l="Actual down payment received"
                   v={taka(downDueAmount > 0 ? downSplit.paidNow : downPayment)}
@@ -994,6 +989,22 @@ function POS() {
                   <Row l={t("Due from down payment (বাকি)")} v={taka(downDueAmount)} />
                 )}
                 <Row l="Receivable from financial partner" v={taka(financed)} />
+                <Row l="Total to receive" v={taka(total)} />
+              </>
+            ) : (
+              <>
+                <Row l="Subtotal" v={taka(listSubtotal)} />
+                {effectiveDiscount > discountAmount && (
+                  <Row l="Price adjustment" v={"− " + taka(effectiveDiscount - discountAmount)} />
+                )}
+                <Row l={t("Discount")} v={"− " + taka(discountAmount)} />
+                <Row l={t("Total")} v={taka(total)} big />
+                {saleType === "due" && (
+                  <>
+                    <Row l={t("Paid now")} v={taka(duePaidNow)} />
+                    <Row l={t("Due (বাকি)")} v={taka(dueAmount)} />
+                  </>
+                )}
               </>
             )}
           </div>

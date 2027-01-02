@@ -1,10 +1,14 @@
 export type PartnerFinancingAmounts = {
+  /** Product price — never reduced by the down-payment discount. */
+  productPrice: number;
   saleSubtotal: number;
   downPaymentBeforeDiscount: number;
   downPaymentDiscount: number;
   customerDownPayment: number;
   partnerReceivable: number;
   netSaleTotal: number;
+  /** Paid now + partner receivable (= product price − discount, once). */
+  totalToReceive: number;
 };
 
 /**
@@ -31,11 +35,13 @@ export function calculatePartnerFinancing(
   }
 
   return {
+    productPrice: saleSubtotal,
     saleSubtotal,
     downPaymentBeforeDiscount,
     downPaymentDiscount,
     customerDownPayment: downPaymentBeforeDiscount - downPaymentDiscount,
     partnerReceivable: saleSubtotal - downPaymentBeforeDiscount,
     netSaleTotal: saleSubtotal - downPaymentDiscount,
+    totalToReceive: saleSubtotal - downPaymentDiscount,
   };
 }
