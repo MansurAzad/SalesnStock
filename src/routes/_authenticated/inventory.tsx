@@ -68,6 +68,7 @@ import { applyEntryDate, parseFlexibleDate } from "@/lib/entry-date";
 import { localToday } from "@/lib/date";
 import { useSearchShortcuts } from "@/lib/search-shortcuts";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { Stock360Section } from "@/components/Stock360Section";
 import { ButtonPhoneSection } from "@/components/ButtonPhoneSection";
 import {
@@ -368,20 +369,20 @@ function Inventory() {
       ? [{ key: "low", label: "Low stock only", onRemove: () => setLowStockOnly(false) }]
       : []),
   ];
+  function exportItemRows() {
+    return filtered.map((i) => ({
+      IMEI: i.imei,
+      "IMEI 2": i.imei2 ?? "",
+      Product: productLabel(i.products),
+      Brand: i.products?.brand ?? "",
+      Branch: bname(i.branch_id),
+      Status: i.status,
+      Cost: seeCost ? Number(i.purchase_price ?? 0) : "",
+      Price: Number(i.products?.sale_price ?? 0),
+    }));
+  }
   function exportItemsCsv() {
-    downloadCsv(
-      filtered.map((i) => ({
-        IMEI: i.imei,
-        "IMEI 2": i.imei2 ?? "",
-        Product: productLabel(i.products),
-        Brand: i.products?.brand ?? "",
-        Branch: bname(i.branch_id),
-        Status: i.status,
-        Cost: seeCost ? Number(i.purchase_price ?? 0) : "",
-        Price: Number(i.products?.sale_price ?? 0),
-      })),
-      `inventory-${branch || "all"}-${status}.csv`,
-    );
+    downloadCsv(exportItemRows(), `inventory-${branch || "all"}-${status}.csv`);
   }
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
   const canManageStock = (itemBranch: string) =>
@@ -740,6 +741,7 @@ function Inventory() {
                 >
                   <Download className="mr-1 h-4 w-4" /> CSV
                 </Button>
+                <RecordExportButtons title="Inventory list" rows={exportItemRows()} />
                 {filtersActive > 0 && (
                   <Button variant="ghost" size="sm" onClick={clearItemFilters}>
                     <X className="mr-1 h-4 w-4" /> Clear all
@@ -961,21 +963,21 @@ function ProductsTab({
     seeCost,
   );
   const costOf = (id: string) => productCosts?.get(id);
+  function exportProductRows() {
+    return shownProducts.map((p) => ({
+      Brand: p.brand,
+      Model: p.model,
+      Variant: p.variant ?? "",
+      Type: p.kind,
+      Branch: branches.find((b) => b.id === p.branch_id)?.name ?? "",
+      Cost: seeCost ? Number(costOf(p.id) ?? 0) : "",
+      MRP: Number(p.sale_price),
+      Warranty: p.warranty_months,
+      "Reorder at": p.min_stock ?? 0,
+    }));
+  }
   function exportProductsCsv() {
-    downloadCsv(
-      shownProducts.map((p) => ({
-        Brand: p.brand,
-        Model: p.model,
-        Variant: p.variant ?? "",
-        Type: p.kind,
-        Branch: branches.find((b) => b.id === p.branch_id)?.name ?? "",
-        Cost: seeCost ? Number(costOf(p.id) ?? 0) : "",
-        MRP: Number(p.sale_price),
-        Warranty: p.warranty_months,
-        "Reorder at": p.min_stock ?? 0,
-      })),
-      `products-${branchId || "all"}.csv`,
-    );
+    downloadCsv(exportProductRows(), `products-${branchId || "all"}.csv`);
   }
   // All-branches view (global branch selection) must not block adding:
   // the form carries its own branch pick, used only when the page branch
@@ -1407,6 +1409,7 @@ function ProductsTab({
           >
             <Download className="mr-1 h-4 w-4" /> CSV
           </Button>
+          <RecordExportButtons title="Product list" rows={exportProductRows()} />
         </div>
       </div>
       <Card>

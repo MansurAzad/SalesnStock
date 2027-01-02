@@ -35,6 +35,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import {
   CUSTOMER_DUE_METHODS,
   canAdminCustomerDue,
@@ -197,6 +198,26 @@ function CustomerDuePage() {
           >
             {t("Export Excel (CSV)")}
           </Button>
+          <RecordExportButtons
+            title="Customer due list"
+            rows={customers.map((c) => ({
+              Customer: c.name,
+              Phone: c.phone,
+              Branch: c.branch_name,
+              "Credit limit": c.credit_limit ?? "",
+              "Due (excl. legacy kisti)": c.due,
+              "Legacy kisti due": c.kisti_due,
+              Overdue: c.overdue,
+              "Not yet due": c.not_yet_due,
+              "1-30 days": c.age_1_30,
+              "31-60 days": c.age_31_60,
+              "61-90 days": c.age_61_90,
+              "Over 90 days": c.age_over_90,
+              "Pending cheque": c.pending_cheque,
+              "Oldest due date": c.oldest_due_date ?? "",
+              Invoices: c.invoice_count,
+            }))}
+          />
           <Button
             variant="outline"
             size="sm"

@@ -3,6 +3,10 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 type Lang = "en" | "bn";
 
 const dict: Record<string, string> = {
+  // List tools: search / expand-collapse / export.
+  Expand: "খুলুন",
+  Collapse: "গুটিয়ে রাখুন",
+  PDF: "পিডিএফ",
   // 0131 backdated / flexible entry dates.
   "Entry date": "এন্ট্রির তারিখ",
   "Invalid date": "ভুল তারিখ",

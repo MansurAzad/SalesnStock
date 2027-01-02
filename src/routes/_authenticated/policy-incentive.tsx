@@ -31,6 +31,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { productLabel, taka, useBranches, useMe, useProducts } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { methodLabel } from "@/lib/payment-methods";
@@ -1081,6 +1082,7 @@ function Accruals({
         >
           {t("Export Excel")}
         </Button>
+        <RecordExportButtons title="Policy accruals" rows={accrualRows(rows)} />
       </div>
       {data.accruals_truncated && (
         <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
@@ -2443,6 +2445,7 @@ function Settlements({ data, t }: { data: PolicyCentre; t: T }) {
         >
           {t("Export Excel")}
         </Button>
+        <RecordExportButtons title="Policy settlements" rows={rows} />
       </div>
       <Card className="overflow-x-auto">
         <Table>
@@ -2545,6 +2548,7 @@ function Statements({ data, t }: { data: PolicyCentre; t: T }) {
         >
           {t("Export Excel")}
         </Button>
+        <RecordExportButtons title="Policy statement" rows={exportRows} />
         <Button variant="outline" onClick={() => window.print()}>
           {t("Print")}
         </Button>

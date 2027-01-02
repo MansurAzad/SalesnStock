@@ -54,6 +54,7 @@ import { applyEntryDate, parseFlexibleDate } from "@/lib/entry-date";
 import { localToday } from "@/lib/date";
 import { PAYMENT_METHODS } from "@/lib/payment-methods";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { localDayEndIso, localDayStartIso } from "@/lib/date";
 
 export const Route = createFileRoute("/_authenticated/finance")({
@@ -313,28 +314,28 @@ function Finance() {
     setFrom("");
     setTo("");
   }
+  function exportRows() {
+    return shown.map((c) => ({
+      Date: new Date(c.created_at).toLocaleDateString(),
+      Branch: bname(c.branch_id),
+      Partner: pname(c.partner_id),
+      "Payment sender": c.payer_name ?? "",
+      Ref: c.ref_no ?? "",
+      Customer: c.customer_name,
+      Phone: c.customer_phone ?? "",
+      Invoice: c.sales?.invoice_no ?? "",
+      Amount: Number(c.amount),
+      // Reversed receipts are NOT in Received (summing that
+      // column must give money actually kept); they get their
+      // own column.
+      Received: c.status === "settled" ? (financeCaseReceived(c) ?? 0) : 0,
+      "Received (reversed)": c.status === "reversed" ? (financeCaseReceived(c) ?? 0) : 0,
+      "Partner fee": Number(c.commission),
+      Status: c.status,
+    }));
+  }
   function exportCsv() {
-    downloadCsv(
-      shown.map((c) => ({
-        Date: new Date(c.created_at).toLocaleDateString(),
-        Branch: bname(c.branch_id),
-        Partner: pname(c.partner_id),
-        "Payment sender": c.payer_name ?? "",
-        Ref: c.ref_no ?? "",
-        Customer: c.customer_name,
-        Phone: c.customer_phone ?? "",
-        Invoice: c.sales?.invoice_no ?? "",
-        Amount: Number(c.amount),
-        // Reversed receipts are NOT in Received (summing that
-        // column must give money actually kept); they get their
-        // own column.
-        Received: c.status === "settled" ? (financeCaseReceived(c) ?? 0) : 0,
-        "Received (reversed)": c.status === "reversed" ? (financeCaseReceived(c) ?? 0) : 0,
-        "Partner fee": Number(c.commission),
-        Status: c.status,
-      })),
-      `finance-cases-${from || "all"}-to-${to || "all"}.csv`,
-    );
+    downloadCsv(exportRows(), `finance-cases-${from || "all"}-to-${to || "all"}.csv`);
   }
   const pname = (id: string) => partners.find((p) => p.id === id)?.name ?? "";
   const bname = (id: string) => branches.find((b) => b.id === id)?.name ?? "";
@@ -582,6 +583,7 @@ function Finance() {
                 <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
                   <Download className="mr-1 h-4 w-4" /> CSV
                 </Button>
+                <RecordExportButtons title="Finance cases" rows={exportRows()} />
                 {filtersActive > 0 && (
                   <Button variant="ghost" size="sm" onClick={clearAll}>
                     <X className="mr-1 h-4 w-4" /> Clear all

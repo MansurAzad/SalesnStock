@@ -23,6 +23,7 @@ import { useOnline } from "@/lib/offline";
 import { fetchRetailerAssignments, fetchRetailers, fetchSrUsers } from "@/lib/retailers";
 import { getSalesOrders } from "@/lib/sales-orders";
 import { downloadXlsx } from "@/lib/xlsx";
+import { PdfSheetsButton } from "@/components/ListTools";
 import { supabase } from "@/integrations/supabase/client";
 import {
   GPS_PRIVACY_NOTICE_BN,
@@ -227,6 +228,10 @@ function SrFieldPage() {
         >
           Excel
         </Button>
+        <PdfSheetsButton
+          title="SR visits"
+          sheets={() => [{ name: "SR visits", rows: srVisitExcelRows(allVisits) }]}
+        />
         <Button variant="outline" onClick={() => setShowReports((v) => !v)}>
           {t("Target vs actual")}
         </Button>
@@ -381,6 +386,12 @@ function SrFieldPage() {
             >
               Excel
             </Button>
+            <PdfSheetsButton
+              title="SR report"
+              sheets={() => [
+                { name: "SR report", rows: srReportExcelRows(reportsQ.data?.rows ?? []) },
+              ]}
+            />
           </div>
           {reportsQ.isLoading && <p className="text-sm">{t("Loading…")}</p>}
           {(reportsQ.data?.rows ?? []).map((r) => (

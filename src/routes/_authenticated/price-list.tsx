@@ -50,6 +50,7 @@ import {
   type ProtectionFigures,
 } from "@/lib/price-list";
 import { downloadXlsx } from "@/lib/xlsx";
+import { PdfSheetsButton } from "@/components/ListTools";
 
 // Price List 360 (0114). Dealer price is masked by the server for
 // SR / sales / branch managers — this page only renders what the
@@ -230,6 +231,12 @@ function PriceListPage() {
             >
               Excel
             </Button>
+            <PdfSheetsButton
+              title="Price list"
+              sheets={() => [
+                { name: "Price list", rows: priceListExcelRows(rows, canDealer), headerRow: 1 },
+              ]}
+            />
             <Button
               size="sm"
               variant="outline"

@@ -23,6 +23,7 @@ import { useOnline } from "@/lib/offline";
 import { fetchPriceList } from "@/lib/price-list";
 import { fetchRetailerAssignments, fetchRetailers, fetchSrUsers } from "@/lib/retailers";
 import { downloadXlsx } from "@/lib/xlsx";
+import { PdfSheetsButton } from "@/components/ListTools";
 import {
   SO_STATUS_LABELS,
   allocateSalesOrderAuto,
@@ -223,6 +224,10 @@ function SalesOrdersPage() {
           >
             Excel
           </Button>
+          <PdfSheetsButton
+            title="Sales orders"
+            sheets={() => [{ name: "Sales orders", rows: salesOrderExcelRows(rows) }]}
+          />
           <Button variant="outline" onClick={() => setShowReports((s) => !s)}>
             {t("Reports")}
           </Button>

@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { taka, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { downloadXlsx } from "@/lib/xlsx";
+import { PdfSheetsButton } from "@/components/ListTools";
 import {
   ENTRY_KINDS,
   SOURCE_LABELS,
@@ -722,6 +723,10 @@ ${ws.outstanding_book
               >
                 Excel
               </Button>
+              <PdfSheetsButton
+                title="Bank reconciliation"
+                sheets={() => [{ name: "Reconciliation", rows: bankReconExcelRows(ws) }]}
+              />
               <Button variant="outline" onClick={printReport}>
                 {t("Print")}
               </Button>

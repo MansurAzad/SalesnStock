@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/table";
 import { fetchAllPages } from "@/lib/paginated-query";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { localToday } from "@/lib/date";
 import {
   Dialog,
@@ -206,19 +207,19 @@ function Customers() {
     setDuesFilter("any");
     setKistiFilter("any");
   }
+  function exportRows() {
+    return shown.map((c) => ({
+      Name: c.name,
+      Phone: c.phone,
+      NID: c.nid ?? "",
+      Address: c.address ?? "",
+      Branch: bname(c.branch_id),
+      "Kisti due": dueByCustomer.get(c.id) ?? 0,
+      "Has open kisti": hasKisti.has(c.id) ? "yes" : "no",
+    }));
+  }
   function exportCsv() {
-    downloadCsv(
-      shown.map((c) => ({
-        Name: c.name,
-        Phone: c.phone,
-        NID: c.nid ?? "",
-        Address: c.address ?? "",
-        Branch: bname(c.branch_id),
-        "Kisti due": dueByCustomer.get(c.id) ?? 0,
-        "Has open kisti": hasKisti.has(c.id) ? "yes" : "no",
-      })),
-      `customers-${branch || "all"}.csv`,
-    );
+    downloadCsv(exportRows(), `customers-${branch || "all"}.csv`);
   }
   const toggleExpand = (id: string) =>
     setExpanded((prev) => {
@@ -463,6 +464,7 @@ function Customers() {
             <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
               <Download className="mr-1 h-4 w-4" /> CSV
             </Button>
+            <RecordExportButtons title="Customer list" rows={exportRows()} />
             {filtersActive > 0 && (
               <Button variant="ghost" size="sm" onClick={clearAll}>
                 <X className="mr-1 h-4 w-4" /> Clear all

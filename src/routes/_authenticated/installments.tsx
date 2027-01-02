@@ -40,6 +40,7 @@ import {
 import { fetchAllPages } from "@/lib/paginated-query";
 import { latestPartnerBySale } from "@/lib/report-math";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { localToday } from "@/lib/date";
 import { useT } from "@/lib/i18n";
 
@@ -255,23 +256,23 @@ function Installments() {
     setStatusFilter("any");
     setPartnerFilter("any");
   }
+  function exportRows() {
+    return shown.map((plan) => ({
+      Invoice: plan.sales?.invoice_no ?? "",
+      Customer: plan.customers?.name ?? "",
+      Phone: plan.customers?.phone ?? "",
+      Branch: bname(plan.branch_id),
+      Partner: pname(partnerOfSale.get(plan.sale_id)) || "Direct",
+      Months: plan.months,
+      "Monthly amount": Number(plan.monthly_amount),
+      "Financed amount": Number(plan.financed_amount),
+      "Down payment": Number(plan.down_payment),
+      Due: planDue(plan.id),
+      Status: derivedStatus(plan),
+    }));
+  }
   function exportCsv() {
-    downloadCsv(
-      shown.map((plan) => ({
-        Invoice: plan.sales?.invoice_no ?? "",
-        Customer: plan.customers?.name ?? "",
-        Phone: plan.customers?.phone ?? "",
-        Branch: bname(plan.branch_id),
-        Partner: pname(partnerOfSale.get(plan.sale_id)) || "Direct",
-        Months: plan.months,
-        "Monthly amount": Number(plan.monthly_amount),
-        "Financed amount": Number(plan.financed_amount),
-        "Down payment": Number(plan.down_payment),
-        Due: planDue(plan.id),
-        Status: derivedStatus(plan),
-      })),
-      `installments-${branch || "all"}.csv`,
-    );
+    downloadCsv(exportRows(), `installments-${branch || "all"}.csv`);
   }
   const toggleExpand = (id: string) =>
     setExpanded((prev) => {
@@ -355,6 +356,7 @@ function Installments() {
             <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
               <Download className="mr-1 h-4 w-4" /> CSV
             </Button>
+            <RecordExportButtons title="Installments" rows={exportRows()} />
             {filtersActive > 0 && (
               <Button variant="ghost" size="sm" onClick={clearAll}>
                 <X className="mr-1 h-4 w-4" /> Clear all

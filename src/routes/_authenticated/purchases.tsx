@@ -74,6 +74,7 @@ import {
 } from "@/lib/saved-filters";
 import { useSearchShortcuts } from "@/lib/search-shortcuts";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { SupplierAccountsSection } from "@/components/SupplierAccountsSection";
 import { deleteSupplierRpc, upsertSupplier, type Supplier } from "@/lib/supplier-accounts";
 import { localDayEndIso, localDayStartIso } from "@/lib/date";
@@ -708,22 +709,22 @@ function History({ branch }: { branch: string }) {
     setSavedName("");
     setSavedTick((n) => n + 1);
   }
+  function exportRows() {
+    return shown.map((p) => ({
+      Date: new Date(p.created_at).toLocaleDateString(),
+      Supplier: p.suppliers?.name ?? "",
+      Invoice: p.supplier_invoice ?? "",
+      Branch: branches.find((b) => b.id === p.branch_id)?.name ?? "",
+      Items: p.purchase_items.length,
+      Total: Number(p.total),
+      Returned: Number(p.returned),
+      Paid: Number(p.paid),
+      Due: due(p),
+      Status: paymentStatus(p),
+    }));
+  }
   function exportCsv() {
-    downloadCsv(
-      shown.map((p) => ({
-        Date: new Date(p.created_at).toLocaleDateString(),
-        Supplier: p.suppliers?.name ?? "",
-        Invoice: p.supplier_invoice ?? "",
-        Branch: branches.find((b) => b.id === p.branch_id)?.name ?? "",
-        Items: p.purchase_items.length,
-        Total: Number(p.total),
-        Returned: Number(p.returned),
-        Paid: Number(p.paid),
-        Due: due(p),
-        Status: paymentStatus(p),
-      })),
-      `purchase-history-${from || "all"}-to-${to || "all"}.csv`,
-    );
+    downloadCsv(exportRows(), `purchase-history-${from || "all"}-to-${to || "all"}.csv`);
   }
   const toggleOpen = (id: string) =>
     setOpen((prev) => {
@@ -1035,6 +1036,7 @@ function History({ branch }: { branch: string }) {
             <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
               <Download className="mr-1 h-4 w-4" /> CSV
             </Button>
+            <RecordExportButtons title="Purchase list" rows={exportRows()} />
             {filtersActive > 0 && (
               <Button variant="ghost" size="sm" onClick={clearAll}>
                 <X className="mr-1 h-4 w-4" /> Clear all

@@ -21,6 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { taka, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { downloadXlsx } from "@/lib/xlsx";
+import { PdfSheetsButton } from "@/components/ListTools";
 import {
   ACCESSORY_ITEMS,
   CLAIM_DECISIONS,
@@ -189,6 +190,13 @@ function ClaimsPage() {
           >
             Excel
           </Button>
+          <PdfSheetsButton
+            title="Claims"
+            disabled={!rows.length}
+            sheets={() => [
+              { name: "Claims", rows: claimExcelRows(rows, canSeeCost), headerRow: 1 },
+            ]}
+          />
           <Button size="sm" variant="outline" onClick={() => setShowReports((v) => !v)}>
             {t("Reports")}
           </Button>

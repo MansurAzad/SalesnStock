@@ -33,6 +33,7 @@ import {
 import { fetchAllPages } from "@/lib/paginated-query";
 import { localDate } from "@/lib/date";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { safeUrl } from "@/lib/url";
 import { EXPENSE_METHODS, methodLabel } from "@/lib/payment-methods";
 import { EXPENSE_HEADS } from "@/lib/expense-heads";
@@ -433,26 +434,26 @@ function Expenses() {
   const rowCount = shown.length;
   const rowWord = rowCount === 1 ? "row" : "rows";
 
+  function exportRows() {
+    return shown.map((e) => ({
+      Voucher: e.voucher_no ?? "",
+      Date: e.expense_date.slice(0, 10),
+      Branch: bname(e.branch_id),
+      Category: e.category,
+      Bill: e.bill_no ?? "",
+      Note: e.note ?? "",
+      Method: methodLabel(e.method),
+      Amount: Number(e.amount),
+      Status: e.status,
+      "Approved by": e.approved_by
+        ? (staff.find((u) => u.id === e.approved_by)?.full_name ?? "")
+        : "",
+      "Approved on": e.approved_at ? new Date(e.approved_at).toLocaleString() : "",
+      Receipt: e.attachment_url ?? "",
+    }));
+  }
   function exportCsv() {
-    downloadCsv(
-      shown.map((e) => ({
-        Voucher: e.voucher_no ?? "",
-        Date: e.expense_date.slice(0, 10),
-        Branch: bname(e.branch_id),
-        Category: e.category,
-        Bill: e.bill_no ?? "",
-        Note: e.note ?? "",
-        Method: methodLabel(e.method),
-        Amount: Number(e.amount),
-        Status: e.status,
-        "Approved by": e.approved_by
-          ? (staff.find((u) => u.id === e.approved_by)?.full_name ?? "")
-          : "",
-        "Approved on": e.approved_at ? new Date(e.approved_at).toLocaleString() : "",
-        Receipt: e.attachment_url ?? "",
-      })),
-      `expenses-${from || "all"}-to-${to || "all"}.csv`,
-    );
+    downloadCsv(exportRows(), `expenses-${from || "all"}-to-${to || "all"}.csv`);
   }
 
   const emptyMessage = error
@@ -756,6 +757,7 @@ function Expenses() {
             <Button variant="outline" size="sm" onClick={exportCsv} disabled={!rowCount}>
               <Download className="mr-1 h-4 w-4" /> Export CSV
             </Button>
+            <RecordExportButtons title="Expense list" rows={exportRows()} />
             {filtersActive > 0 && (
               <Button variant="ghost" size="sm" onClick={clearAll}>
                 <X className="mr-1 h-4 w-4" /> Clear all

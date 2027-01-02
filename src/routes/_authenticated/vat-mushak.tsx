@@ -8,6 +8,7 @@ import { taka, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { dhakaDate } from "@/lib/date";
 import { downloadXlsx } from "@/lib/xlsx";
+import { PdfSheetsButton } from "@/components/ListTools";
 import {
   canManageVat,
   canViewVat,
@@ -402,6 +403,11 @@ function VatMushakPage() {
         >
           <Download className="mr-1 h-4 w-4" /> Excel
         </Button>
+        <PdfSheetsButton
+          title="VAT Mushak"
+          disabled={!centre}
+          sheets={() => (centre ? vatExcelSheets(centre) : [])}
+        />
       </PageHeader>
 
       <Card className="mb-4 border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">

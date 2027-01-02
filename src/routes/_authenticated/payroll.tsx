@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/BranchPicker";
 import { useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import {
   approvePayroll,
   canViewPayroll,
@@ -269,6 +270,23 @@ function PayrollPage() {
                 >
                   <Download className="mr-1 h-4 w-4" /> Excel/CSV
                 </Button>
+                <RecordExportButtons
+                  title="Payroll"
+                  rows={r.lines.map((l) => ({
+                    payslip: l.payslip_no,
+                    employee: l.employee_name,
+                    gross: l.gross,
+                    deductions:
+                      l.attendance_deduction +
+                      l.fixed_deduction +
+                      l.advance_deduction +
+                      l.loan_deduction +
+                      l.other_deduction,
+                    commission_reference: l.commission_reference,
+                    net: l.net,
+                    method: l.method,
+                  }))}
+                />
               </div>
               <table className="w-full text-sm">
                 <thead>

@@ -7,6 +7,7 @@ import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { canAccessMenu, menuKeyForPath, taka, useBranches, useMe } from "@/lib/erp";
 import { useT } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
+import { CollapsibleSection, RecordExportButtons } from "@/components/ListTools";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -389,94 +390,127 @@ function Dashboard() {
       )}
 
       {canViewSales && (
-        <>
-          <h2 className="mb-3 mt-8 text-lg font-semibold">{t("Recent sales")}</h2>
-          <Card>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("Invoice")}</TableHead>
-                  <TableHead>{t("Branch")}</TableHead>
-                  <TableHead>{t("Type")}</TableHead>
-                  <TableHead className="text-right">{t("Total")}</TableHead>
-                  <TableHead className="text-right">{t("Paid")}</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data?.recent.map((s) => (
-                  <TableRow key={s.id}>
-                    <TableCell className="font-mono text-xs">{s.invoice_no}</TableCell>
-                    <TableCell>{bname(s.branch_id)}</TableCell>
-                    <TableCell className="capitalize">{s.sale_type}</TableCell>
-                    <TableCell className="text-right tabular">{taka(s.total)}</TableCell>
-                    <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
-                    <TableCell className="text-right">
-                      <Link
-                        to="/receipt/$saleId"
-                        params={{ saleId: s.id }}
-                        className="text-sm text-primary hover:underline"
-                      >
-                        {t("Receipt")}
-                      </Link>
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {data && data.recent.length === 0 && (
+        <div className="mt-8">
+          <CollapsibleSection
+            page="dashboard"
+            section="recent-sales"
+            title={t("Recent sales")}
+            actions={
+              <RecordExportButtons
+                title="Recent sales"
+                rows={(data?.recent ?? []).map((x) => ({
+                  Invoice: x.invoice_no,
+                  Branch: bname(x.branch_id),
+                  Type: x.sale_type,
+                  Total: Number(x.total),
+                  Paid: Number(x.paid),
+                }))}
+              />
+            }
+          >
+            <Card>
+              <Table>
+                <TableHeader>
                   <TableRow>
-                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                      {t("No sales this month yet.")}
-                    </TableCell>
+                    <TableHead>{t("Invoice")}</TableHead>
+                    <TableHead>{t("Branch")}</TableHead>
+                    <TableHead>{t("Type")}</TableHead>
+                    <TableHead className="text-right">{t("Total")}</TableHead>
+                    <TableHead className="text-right">{t("Paid")}</TableHead>
+                    <TableHead />
                   </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </Card>
-        </>
+                </TableHeader>
+                <TableBody>
+                  {data?.recent.map((s) => (
+                    <TableRow key={s.id}>
+                      <TableCell className="font-mono text-xs">{s.invoice_no}</TableCell>
+                      <TableCell>{bname(s.branch_id)}</TableCell>
+                      <TableCell className="capitalize">{s.sale_type}</TableCell>
+                      <TableCell className="text-right tabular">{taka(s.total)}</TableCell>
+                      <TableCell className="text-right tabular">{taka(s.paid)}</TableCell>
+                      <TableCell className="text-right">
+                        <Link
+                          to="/receipt/$saleId"
+                          params={{ saleId: s.id }}
+                          className="text-sm text-primary hover:underline"
+                        >
+                          {t("Receipt")}
+                        </Link>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {data && data.recent.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                        {t("No sales this month yet.")}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </Card>
+          </CollapsibleSection>
+        </div>
       )}
 
       {canViewInventory && data && data.lowStock.length > 0 && (
-        <>
-          <h2 className="mb-3 mt-8 text-lg font-semibold">{t("Low stock")}</h2>
-          <Card>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("Product")}</TableHead>
-                  <TableHead className="text-right">{t("In stock")}</TableHead>
-                  <TableHead className="text-right">{t("Reorder at")}</TableHead>
-                  <TableHead className="text-right">{t("Short by")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data.lowStock.map((p) => (
-                  <TableRow key={p.product_id}>
-                    <TableCell className="font-medium">
-                      <Link
-                        to="/inventory"
-                        search={{
-                          q: `${p.brand} ${p.model}${p.variant ? ` ${p.variant}` : ""}`,
-                          branch,
-                          status: "any",
-                          tab: undefined,
-                        }}
-                        className="text-primary hover:underline"
-                      >
-                        {p.brand} {p.model}
-                        {p.variant ? " " + p.variant : ""}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="text-right tabular">{p.in_stock}</TableCell>
-                    <TableCell className="text-right tabular">{p.min_stock}</TableCell>
-                    <TableCell className="text-right tabular">
-                      <Badge variant="destructive">{p.shortage}</Badge>
-                    </TableCell>
+        <div className="mt-8">
+          <CollapsibleSection
+            page="dashboard"
+            section="low-stock"
+            title={t("Low stock")}
+            actions={
+              <RecordExportButtons
+                title="Low stock"
+                rows={data.lowStock.map((x) => ({
+                  Product: `${x.brand} ${x.model}${x.variant ? " " + x.variant : ""}`,
+                  "In stock": x.in_stock,
+                  "Reorder at": x.min_stock,
+                  "Short by": x.shortage,
+                }))}
+              />
+            }
+          >
+            <Card>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t("Product")}</TableHead>
+                    <TableHead className="text-right">{t("In stock")}</TableHead>
+                    <TableHead className="text-right">{t("Reorder at")}</TableHead>
+                    <TableHead className="text-right">{t("Short by")}</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-        </>
+                </TableHeader>
+                <TableBody>
+                  {data.lowStock.map((p) => (
+                    <TableRow key={p.product_id}>
+                      <TableCell className="font-medium">
+                        <Link
+                          to="/inventory"
+                          search={{
+                            q: `${p.brand} ${p.model}${p.variant ? ` ${p.variant}` : ""}`,
+                            branch,
+                            status: "any",
+                            tab: undefined,
+                          }}
+                          className="text-primary hover:underline"
+                        >
+                          {p.brand} {p.model}
+                          {p.variant ? " " + p.variant : ""}
+                        </Link>
+                      </TableCell>
+                      <TableCell className="text-right tabular">{p.in_stock}</TableCell>
+                      <TableCell className="text-right tabular">{p.min_stock}</TableCell>
+                      <TableCell className="text-right tabular">
+                        <Badge variant="destructive">{p.shortage}</Badge>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Card>
+          </CollapsibleSection>
+        </div>
       )}
     </div>
   );

@@ -85,6 +85,7 @@ import {
 } from "@/lib/crud-integration-0105";
 import { invalidateAfterCrud } from "@/lib/full-crud-phase1";
 import { downloadCsv } from "@/lib/csv";
+import { RecordExportButtons } from "@/components/ListTools";
 import { localDate, localDayEndIso, localDayStartIso } from "@/lib/date";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { FilterChips, type FilterChip } from "@/components/FilterChips";
@@ -853,30 +854,30 @@ function Sales() {
     setSavedName("");
     setSavedTick((n) => n + 1);
   }
+  function exportRows() {
+    return shown.map((s) => ({
+      Invoice: s.invoice_no,
+      Date: new Date(s.created_at).toLocaleString(),
+      Branch: bname(s.branch_id),
+      Customer: s.customers?.name ?? "Walk-in",
+      Phone: s.customers?.phone ?? "",
+      Items: s.sale_items
+        .map(
+          (i) =>
+            `${lineProductLabel(i)} x${lineQty(i)}${i.inventory_items?.imei ? ` ${i.inventory_items.imei}` : ""}`,
+        )
+        .join("; "),
+      Qty: s.sale_items.reduce((a, i) => a + lineQty(i), 0),
+      Type: s.sale_type,
+      Method: methodLabel(s.payment_method),
+      Total: Number(s.total),
+      Paid: Number(s.paid),
+      Discount: Number(s.discount),
+      Status: s.status,
+    }));
+  }
   function exportCsv() {
-    downloadCsv(
-      shown.map((s) => ({
-        Invoice: s.invoice_no,
-        Date: new Date(s.created_at).toLocaleString(),
-        Branch: bname(s.branch_id),
-        Customer: s.customers?.name ?? "Walk-in",
-        Phone: s.customers?.phone ?? "",
-        Items: s.sale_items
-          .map(
-            (i) =>
-              `${lineProductLabel(i)} x${lineQty(i)}${i.inventory_items?.imei ? ` ${i.inventory_items.imei}` : ""}`,
-          )
-          .join("; "),
-        Qty: s.sale_items.reduce((a, i) => a + lineQty(i), 0),
-        Type: s.sale_type,
-        Method: methodLabel(s.payment_method),
-        Total: Number(s.total),
-        Paid: Number(s.paid),
-        Discount: Number(s.discount),
-        Status: s.status,
-      })),
-      `sales-${preset}${from ? `-${from}` : ""}-to-${to || "all"}.csv`,
-    );
+    downloadCsv(exportRows(), `sales-${preset}${from ? `-${from}` : ""}-to-${to || "all"}.csv`);
   }
   const toggleExpand = (id: string) =>
     setExpanded((prev) => {
@@ -1145,6 +1146,7 @@ function Sales() {
             <Button variant="outline" size="sm" onClick={exportCsv} disabled={!shown.length}>
               <Download className="mr-1 h-4 w-4" /> CSV
             </Button>
+            <RecordExportButtons title="Sales list" rows={exportRows()} />
             {filtersActive > 0 && (
               <Button variant="ghost" size="sm" onClick={clearAll}>
                 <X className="mr-1 h-4 w-4" /> Clear all
