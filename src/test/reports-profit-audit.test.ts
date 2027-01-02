@@ -548,7 +548,11 @@ describe("migration 0130 + Accounts untouched", () => {
   it("journal idx 130 in order", () => {
     const last = journal.entries[journal.entries.length - 1]!;
     expect(last.idx).toBeGreaterThanOrEqual(130);
-    expect(journal.entries.some((e) => e.idx === 130 && e.tag === "0130_reports_profit_audit_accounting")).toBe(true);
+    expect(
+      journal.entries.some(
+        (e) => e.idx === 130 && e.tag === "0130_reports_profit_audit_accounting",
+      ),
+    ).toBe(true);
     expect(journal.entries.map((e) => e.idx)).toEqual(journal.entries.map((_, i) => i));
   });
   it("restores dropped wrappers and fixes cap/supplier/button", () => {
