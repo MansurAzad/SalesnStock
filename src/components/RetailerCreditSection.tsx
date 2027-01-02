@@ -1,3 +1,4 @@
+import { SaleDetailButton } from "@/components/SalePurchaseDetail";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -1220,6 +1221,7 @@ export function RetailerCreditSection({
                         )}
                       </div>
                       <div className="mt-auto flex flex-wrap gap-1.5 border-t pt-3">
+                        <SaleDetailButton saleId={sale.id} />
                         <Button
                           size="sm"
                           variant="outline"

@@ -5,6 +5,7 @@ import { ArrowLeft, Printer } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { productLabel, taka, useBranches, useSettings } from "@/lib/erp";
 import { Button } from "@/components/ui/button";
+import { PurchaseDetailButton } from "@/components/SalePurchaseDetail";
 
 export const Route = createFileRoute("/_authenticated/purchase-print/$purchaseId")({
   head: () => ({
@@ -30,7 +31,7 @@ function PurchasePrint() {
       const { data, error } = await supabase
         .from("purchases")
         .select(
-          "*, suppliers(name, phone, address), purchase_items(id, cost, returned, inventory_items(imei, imei2, products(brand,model,variant))), purchase_payments(id, amount, method, created_at)",
+          "*, suppliers(name, phone, address), purchase_items(id, cost, returned, qty, product_id, products(brand,model,variant), inventory_items(imei, imei2, status, products(brand,model,variant))), purchase_payments(id, amount, method, created_at)",
         )
         .eq("id", purchaseId)
         .maybeSingle();
@@ -56,6 +57,7 @@ function PurchasePrint() {
             <ArrowLeft className="mr-1 h-4 w-4" /> Back
           </Link>
         </Button>
+        <PurchaseDetailButton purchaseId={p.id} />
         <Button onClick={() => window.print()}>
           <Printer className="mr-1 h-4 w-4" /> Print
         </Button>
@@ -130,21 +132,35 @@ function PurchasePrint() {
               <tr key={i.id} className="border-b border-dashed align-top">
                 <td className="py-1 pr-1">{k + 1}</td>
                 <td>
-                  {productLabel(i.inventory_items?.products)}
+                  {productLabel(
+                    i.inventory_items?.products ??
+                      (
+                        i as unknown as {
+                          products?: { brand: string; model: string; variant: string | null };
+                        }
+                      ).products,
+                  )}{" "}
+                  × {(i as { qty?: number }).qty ?? 1} pcs
                   <div className="font-mono text-[10px]">
-                    IMEI: {i.inventory_items?.imei}
-                    {i.inventory_items?.imei2 ? ` / ${i.inventory_items.imei2}` : ""}
+                    {i.inventory_items?.imei
+                      ? `IMEI: ${i.inventory_items.imei}${i.inventory_items?.imei2 ? ` / ${i.inventory_items.imei2}` : ""}`
+                      : "Button phone / accessory (IMEI ছাড়া)"}
                   </div>
                 </td>
                 <td>{i.returned ? "Returned" : "Received"}</td>
-                <td className="text-right tabular">{taka(i.cost)}</td>
+                <td className="text-right tabular">
+                  {taka(Number(i.cost) * ((i as { qty?: number }).qty ?? 1))}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
         <div className="ml-auto mt-2 w-64 text-xs tabular">
           <div className="flex justify-between">
-            <span>Total ({p.purchase_items.length} items)</span>
+            <span>
+              Total ({p.purchase_items.reduce((a, i) => a + ((i as { qty?: number }).qty ?? 1), 0)}{" "}
+              pcs)
+            </span>
             <span>{taka(p.total)}</span>
           </div>
           {Number(p.returned) > 0 && (

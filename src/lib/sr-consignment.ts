@@ -150,6 +150,8 @@ export type ConsignmentSale = {
   brand: string;
   invoice_no: string | null;
   accessory_invoice_no: string | null;
+  sale_id?: string | null;
+  accessory_sale_id?: string | null;
   qty: number;
   gross_value: number;
   discount: number;

@@ -1,3 +1,4 @@
+import { SaleDetailButton } from "@/components/SalePurchaseDetail";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
@@ -562,13 +563,16 @@ function Finance() {
                     </TableCell>
                     <TableCell>
                       {c.sale_id ? (
-                        <Link
-                          to="/receipt/$saleId"
-                          params={{ saleId: c.sale_id }}
-                          className="text-sm text-primary hover:underline"
-                        >
-                          View invoice
-                        </Link>
+                        <>
+                          <Link
+                            to="/receipt/$saleId"
+                            params={{ saleId: c.sale_id }}
+                            className="text-sm text-primary hover:underline"
+                          >
+                            View invoice
+                          </Link>
+                          <SaleDetailButton saleId={c.sale_id} />
+                        </>
                       ) : (
                         <span className="text-xs text-muted-foreground">—</span>
                       )}

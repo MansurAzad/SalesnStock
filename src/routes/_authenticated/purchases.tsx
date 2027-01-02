@@ -8,6 +8,7 @@ import { BranchPicker, PageHeader } from "@/components/BranchPicker";
 import { ButtonPhonePurchaseCard } from "@/components/ButtonPhoneSaleCards";
 import { ScanButton } from "@/components/BarcodeScanner";
 import { PurchaseOrders } from "@/components/PurchaseOrders";
+import { PurchaseDetailButton } from "@/components/SalePurchaseDetail";
 import { productLabel, taka, useBranches, useMe, useProducts, useSettings } from "@/lib/erp";
 import { findBlockingImeiRow, matchesImei } from "@/lib/imei";
 import { canSeeCost, useProductCosts } from "@/lib/cost";
@@ -584,7 +585,7 @@ function History({ branch }: { branch: string }) {
       let q = supabase
         .from("purchases")
         .select(
-          "*, suppliers(name), purchase_items(id, cost, returned, inventory_items(imei, status, products(brand,model,variant)))",
+          "*, suppliers(name), purchase_items(id, cost, returned, product_id, qty, products(brand,model,variant), inventory_items(imei, status, products(brand,model,variant)))",
         )
         .order("created_at", { ascending: false });
       if (branch !== "all") q = q.eq("branch_id", branch);
@@ -1089,6 +1090,7 @@ function History({ branch }: { branch: string }) {
                         Pay
                       </Button>
                     )}
+                    <PurchaseDetailButton purchaseId={p.id} />
                     <Button size="sm" variant="ghost" asChild>
                       <Link to="/purchase-print/$purchaseId" params={{ purchaseId: p.id }}>
                         Print

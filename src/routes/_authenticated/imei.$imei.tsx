@@ -1,3 +1,4 @@
+import { PurchaseDetailButton, SaleDetailButton } from "@/components/SalePurchaseDetail";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, Printer, RefreshCw, Wrench } from "lucide-react";
@@ -351,6 +352,7 @@ function ImeiDetailBody({
                 <div className="font-medium tabular">{taka(purchase.cost)}</div>
               </div>
             )}
+            {purchase.purchases.id && <PurchaseDetailButton purchaseId={purchase.purchases.id} />}
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">
@@ -407,6 +409,7 @@ function ImeiDetailBody({
                       >
                         {t("Receipt")}
                       </Link>
+                      <SaleDetailButton saleId={sale.id} />
                     </TableCell>
                   </TableRow>
                 );
